@@ -54,6 +54,12 @@ Installation runs in two phases. First, `helm template` with `buildOnly=true` re
 
 `buildOnly` defaults to false when omitted, preserving direct Helm installations. When `image.useBuildOutput=true`, the pod template also watches the `ImageStreamTag`, so later successful builds trigger a rollout automatically.
 
+When Helm supports `--force-conflicts`, the installer uses it in the final upgrade
+to take ownership of chart fields previously managed by `oc apply` (for example,
+BuildConfig `.spec.triggers`). This resolves Helm 4 server-side apply conflicts
+without deleting or replacing the BuildConfig. Older Helm versions that do not
+provide this flag keep their existing upgrade behavior.
+
 Manual rebuild:
 
 ```bash

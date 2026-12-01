@@ -278,6 +278,12 @@ HELM_ARGS=(
   --create-namespace
 )
 
+HELM_UPGRADE_HELP="$(helm upgrade --help)"
+if grep -q -- '--force-conflicts' <<<"$HELM_UPGRADE_HELP"; then
+  HELM_ARGS+=(--force-conflicts)
+  echo "Helm assumira os campos do chart aplicados previamente por oc apply."
+fi
+
 TEMPLATE_ARGS=(template "${RELEASE}" "${CHART}" -n "${NAMESPACE}")
 for values_file in "${VALUES_FILES[@]}"; do
   HELM_ARGS+=(-f "${values_file}")

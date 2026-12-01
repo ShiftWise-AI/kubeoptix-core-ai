@@ -52,7 +52,24 @@ esac
 EOF
 cat >"$TEST_DIR/helm" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$*" == "upgrade --help" ]]; then
+  if [[ "${MODE:-}" != legacy-helm ]]; then
+    printf '  --force-conflicts  Resolve server-side apply conflicts\n'
+  fi
+  exit 0
+fi
 printf 'helm %s\n' "$*" >>"$TEST_DIR/calls"
+if [[ "$1" == upgrade ]]; then
+  if [[ "${MODE:-}" == legacy-helm ]]; then
+    if [[ " $* " == *" --force-conflicts "* ]]; then
+      echo 'unknown flag: --force-conflicts' >&2
+      exit 1
+    fi
+  elif [[ " $* " != *" --force-conflicts "* ]]; then
+    echo 'conflict with "kubectl-client-side-apply": .spec.triggers' >&2
+    exit 1
+  fi
+fi
 if [[ "$1" == template && "${MODE:-}" != prebuilt ]]; then
   printf 'kind: BuildConfig\n'
 fi
@@ -97,6 +114,9 @@ run_case() {
 
 run_case success 0
 echo 'PASS: build resources, successful build and available image precede workload deployment'
+echo 'PASS: Helm resolves field ownership conflicts from the build-resource apply phase'
+run_case legacy-helm 0
+echo 'PASS: Helm versions without --force-conflicts retain the existing command'
 run_case build-failure 1
 run_case missing-buildconfig 1
 run_case missing-output 1
