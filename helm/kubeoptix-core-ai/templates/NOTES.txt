@@ -1,4 +1,4 @@
-{{- if .Values.enabled }}
+{{- if and .Values.enabled (not .Values.buildOnly) }}
 KubeOptix Core AI instalado (single-instance StatefulSet).
 
 IMPORTANTE: esta aplicação é single-instance. Não escale réplicas nem configure HPA/KEDA.
