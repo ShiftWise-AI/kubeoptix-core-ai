@@ -44,6 +44,14 @@ reports accept only the exact BCP 47 locales `pt-BR`, `en-US`, `es-ES`, and `it-
 Missing, empty, unsupported, or unavailable settings stop report generation with an
 explicit configuration error; no language fallback is applied.
 
+If the endpoint returns HTTP 404, verify that `SYSTEM_SETTINGS_URL` addresses the
+correct service and that a system-settings record exists. The configurations API
+also returns 404 when no settings have been created yet. Create the settings
+through the configuration UI or API, choosing one of the supported locales above.
+The configurations API's default `en` is not accepted by this service; specify
+`en-US` explicitly for English reports. Do not send a `PUT` blindly: it also
+replaces fields in an existing settings record. Once configured, retry the analysis.
+
 ### `POST /analysis`
 
 Runs analysis for one or more namespaces provided in the request. For each valid namespace, it writes a Markdown report to `KUBEOPTIX_OUTPUT_DIR`. The output directory is created automatically if it does not exist.

@@ -663,6 +663,12 @@ def resolve_system_locale(*, url: str | None = None, timeout: float = 5.0) -> st
     except httpx.HTTPStatusError as exc:
         body = exc.response.content.decode("utf-8", errors="replace").strip()
         detail = f": {body}" if body else ""
+        if exc.response.status_code == 404:
+            detail += (
+                ". Verifique SYSTEM_SETTINGS_URL e se as configurações do sistema "
+                "foram criadas na configurations API. Configure language com um "
+                "locale suportado: " + ", ".join(SUPPORTED_LOCALES)
+            )
         raise ConfigurationError(
             f"Falha ao consultar {endpoint} (HTTP {exc.response.status_code}){detail}"
         ) from exc

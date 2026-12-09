@@ -158,6 +158,22 @@ def test_resolve_system_locale_surfaces_http_status_and_body(
         i18n.resolve_system_locale()
 
 
+def test_resolve_system_locale_explains_missing_settings_or_endpoint(
+    settings_http,
+) -> None:
+    settings_http(lambda request: httpx.Response(404))
+
+    with pytest.raises(ConfigurationError) as exc_info:
+        i18n.resolve_system_locale(url="http://configurations-api:8000/system-settings")
+
+    message = str(exc_info.value)
+    assert "HTTP 404" in message
+    assert "SYSTEM_SETTINGS_URL" in message
+    assert "pt-BR" in message
+    assert "en-US" in message
+    assert "configura" in message.lower()
+
+
 def test_resolve_system_locale_follows_http_redirects(settings_http) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/system-settings":
