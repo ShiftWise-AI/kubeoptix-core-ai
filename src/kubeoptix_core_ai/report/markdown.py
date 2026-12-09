@@ -41,6 +41,7 @@ from kubeoptix_core_ai.models.inventory import (
 from kubeoptix_core_ai.analysis.certificates import (
     assess_certificate,
     build_certificate_readiness,
+    quantum_component,
 )
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.workload import Workload
@@ -57,6 +58,7 @@ from kubeoptix_core_ai.report.i18n import (
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
+from kubeoptix_core_ai.report.quantum import render_quantum_evidence
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_namespace_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
@@ -1699,6 +1701,10 @@ def _certificate_assessment_section(
     assessments = tuple(assess_certificate(c, now=now) for c in ctx.certificates)
     readiness = build_certificate_readiness(assessments)
     sections = [f"## 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
+    sections.append(render_quantum_evidence(
+        ctx.quantum_evidence, locale, ctx.bundle.quantum_evidence_error, ctx.certificates,
+    ))
+    sections.append("")
     if not assessments:
         sections.append(t("No digital certificate metadata was found under resources/certificates/ or in collected Secrets."))
         return "\n".join(sections)
@@ -1729,7 +1735,9 @@ def _certificate_assessment_section(
         ))
         crypto_rows.append((
             identifier, c.signature_algorithm or unknown,
+            quantum_component(c.signature_algorithm).value,
             c.public_key_algorithm or unknown,
+            quantum_component(c.public_key_algorithm).value,
             f"{c.key_size or unknown} / {c.curve or unknown}",
             ", ".join(c.usages) or unknown,
             statuses.get(c.usage_confidence, unknown),
@@ -1748,7 +1756,9 @@ def _certificate_assessment_section(
         ))
         detail_rows.append((
             identifier, c.serial or unknown, c.fingerprint or unknown,
-            ", ".join(c.certificate_chain) or unknown, c.source.file_path,
+            ", ".join(c.certificate_chain) or unknown,
+            "; ".join(f"{key}: {', '.join(values)}" for key, values in c.extensions.items()) or unknown,
+            c.source.file_path,
         ))
         row = (
             identifier, c.namespace, risk, "; ".join(t(e) for e in assessment.evidence),
@@ -1762,24 +1772,24 @@ def _certificate_assessment_section(
     sections.extend([
         f"### 1. {t('Executive Summary')}", "",
         f"- {t('Certificates identified')}: **{readiness.total}**.",
-        f"- {t('Quantum-vulnerable certificates')}: **{readiness.quantum_vulnerable_count}**.",
+        f"- {t('Identified quantum-vulnerable certificates')}: **{readiness.quantum_vulnerable_count}**.",
         f"- {t('Certificates requiring lifecycle attention')}: **{readiness.lifecycle_attention_count}**.",
         "", t("Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm."),
         "", f"### 2. {t('Certificate Inventory')}", "",
         table(("Certificate", "Namespace", "Resource", "Key / Index", "Subject / CN", "Issuer", "SANs"), inventory_rows),
-        table(("Certificate", "Signature", "Public key", "Key bits / Curve", "Usage", "Confidence", "Workloads"), crypto_rows),
-        table(("Certificate", "Serial", "SHA-256 fingerprint", "Certificate chain", "Source"), detail_rows),
+        table(("Certificate", "Signature", "Signature quantum status", "Public key", "Public-key quantum status", "Key bits / Curve", "Usage", "Confidence", "Workloads"), crypto_rows),
+        table(("Certificate", "Serial", "SHA-256 fingerprint", "Certificate chain", "Extensions", "Source"), detail_rows),
         "", f"### 3. {t('Certificate Lifecycle Analysis')}", "",
         table(("Certificate", "Not Before", "Not After", "Days remaining", "Lifecycle status", "Self-signed", "Chain verified", "Risk"), lifecycle_rows),
         "", f"### 4. {t('Legacy Cryptography Detection')}", "",
-        f"- {t('Legacy-algorithm certificates')}: **{readiness.legacy_percent:.1f}%**.",
+        f"- {t('Certificates with identified legacy algorithms')}: **{readiness.legacy_percent:.1f}%**.",
         t("Rules check SHA-1, MD5, DSA, weak RSA keys and obsolete ECC curves when algorithm metadata is available."),
         "", f"### 5. {t('Quantum Vulnerability Assessment')}", "",
         chart("Quantum vulnerability distribution", quantum_counts),
         chart("Certificate distribution by risk", risk_counts),
         "", f"### 6. {t('Quantum Readiness Assessment')}", "",
-        f"- {t('RSA certificates')}: **{readiness.rsa_percent:.1f}%**.",
-        f"- {t('ECC certificates')}: **{readiness.ecc_percent:.1f}%**.",
+        f"- {t('Certificates with identified RSA keys')}: **{readiness.rsa_percent:.1f}%**.",
+        f"- {t('Certificates with identified ECC keys')}: **{readiness.ecc_percent:.1f}%**.",
         f"- {t('Post-quantum components identified')}: **{readiness.post_quantum_percent:.1f}%**.",
         f"- {t('Metadata insufficient')}: **{readiness.insufficient_percent:.1f}%**.",
         t("Readiness requires validation of clients, servers, TLS libraries and PKI. HNDL sensitivity cannot be inferred from certificate metadata alone."),

@@ -63,3 +63,7 @@ class AnalysisContext:
     @property
     def certificates(self):
         return self.bundle.certificates
+
+    @property
+    def quantum_evidence(self):
+        return self.bundle.quantum_evidence

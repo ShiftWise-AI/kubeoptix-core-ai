@@ -55,6 +55,7 @@ class CertificateSpec(BaseModel):
     not_before: datetime | None = None
     not_after: datetime | None = None
     certificate_chain: tuple[str, ...] = ()
+    extensions: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     applications: tuple[str, ...] = ()
     workloads: tuple[str, ...] = ()
     usages: tuple[str, ...] = ()

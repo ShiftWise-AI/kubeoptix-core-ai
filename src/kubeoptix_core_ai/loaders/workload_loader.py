@@ -33,6 +33,8 @@ from kubeoptix_core_ai.parsers.certificate import (
     parse_certificate_metadata,
     parse_certificate_secret,
 )
+from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
+from kubeoptix_core_ai.models.quantum import QuantumEvidence
 from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
@@ -78,6 +80,7 @@ _TRACKED_PATH_ATTRS = frozenset(
         "pdb_files",
         "secret_files",
         "certificate_files",
+        "quantum_evidence_files",
         "pvc_files",
         "service_files",
         "route_files",
@@ -212,6 +215,13 @@ class WorkloadLoader:
             processed_files,
             logger,
         )
+        quantum_evidence, snapshot_certificates, quantum_error = _load_quantum_evidence(
+            paths, parse_errors, processed_files,
+        )
+        if quantum_evidence is not None:
+            certificates = snapshot_certificates
+        elif quantum_error:
+            certificates = ()
 
         return NamespaceWorkloadBundle(
             namespace=namespace,
@@ -228,6 +238,8 @@ class WorkloadLoader:
             pod_logs=pod_logs,
             secret_references=secret_references,
             certificates=certificates,
+            quantum_evidence=quantum_evidence,
+            quantum_evidence_error=quantum_error,
         )
 
     def load_fleet_workloads(self) -> tuple[Workload, ...]:
@@ -557,6 +569,35 @@ def _load_inventory_resources(
         tuple(sorted(events, key=lambda e: e.name)),
         tuple(sorted(pod_logs, key=lambda p: p.pod_name)),
     )
+
+
+def _load_quantum_evidence(
+    paths,
+    parse_errors: list[str],
+    processed_files: list[str],
+) -> tuple[QuantumEvidence | None, tuple[CertificateSpec, ...], str | None]:
+    candidates: list[tuple[QuantumEvidence, tuple[CertificateSpec, ...]]] = []
+    invalid = False
+    for path in paths.quantum_evidence_files:
+        try:
+            candidates.append(parse_quantum_evidence(path, paths.namespace))
+            processed_files.append(str(path))
+        except ParseError as exc:
+            invalid = True
+            parse_errors.append(str(exc))
+            logger.warning("%s", exc)
+    if invalid:
+        return None, (), "invalid_snapshot"
+    if not candidates:
+        return None, (), None
+    latest = max(evidence.collected_at for evidence, _ in candidates)
+    selected = [(evidence, certs) for evidence, certs in candidates if evidence.collected_at == latest]
+    if len(selected) != 1:
+        message = "Ambiguous quantum evidence: multiple snapshots share the latest collected_at"
+        parse_errors.append(message)
+        logger.warning("%s", message)
+        return None, (), "ambiguous_snapshot"
+    return selected[0][0], selected[0][1], None
 
 
 def _load_certificates(

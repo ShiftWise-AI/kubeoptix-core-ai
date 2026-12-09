@@ -63,6 +63,7 @@ class NamespacePaths:
     pdb_files: tuple[Path, ...] = ()
     secret_files: tuple[Path, ...] = ()
     certificate_files: tuple[Path, ...] = ()
+    quantum_evidence_files: tuple[Path, ...] = ()
     service_files: tuple[Path, ...] = ()
     route_files: tuple[Path, ...] = ()
     configmap_files: tuple[Path, ...] = ()
@@ -93,6 +94,7 @@ class NamespacePaths:
             + len(self.pdb_files)
             + len(self.secret_files)
             + len(self.certificate_files)
+            + len(self.quantum_evidence_files)
             + len(self.pvc_files)
             + len(self.service_files)
             + len(self.route_files)
@@ -306,6 +308,9 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         secret_files=secret_files,
         certificate_files=tuple(sorted(
             (namespace_root / "resources" / "certificates").rglob("*.txt")
+        )),
+        quantum_evidence_files=tuple(sorted(
+            (namespace_root / "resources" / "quantum-metadata").glob("run-*/evidence.json")
         )),
         service_files=service_files,
         route_files=route_files,

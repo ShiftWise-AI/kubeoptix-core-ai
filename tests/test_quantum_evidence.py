@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from kubeoptix_core_ai.analysis.certificates import assess_certificate, is_legacy_algorithm, quantum_component
+from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
+from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
+from kubeoptix_core_ai.models.certificate import QuantumResistance
+from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
+from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+
+
+def snapshot(collected_at: str, *, algorithm: str = "rsaEncryption") -> dict:
+    return {
+        "schema_version": 2, "namespace": "sample", "collected_at": collected_at,
+        "tls_client": "OpenSSL 3.2.0",
+        "certificate_evidence": {"status": "collected", "certificates": [{
+            "namespace": "sample", "resource": "secrets/web", "key": "tls.crt",
+            "certificate_index": 1, "subject": "CN=web", "issuer": "CN=issuer",
+            "not_before": "Jan  1 00:00:00 2025 GMT",
+            "not_after": "Jan  1 00:00:00 2030 GMT",
+            "serial": "AB", "sha256_fingerprint": "AA:BB",
+            "signature_algorithm": "ecdsa-with-SHA256",
+            "public_key_algorithm": algorithm, "public_key_details": "(2048 bit)",
+            "extensions": {"subject_alternative_name": {"critical": False, "value": ["DNS:web.test"]}},
+        }]},
+        "tls_probe_summary": {"status": "completed", "eligible": 1, "attempted": 1, "verified": 1, "failed": 0},
+        "routes": [{
+            "name": "web", "host": "web.example", "tls_termination": "edge",
+            "tls_observation": {"status": "verified", "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384",
+                                "key_exchange": "X25519", "verification_error": None},
+            "hndl_declarations": {
+                "annotations": {"data_classification": "confidential", "confidentiality_years": 10},
+                "operator_file": {"data_classification": "internal", "confidentiality_years": 5},
+            },
+        }],
+        "pods": [{"name": "web-pod", "containers": [{"name": "web", "type": "containers",
+                 "image": "example/web:v1", "image_id": "sha256:123"}], "hndl_declarations": None}],
+        "declared_evidence": [{
+            "category": "pki", "subject": "issuer", "status": "passed", "source": "operator",
+            "observed_at": "2026-01-02T03:04:05Z",
+            "details": {"operation": "revocation", "result": "success", "api_key": "do-not-print"},
+            "references": ["report-1", "https://example.test/report?token=do-not-print"],
+        }],
+        "declared_evidence_coverage": {"pki": "provided"},
+        "limitations": ["One connection only"],
+    }
+
+
+def write_run(root: Path, run: str, data: object) -> Path:
+    path = root / "sample" / "resources" / "quantum-metadata" / run / "evidence.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def config_for(root: Path) -> AnalyzerConfig:
+    nodes = root / "nodes"
+    nodes.mkdir(exist_ok=True)
+    return AnalyzerConfig(workloads_base=root, worknodes_path=nodes)
+
+
+def test_latest_snapshot_not_random_id_and_no_cross_run_mixing(tmp_path: Path) -> None:
+    write_run(tmp_path, "run-z", snapshot("2025-01-01T00:00:00Z", algorithm="ML-DSA-65"))
+    latest = write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z"))
+    config = config_for(tmp_path)
+    progress = []
+    bundle = WorkloadLoader(config).load_namespace("sample", on_file_processed=lambda n, total: progress.append((n, total)))
+    assert scan_namespace_files(tmp_path / "sample").files_to_process_count == 2
+    assert progress[-1] == (2, 2)
+    assert bundle.quantum_evidence is not None
+    assert bundle.quantum_evidence.source_path == str(latest)
+    assert len(bundle.certificates) == 1
+    cert = bundle.certificates[0]
+    assert cert.public_key_algorithm == "rsaEncryption"
+    assert cert.signature_algorithm == "ecdsa-with-SHA256"
+    assert cert.key_size == 2048
+    assert cert.sans == ("DNS:web.test",)
+    assert assess_certificate(cert, datetime(2026, 1, 1, tzinfo=timezone.utc)).quantum_resistance == QuantumResistance.QUANTUM_VULNERABLE
+    assert not is_legacy_algorithm(cert)
+
+
+@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
+def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: Path, locale: str) -> None:
+    path = write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    report = MarkdownReportGenerator(locale).generate(bundle)
+    assert str(path) in report
+    assert "X25519" in report and "TLSv1.3" in report
+    assert "id-ecPublicKey" in report and "ecdsa-with-SHA256" in report
+    assert "confidential" in report and "internal" in report
+    assert "report-1" in report
+    assert "do-not-print" not in report
+    assert "QUANTUM_VULNERABLE" in report
+    assert {
+        "pt-BR": "EVIDÊNCIA INSUFICIENTE", "en-US": "INSUFFICIENT EVIDENCE",
+        "es-ES": "EVIDENCIA INSUFICIENTE", "it-IT": "EVIDENZA INSUFFICIENTE",
+    }[locale] in report
+
+
+@pytest.mark.parametrize("invalid", ["invalid", "tie", "wrong-namespace"])
+def test_ambiguous_or_invalid_snapshot_never_falls_back_to_older(tmp_path: Path, invalid: str) -> None:
+    write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z"))
+    value = snapshot("2026-01-01T00:00:00Z")
+    if invalid == "invalid":
+        value["collected_at"] = "invalid"
+    if invalid == "wrong-namespace":
+        value["namespace"] = "other"
+    write_run(tmp_path, "run-b", value)
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+    assert bundle.quantum_evidence is None
+    assert bundle.quantum_evidence_error
+    assert not bundle.certificates
+    assert bundle.parse_errors
+
+
+def test_uncollected_certificates_are_not_replaced_by_old_files(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    data["certificate_evidence"] = {"status": "not_collected", "certificates": []}
+    write_run(tmp_path, "run-a", data)
+    old = tmp_path / "sample/resources/certificates/run-old/secrets/web/tls.crt-1.txt"
+    old.parent.mkdir(parents=True)
+    old.write_text("namespace=sample\nresource=secrets/web\nsubject=CN=old\n", encoding="utf-8")
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+    assert bundle.quantum_evidence is not None
+    assert bundle.quantum_evidence.certificate_status == "not_collected"
+    assert not bundle.certificates
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "expected"),
+    [
+        ("id-ecPublicKey", QuantumResistance.QUANTUM_VULNERABLE),
+        ("ecdsa-with-SHA256", QuantumResistance.QUANTUM_VULNERABLE),
+        ("dsa_with_SHA256", QuantumResistance.QUANTUM_VULNERABLE),
+        ("ML-DSA-65", QuantumResistance.QUANTUM_RESISTANT_COMPONENT),
+        ("SHA-256", QuantumResistance.QUANTUM_NOT_APPLICABLE),
+        (None, QuantumResistance.QUANTUM_NOT_APPLICABLE),
+    ],
+)
+def test_certificate_components_classified_separately(algorithm, expected) -> None:
+    assert quantum_component(algorithm) == expected
+
+
+def test_snapshot_mixed_classical_key_and_pq_signature_is_not_pq_ready(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    data["certificate_evidence"]["certificates"][0]["signature_algorithm"] = "ML-DSA-65"
+    write_run(tmp_path, "run-a", data)
+    cert, = WorkloadLoader(config_for(tmp_path)).load_namespace("sample").certificates
+    assert assess_certificate(cert).quantum_resistance == QuantumResistance.QUANTUM_VULNERABLE

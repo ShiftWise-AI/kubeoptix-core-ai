@@ -33,11 +33,11 @@ def is_legacy_algorithm(certificate: CertificateSpec) -> bool:
     signature = normalize_algorithm(certificate.signature_algorithm)
     public = normalize_algorithm(certificate.public_key_algorithm)
     curve = normalize_algorithm(certificate.curve)
-    if "MLDSA" in public or "SLHDSA" in public or "MLDSA" in signature or "SLHDSA" in signature:
-        return False
     if any(token in signature for token in ("SHA1", "MD5")):
         return True
-    if "DSA" in public or "DSA" in signature:
+    if public in ("DSA", "DSAPUBLICKEY") or (
+        "DSA" in signature and not any(x in signature for x in ("ECDSA", "MLDSA", "SLHDSA"))
+    ):
         return True
     if "RSA" in public and certificate.key_size is not None and certificate.key_size < LEGACY_RSA_KEY_MIN:
         return True
@@ -46,18 +46,23 @@ def is_legacy_algorithm(certificate: CertificateSpec) -> bool:
     return False
 
 
-def quantum_resistance(certificate: CertificateSpec) -> QuantumResistance:
-    public = normalize_algorithm(certificate.public_key_algorithm)
-    signature = normalize_algorithm(certificate.signature_algorithm)
-    combined = f"{public} {signature}"
-    if any(name in combined for name in ("MLDSA", "SLHDSA")):
-        return QuantumResistance.QUANTUM_RESISTANT_COMPONENT
-    if "HYBRID" in combined:
-        return QuantumResistance.QUANTUM_HYBRID
-    if any(name in combined for name in ("RSA", "ECC", "ECDSA", "ECDH", "ECDHE", "ED25519", "ED448", "DH", "DSA")):
+def quantum_component(algorithm: str | None) -> QuantumResistance:
+    value = normalize_algorithm(algorithm)
+    classical = ("RSA", "ECC", "ECPUBLICKEY", "ECDSA", "ECDH", "ED25519", "ED448", "DIFFIEHELLMAN")
+    if any(name in value for name in classical) or value.startswith("DSA") or value == "DH":
         return QuantumResistance.QUANTUM_VULNERABLE
-    if not public and not signature:
-        return QuantumResistance.QUANTUM_NOT_APPLICABLE
+    if any(name in value for name in ("MLDSA", "SLHDSA")):
+        return QuantumResistance.QUANTUM_RESISTANT_COMPONENT
+    return QuantumResistance.QUANTUM_NOT_APPLICABLE
+
+
+def quantum_resistance(certificate: CertificateSpec) -> QuantumResistance:
+    public = quantum_component(certificate.public_key_algorithm)
+    signature = quantum_component(certificate.signature_algorithm)
+    if QuantumResistance.QUANTUM_VULNERABLE in (public, signature):
+        return QuantumResistance.QUANTUM_VULNERABLE
+    if QuantumResistance.QUANTUM_RESISTANT_COMPONENT in (public, signature):
+        return QuantumResistance.QUANTUM_RESISTANT_COMPONENT
     return QuantumResistance.QUANTUM_NOT_APPLICABLE
 
 
@@ -89,7 +94,7 @@ def weak_key(certificate: CertificateSpec) -> bool:
         return False
     if "RSA" in public:
         return certificate.key_size is not None and certificate.key_size < 2048
-    if "DSA" in public:
+    if public in ("DSA", "DSAPUBLICKEY"):
         return True
     if ("ECC" in public or "ECDSA" in public or "ECDH" in public or curve):
         return bool(curve and any(curve == normalize_algorithm(v) for v in WEAK_ECC_CURVES))
@@ -123,7 +128,7 @@ def classify_risk(
     if legacy and not weak:
         evidence.append("A legacy cryptographic algorithm is identified.")
     if resistance == QuantumResistance.QUANTUM_VULNERABLE:
-        evidence.append("The certificate uses a public-key mechanism vulnerable to Shor's algorithm.")
+        evidence.append("The certificate includes a signature or public-key mechanism vulnerable to Shor's algorithm.")
     elif resistance == QuantumResistance.QUANTUM_RESISTANT_COMPONENT:
         evidence.append("A standardized post-quantum cryptographic component is identified.")
     elif resistance == QuantumResistance.QUANTUM_HYBRID:
@@ -134,13 +139,15 @@ def classify_risk(
     post_quantum = "MLDSA" in public or "SLHDSA" in public or "MLDSA" in signature or "SLHDSA" in signature
     insecure_signature = (
         any(token in signature for token in ("SHA1", "MD5"))
-        or ("DSA" in public and not post_quantum)
+        or (public in ("DSA", "DSAPUBLICKEY") and not post_quantum)
     )
     if lifecycle == CertificateLifecycleStatus.EXPIRED or insecure_signature or weak:
         return CertificateRisk.CRITICAL if lifecycle == CertificateLifecycleStatus.EXPIRED or insecure_signature else CertificateRisk.HIGH, legacy, tuple(evidence)
     if legacy or resistance == QuantumResistance.QUANTUM_VULNERABLE:
         return CertificateRisk.HIGH, legacy, tuple(evidence)
     if resistance in (QuantumResistance.QUANTUM_RESISTANT_COMPONENT, QuantumResistance.QUANTUM_HYBRID):
+        if not certificate.public_key_algorithm or not certificate.signature_algorithm:
+            return CertificateRisk.UNKNOWN, legacy, tuple(evidence)
         return CertificateRisk.LOW, legacy, tuple(evidence)
     if resistance == QuantumResistance.QUANTUM_NOT_APPLICABLE:
         if not certificate.public_key_algorithm and not certificate.signature_algorithm:
@@ -153,7 +160,6 @@ def assess_certificate(certificate: CertificateSpec, now: datetime | None = None
     lifecycle = lifecycle_status(certificate, now)
     resistance = quantum_resistance(certificate)
     risk, legacy, evidence = classify_risk(certificate, now=now)
-    hndl = bool(certificate.usages and resistance == QuantumResistance.QUANTUM_VULNERABLE)
     return CertificateAssessment(
         certificate=certificate,
         lifecycle_status=lifecycle,
@@ -161,8 +167,8 @@ def assess_certificate(certificate: CertificateSpec, now: datetime | None = None
         risk=risk,
         legacy=legacy,
         weak_key=weak_key(certificate),
-        currently_secure=(risk not in (CertificateRisk.CRITICAL, CertificateRisk.HIGH)),
-        hndl_sensitive=hndl,
+        currently_secure=False if lifecycle in (CertificateLifecycleStatus.EXPIRED, CertificateLifecycleStatus.NOT_YET_VALID) or legacy else None,
+        hndl_sensitive=False,
         evidence=evidence,
     )
 
@@ -181,7 +187,7 @@ def build_certificate_readiness(assessments: tuple[CertificateAssessment, ...]) 
     )
     ecc_count = sum(
         1 for a in assessments
-        if any(v in normalize_algorithm(a.certificate.public_key_algorithm) for v in ("ECC", "ECDSA", "ECDH"))
+        if any(v in normalize_algorithm(a.certificate.public_key_algorithm) for v in ("ECC", "ECDSA", "ECDH", "ECPUBLICKEY"))
     )
     legacy_count = sum(1 for a in assessments if a.legacy)
     pq_count = sum(

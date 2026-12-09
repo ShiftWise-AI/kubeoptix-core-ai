@@ -106,6 +106,8 @@ def parse_certificate_metadata(file_path: Path, namespace: str) -> CertificateSp
     cn = re.search(r"(?:^|(?<!\\),)CN=((?:\\.|[^,])*)", subject or "")
     key = fields.get("key")
     route_certificate = resource_kind == "Route" and key == "certificate"
+    key_details = fields.get("public_key_details", "")
+    bits = re.search(r"\((\d+)\s+bit\)", key_details, re.IGNORECASE)
     return CertificateSpec(
         name=f"{resource}/{key or file_path.stem}#{certificate_index or 1}",
         namespace=fields.get("namespace") or namespace,
@@ -114,6 +116,10 @@ def parse_certificate_metadata(file_path: Path, namespace: str) -> CertificateSp
         certificate_index=certificate_index,
         serial=fields.get("serial"),
         fingerprint=fields.get("sha256 Fingerprint"),
+        signature_algorithm=fields.get("signature_algorithm"),
+        public_key_algorithm=fields.get("public_key_algorithm"),
+        key_size=int(bits.group(1)) if bits else None,
+        curve=fields.get("public_key_curve"),
         subject=subject,
         common_name=cn.group(1) if cn else None,
         issuer=fields.get("issuer"),

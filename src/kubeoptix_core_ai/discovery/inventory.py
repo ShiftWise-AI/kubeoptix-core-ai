@@ -63,7 +63,7 @@ def _is_ignored_path(path: Path, namespace_root: Path) -> str | None:
         return "ReplicaSet histórico (não é fonte canônica de workload)"
 
     if path.suffix.lower() not in COUNTED_EXTENSIONS:
-        if not _is_certificate_metadata(path, namespace_root):
+        if not _is_certificate_metadata(path, namespace_root) and not _is_quantum_evidence(path, namespace_root):
             return f"extensão não suportada ({path.suffix})"
 
     if not _is_processable_file(path, namespace_root):
@@ -73,7 +73,7 @@ def _is_ignored_path(path: Path, namespace_root: Path) -> str | None:
 
 
 def _is_processable_file(path: Path, namespace_root: Path) -> bool:
-    if _is_certificate_metadata(path, namespace_root):
+    if _is_certificate_metadata(path, namespace_root) or _is_quantum_evidence(path, namespace_root):
         return True
     try:
         rel = path.relative_to(namespace_root)
@@ -166,6 +166,17 @@ def _is_certificate_metadata(path: Path, namespace_root: Path) -> bool:
     )
 
 
+def _is_quantum_evidence(path: Path, namespace_root: Path) -> bool:
+    try:
+        parts = path.relative_to(namespace_root).parts
+    except ValueError:
+        return False
+    return (
+        len(parts) == 4 and parts[:2] == ("resources", "quantum-metadata")
+        and parts[2].startswith("run-") and parts[3] == "evidence.json"
+    )
+
+
 def scan_namespace_files(namespace_root: Path) -> NamespaceFileInventory:
     """Varre o namespace e classifica arquivos encontrados, processáveis e ignorados."""
     if not namespace_root.is_dir():
@@ -180,7 +191,7 @@ def scan_namespace_files(namespace_root: Path) -> NamespaceFileInventory:
         if not path.is_file():
             continue
         if path.suffix.lower() not in COUNTED_EXTENSIONS:
-            if not _is_certificate_metadata(path, namespace_root):
+            if not _is_certificate_metadata(path, namespace_root) and not _is_quantum_evidence(path, namespace_root):
                 continue
 
         found.append(str(path))

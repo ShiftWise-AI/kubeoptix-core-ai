@@ -59,11 +59,31 @@ The assessment recursively reads the harvester's OpenSSL metadata files from
 `run-*/<kind>/<name>/<key>-<index>.txt`. Existing Secret YAML inputs remain
 supported; no additional cluster collection is performed.
 
+When schema-version-2 files exist at
+`<KUBEOPTIX_METADATA_DIR>/<namespace>/resources/quantum-metadata/run-*/evidence.json`,
+the assessment selects the unique latest valid `collected_at` timestamp and uses
+only that snapshot's `certificate_evidence` for the certificate section. It does
+not mix certificates from other runs or fall back when the selected snapshot
+reports `not_collected`. A malformed snapshot or a tie for the latest timestamp
+prevents selection and is reported as an ingestion error; older snapshots are not
+silently substituted. When no quantum snapshot exists, legacy certificate files
+and Secret YAMLs remain available as before, and readiness remains insufficient.
+
+The readiness section separates TLS observations, certificates, PKI, operator
+assertions and HNDL. A successful probe is one connection from the collector and
+does not establish post-quantum support. Operator declarations are not independent
+verification. Complete scope, acceptance criteria and verifiable proof are not
+established automatically, so the readiness verdict remains insufficient rather
+than treating missing or declared data as a pass. Untrusted free-text details and
+potentially sensitive references may be withheld; consult the selected JSON
+securely for full operator-provided evidence.
+
 The certificate section includes tables for the resource, key/index, subject,
 issuer, SANs, serial, SHA-256 fingerprint, validity dates, remaining days,
 algorithms (when available), lifecycle, risk and source file. Each collected
-certificate entry, including chain members and separate collection runs, is
-reported with its source. Malformed files are recorded as ingestion errors
+certificate entry, including chain members, is reported with its source.
+Without a quantum snapshot, certificate files from separate runs are listed
+separately. Malformed files are recorded as ingestion errors
 without interrupting other certificates.
 
 Headings, tables, evidence and recommendations follow the selected system locale
