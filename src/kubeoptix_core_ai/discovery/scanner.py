@@ -90,6 +90,7 @@ class NamespacePaths:
             + len(self.hpa_files)
             + len(self.vpa_files)
             + len(self.pdb_files)
+            + len(self.secret_files)
             + len(self.pvc_files)
             + len(self.service_files)
             + len(self.route_files)

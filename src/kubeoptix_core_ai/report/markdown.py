@@ -37,6 +37,10 @@ from kubeoptix_core_ai.models.inventory import (
     SecretReference,
     ServiceSpec,
 )
+from kubeoptix_core_ai.analysis.certificates import (
+    assess_certificate,
+    build_certificate_readiness,
+)
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.finding_groups import (
@@ -1662,6 +1666,172 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
     return intro + _md_table(("Secret (nome)", "Forma de uso", "Workload"), rows)
 
 
+def _certificate_assessment_section(ctx) -> str:
+    certificates = ctx.certificates
+    assessments = tuple(assess_certificate(certificate) for certificate in certificates)
+    readiness = build_certificate_readiness(assessments)
+    if not certificates:
+        return (
+            "## 7. Digital Certificate Security & Quantum Readiness\n\n"
+            "_No digital certificate metadata was identified in the collected Secret artifacts._\n\n"
+            "### Limitations\n\n"
+            "- A certificate inventory cannot be inferred from Secret names alone.\n"
+            "- X.509 data or explicitly collected certificate metadata is required."
+        )
+
+    inventory_rows: list[tuple[str, ...]] = []
+    lifecycle_rows: list[tuple[str, ...]] = []
+    finding_rows: list[tuple[str, ...]] = []
+    algorithm_counts: Counter[str] = Counter()
+    risk_counts: Counter[str] = Counter()
+    quantum_counts: Counter[str] = Counter()
+    namespace_risk: dict[str, Counter[str]] = {}
+
+    for assessment in assessments:
+        certificate = assessment.certificate
+        algorithm_counts[certificate.public_key_algorithm or "UNKNOWN"] += 1
+        risk_counts[assessment.risk.value] += 1
+        quantum_counts[assessment.quantum_resistance.value] += 1
+        namespace_risk.setdefault(certificate.namespace, Counter())[assessment.risk.value] += 1
+
+        expiry = certificate.not_after.isoformat() if certificate.not_after else "UNKNOWN"
+        issued = certificate.not_before.isoformat() if certificate.not_before else "UNKNOWN"
+        inventory_rows.append((
+            f"`{certificate.secret_name}`",
+            certificate.namespace,
+            certificate.certificate_type or "UNKNOWN",
+            certificate.common_name or certificate.subject or "UNKNOWN",
+            certificate.signature_algorithm or "UNKNOWN",
+            certificate.public_key_algorithm or "UNKNOWN",
+            str(certificate.key_size) if certificate.key_size else (certificate.curve or "UNKNOWN"),
+            issued,
+            expiry,
+            ", ".join(certificate.usages) if certificate.usages else "UNKNOWN",
+            certificate.usage_confidence,
+        ))
+        lifecycle_rows.append((
+            f"`{certificate.secret_name}`",
+            assessment.lifecycle_status.value,
+            certificate.issuer or "UNKNOWN",
+            "Yes" if certificate.is_self_signed else ("No" if certificate.is_self_signed is False else "UNKNOWN"),
+            "Yes" if certificate.chain_verified else ("No" if certificate.chain_verified is False else "UNKNOWN"),
+            assessment.risk.value,
+        ))
+        evidence = "; ".join(assessment.evidence)
+        finding_rows.append((
+            f"`{certificate.secret_name}`",
+            certificate.namespace,
+            assessment.risk.value,
+            evidence,
+            "Renew/replace and modernize PKI/TLS; evaluate ML-DSA, SLH-DSA and ML-KEM.",
+        ))
+
+    sections = [
+        "## 7. Digital Certificate Security & Quantum Readiness",
+        "",
+        "### 1. Executive Summary",
+        "",
+        f"- Certificates identified: **{readiness.total}**.",
+        f"- Quantum-vulnerable certificates: **{readiness.quantum_vulnerable_count}**.",
+        f"- Certificates requiring lifecycle attention: **{readiness.lifecycle_attention_count}**.",
+        f"- Potential HNDL-sensitive services: **{readiness.hndl_count}**.",
+        "",
+        "> This section classifies certificate and public-key metadata only. It does not claim quantum readiness for the complete TLS connection or PKI.",
+        "",
+        "### 2. Certificate Inventory",
+        "",
+        _md_table(
+            ("Certificate / Secret", "Namespace", "Type", "Subject / CN", "Signature", "Public key", "Key / Curve", "Not Before", "Not After", "Usage", "Confidence"),
+            inventory_rows,
+        ),
+        "",
+        "### 3. Certificate Lifecycle Analysis",
+        "",
+        _md_table(
+            ("Certificate", "Lifecycle status", "Issuer", "Self-signed", "Chain verified", "Risk"),
+            lifecycle_rows,
+        ),
+        "",
+        "### 4. Legacy Cryptography Detection",
+        "",
+        f"- Legacy-algorithm certificates: **{readiness.legacy_percent:.1f}%**.",
+        "- Detection uses centralized rules for SHA-1, MD5, DSA, weak RSA keys and weak/obsolete ECC curves.",
+        "",
+        "### 5. Quantum Vulnerability Assessment",
+        "",
+        f"- Quantum-vulnerable: **{readiness.quantum_vulnerable_count}**.",
+        f"- Insufficient-data classifications: **{readiness.insufficient_percent:.1f}%**.",
+        "",
+        "```mermaid\nxychart-beta\n",
+        f'    title "Quantum vulnerability distribution"\n',
+        "    x-axis [" + ", ".join(f'\"{name}\"' for name in quantum_counts) + "]\n",
+        "    y-axis \"Certificates\"\n",
+        "    bar [" + ", ".join(str(v) for v in quantum_counts.values()) + "]\n"
+        "```",
+        "",
+        "```mermaid\nxychart-beta\n",
+        '    title "Certificate distribution by risk"\n',
+        "    x-axis [" + ", ".join(f'\"{name}\"' for name in risk_counts) + "]\n",
+        "    y-axis \"Certificates\"\n",
+        "    bar [" + ", ".join(str(v) for v in risk_counts.values()) + "]\n"
+        "```",
+        "",
+        "### 6. Quantum Readiness Assessment",
+        "",
+        f"- RSA certificates: **{readiness.rsa_percent:.1f}%**.",
+        f"- ECC certificates: **{readiness.ecc_percent:.1f}%**.",
+        f"- Post-quantum components identified: **{readiness.post_quantum_percent:.1f}%**.",
+        f"- Metadata insufficient: **{readiness.insufficient_percent:.1f}%**.",
+        "",
+        "Readiness is not established by a post-quantum certificate alone. Client and server protocol support, TLS libraries, PKI, and crypto-agility must also be validated.",
+        "",
+        "```mermaid\nxychart-beta\n",
+        '    title "Certificate distribution by public-key algorithm"\n',
+        "    x-axis [" + ", ".join(f'\"{name}\"' for name in algorithm_counts) + "]\n",
+        "    y-axis \"Certificates\"\n",
+        "    bar [" + ", ".join(str(v) for v in algorithm_counts.values()) + "]\n"
+        "```",
+        "",
+        "### 7. Risk Distribution by Namespace",
+        "",
+    ]
+    namespace_rows = [
+        (namespace, str(sum(counts.values())),
+         str(counts.get("CRITICAL", 0)), str(counts.get("HIGH", 0)),
+         str(counts.get("MEDIUM", 0)), str(counts.get("LOW", 0)),
+         str(counts.get("UNKNOWN", 0)))
+        for namespace, counts in sorted(namespace_risk.items())
+    ]
+    sections.append(_md_table(
+        ("Namespace", "Total", "Critical", "High", "Medium", "Low", "Unknown"),
+        namespace_rows,
+    ))
+    sections.extend([
+        "",
+        "### 8. Critical Findings",
+        "",
+        _md_table(
+            ("Certificate", "Namespace", "Risk", "Evidence", "Priority action"),
+            finding_rows,
+        ),
+        "",
+        "### 9. Recommended Actions",
+        "",
+        "- **Immediate:** renew expired certificates, remove proven unsafe algorithms, and repair incomplete trust chains.",
+        "- **Short/medium term:** modernize PKI, certificate automation, TLS versions, and cryptographic libraries.",
+        "- **Long term:** adopt ML-DSA, SLH-DSA and ML-KEM through validated hybrid/pure migrations and crypto-agile architecture.",
+        "",
+        "### 10. Migration Roadmap",
+        "",
+        "| Horizon | Actions |",
+        "|---|---|",
+        "| Immediate | Replace critical/expired certificates; remediate weak keys and legacy signatures. |",
+        "| Short/Medium Term | Inventory all TLS dependencies; test ML-KEM and PQ signature interoperability; upgrade PKI and libraries. |",
+        "| Long Term | Perform staged post-quantum migration, maintain rollback, and continuously assess HNDL exposure. |",
+    ])
+    return "\n".join(sections)
+
+
 def _unique_operators(operators: tuple[OperatorCSVSpec, ...]) -> tuple[OperatorCSVSpec, ...]:
     seen: dict[str, OperatorCSVSpec] = {}
     for op in operators:
@@ -2140,6 +2310,8 @@ class MarkdownReportGenerator:
             sections.append(_configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)))
         sections.append(_secrets_table(ctx.secret_references))
 
+        sections.extend(["", "---", "", _certificate_assessment_section(ctx), ""])
+
         sections.extend(["", "---", "", "## 7. Plano de ação", ""])
         sections.append("### Plano de ação\n")
         sections.append(_action_plan_table(report.findings, section_ids))
@@ -2172,3 +2344,55 @@ def write_assessment_report(
         content = embed_markdown_images(content, markdown_dir=output_dir)
     path.write_bytes(content.encode(REPORT_FILE_ENCODING))
     return path
+
+
+def write_assessment_pdf(
+    bundle: AssessmentBundle,
+    output_dir: Path,
+    *,
+    locale: str | None = None,
+) -> Path:
+    """Export the assessment Markdown as PDF when Pandoc is available.
+
+    PDF conversion is optional; Markdown remains the canonical report artifact.
+    """
+    import shutil
+    import subprocess
+
+    if shutil.which("pandoc") is None:
+        raise RuntimeError(
+            "PDF export requires Pandoc. Generate the Markdown report instead "
+            "or install Pandoc with a PDF engine."
+        )
+    markdown_path = write_assessment_report(
+        bundle,
+        output_dir,
+        inline_images=True,
+        locale=locale,
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    clean_namespace = bundle.analysis.namespace.removeprefix("ml-")
+    pdf_path = output_dir / f"ml-{clean_namespace}.pdf"
+    pdf_source = output_dir / f".{pdf_path.stem}.pdf-source.md"
+    pdf_content = markdown_path.read_text(encoding=REPORT_FILE_ENCODING)
+    pdf_content = pdf_content.replace("babel-lang: brazil\n", "")
+    pdf_content = pdf_content.replace("lang: pt-BR\n", "lang: en-US\n")
+    pdf_source.write_text(pdf_content, encoding=REPORT_FILE_ENCODING)
+    try:
+        subprocess.run(
+            [
+                "pandoc",
+                str(pdf_source),
+                "--from=gfm",
+                "--standalone",
+                "--pdf-engine=xelatex",
+                "-V",
+                "lang=en-US",
+                "-o",
+                str(pdf_path),
+            ],
+            check=True,
+        )
+    finally:
+        pdf_source.unlink(missing_ok=True)
+    return pdf_path

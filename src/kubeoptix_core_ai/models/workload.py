@@ -14,6 +14,7 @@ from kubeoptix_core_ai.models.inventory import (
     SecretReference,
     ServiceSpec,
 )
+from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.quantities import ResourceQuantity
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import (
@@ -143,6 +144,7 @@ class NamespaceWorkloadBundle(BaseModel):
     events: tuple[EventSpec, ...] = ()
     pod_logs: tuple[PodLogSummary, ...] = ()
     secret_references: tuple[SecretReference, ...] = ()
+    certificates: tuple[CertificateSpec, ...] = ()
 
     @property
     def workload_count(self) -> int:

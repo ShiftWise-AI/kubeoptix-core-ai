@@ -59,3 +59,7 @@ class AnalysisContext:
     @property
     def secret_references(self):
         return self.bundle.secret_references
+
+    @property
+    def certificates(self):
+        return self.bundle.certificates

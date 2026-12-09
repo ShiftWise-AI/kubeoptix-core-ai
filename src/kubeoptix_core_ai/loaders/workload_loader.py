@@ -27,6 +27,8 @@ from kubeoptix_core_ai.models.inventory import (
     SecretReference,
     ServiceSpec,
 )
+from kubeoptix_core_ai.models.certificate import CertificateSpec
+from kubeoptix_core_ai.parsers.certificate import parse_certificate_secret
 from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
@@ -70,6 +72,7 @@ _TRACKED_PATH_ATTRS = frozenset(
         "hpa_files",
         "vpa_files",
         "pdb_files",
+        "secret_files",
         "pvc_files",
         "service_files",
         "route_files",
@@ -197,6 +200,14 @@ class WorkloadLoader:
             )
         )
         secret_references = _build_secret_references(workloads)
+        certificates = _load_certificates(
+            paths,
+            secret_references,
+            routes,
+            parse_errors,
+            processed_files,
+            logger,
+        )
 
         return NamespaceWorkloadBundle(
             namespace=namespace,
@@ -212,6 +223,7 @@ class WorkloadLoader:
             events=events,
             pod_logs=pod_logs,
             secret_references=secret_references,
+            certificates=certificates,
         )
 
     def load_fleet_workloads(self) -> tuple[Workload, ...]:
@@ -541,6 +553,51 @@ def _load_inventory_resources(
         tuple(sorted(events, key=lambda e: e.name)),
         tuple(sorted(pod_logs, key=lambda p: p.pod_name)),
     )
+
+
+def _load_certificates(
+    paths,
+    secret_references: tuple[SecretReference, ...],
+    routes: tuple[RouteSpec, ...],
+    parse_errors: list[str],
+    processed_files: list[str],
+    logger,
+) -> tuple[CertificateSpec, ...]:
+    certificates: list[CertificateSpec] = []
+    route_names = {r.name for r in routes}
+    for secret_file in getattr(paths, "secret_files", ()) :
+        try:
+            certificate = parse_certificate_secret(secret_file)
+            processed_files.append(str(secret_file))
+            if certificate is None:
+                continue
+            refs = tuple(ref for ref in secret_references if ref.name == certificate.secret_name)
+            usages = list(certificate.usages)
+            confidence = certificate.usage_confidence
+            workloads = tuple(sorted({ref.workload for ref in refs}))
+            applications = tuple(sorted({
+                ref.workload.rsplit("-", 1)[0] if "-" in ref.workload else ref.workload
+                for ref in refs
+            }))
+            if certificate.secret_name in route_names:
+                if "Ingress / Route" not in usages:
+                    usages.append("Ingress / Route")
+                confidence = "HIGH"
+            if workloads:
+                if "TLS/HTTPS" not in usages:
+                    usages.append("TLS/HTTPS")
+                confidence = "MEDIUM" if confidence == "UNKNOWN" else confidence
+            certificates.append(certificate.model_copy(update={
+                "workloads": workloads,
+                "applications": applications,
+                "usages": tuple(sorted(set(usages))),
+                "usage_confidence": confidence,
+            }))
+        except Exception as exc:
+            msg = f"Failed to parse certificate metadata from {secret_file}: {exc}"
+            parse_errors.append(msg)
+            logger.warning(msg)
+    return tuple(sorted(certificates, key=lambda c: (c.namespace, c.secret_name)))
 
 
 def _build_secret_references(workloads: list[Workload]) -> tuple[SecretReference, ...]:
