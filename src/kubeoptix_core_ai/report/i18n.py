@@ -21,6 +21,142 @@ _BABEL_LANGUAGES = {
     "it-IT": "italian",
 }
 
+# Certificate messages are translated before metadata is interpolated, so names,
+# issuers, SANs and algorithm identifiers remain exactly as collected.
+_CERTIFICATE_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Digital Certificate Security & Quantum Readiness": (
+        "Segurança de certificados digitais e prontidão quântica",
+        "Seguridad de certificados digitales y preparación cuántica",
+        "Sicurezza dei certificati digitali e preparazione quantistica",
+    ),
+    "Executive Summary": ("Sumário executivo", "Resumen ejecutivo", "Riepilogo esecutivo"),
+    "Certificate Inventory": ("Inventário de certificados", "Inventario de certificados", "Inventario dei certificati"),
+    "Certificate Lifecycle Analysis": ("Análise do ciclo de vida dos certificados", "Análisis del ciclo de vida de los certificados", "Analisi del ciclo di vita dei certificati"),
+    "Legacy Cryptography Detection": ("Detecção de criptografia legada", "Detección de criptografía heredada", "Rilevamento della crittografia obsoleta"),
+    "Quantum Vulnerability Assessment": ("Avaliação de vulnerabilidade quântica", "Evaluación de vulnerabilidad cuántica", "Valutazione della vulnerabilità quantistica"),
+    "Quantum Readiness Assessment": ("Avaliação de prontidão quântica", "Evaluación de preparación cuántica", "Valutazione della preparazione quantistica"),
+    "Risk Distribution by Namespace": ("Distribuição de risco por namespace", "Distribución de riesgos por namespace", "Distribuzione del rischio per namespace"),
+    "Critical Findings": ("Achados críticos", "Hallazgos críticos", "Risultati critici"),
+    "Recommended Actions": ("Ações recomendadas", "Acciones recomendadas", "Azioni consigliate"),
+    "Migration Roadmap": ("Roteiro de migração", "Hoja de ruta de migración", "Piano di migrazione"),
+    "Certificate": ("Certificado", "Certificado", "Certificato"),
+    "Resource": ("Recurso", "Recurso", "Risorsa"),
+    "Key / Index": ("Chave / Índice", "Clave / Índice", "Chiave / Indice"),
+    "Subject / CN": ("Subject / CN", "Subject / CN", "Subject / CN"),
+    "Issuer": ("Emissor", "Emisor", "Emittente"),
+    "Signature": ("Assinatura", "Firma", "Firma"),
+    "Public key": ("Chave pública", "Clave pública", "Chiave pubblica"),
+    "Key bits / Curve": ("Bits da chave / Curva", "Bits de clave / Curva", "Bit della chiave / Curva"),
+    "Not Before": ("Válido a partir de", "Válido desde", "Valido dal"),
+    "Not After": ("Válido até", "Válido hasta", "Valido fino al"),
+    "Days remaining": ("Dias restantes", "Días restantes", "Giorni rimanenti"),
+    "Usage": ("Uso", "Uso", "Utilizzo"),
+    "Confidence": ("Confiança", "Confianza", "Affidabilità"),
+    "Lifecycle status": ("Estado do ciclo de vida", "Estado del ciclo de vida", "Stato del ciclo di vita"),
+    "Self-signed": ("Autoassinado", "Autofirmado", "Autofirmato"),
+    "Chain verified": ("Cadeia verificada", "Cadena verificada", "Catena verificata"),
+    "Risk": ("Risco", "Riesgo", "Rischio"),
+    "Evidence": ("Evidências", "Evidencias", "Evidenze"),
+    "Priority action": ("Ação prioritária", "Acción prioritaria", "Azione prioritaria"),
+    "Source": ("Origem", "Origen", "Origine"),
+    "Serial": ("Número de série", "Número de serie", "Numero di serie"),
+    "SHA-256 fingerprint": ("Impressão digital SHA-256", "Huella digital SHA-256", "Impronta SHA-256"),
+    "Workloads": ("Workloads", "Workloads", "Workload"),
+    "Certificate chain": ("Cadeia de certificados", "Cadena de certificados", "Catena dei certificati"),
+    "Unknown": ("Desconhecido", "Desconocido", "Sconosciuto"),
+    "Yes": ("Sim", "Sí", "Sì"),
+    "No": ("Não", "No", "No"),
+    "Critical": ("Crítico", "Crítico", "Critico"),
+    "High": ("Alto", "Alto", "Alto"),
+    "Medium": ("Médio", "Medio", "Medio"),
+    "Low": ("Baixo", "Bajo", "Basso"),
+    "Expired": ("Expirado", "Caducado", "Scaduto"),
+    "Expiring soon": ("Próximo do vencimento", "Próximo a caducar", "In scadenza"),
+    "Not yet valid": ("Ainda não válido", "Aún no válido", "Non ancora valido"),
+    "Valid": ("Válido", "Válido", "Valido"),
+    "Certificates identified": ("Certificados identificados", "Certificados identificados", "Certificati identificati"),
+    "Quantum-vulnerable certificates": ("Certificados vulneráveis a ataques quânticos", "Certificados vulnerables a ataques cuánticos", "Certificati vulnerabili agli attacchi quantistici"),
+    "Certificates requiring lifecycle attention": ("Certificados que requerem atenção ao ciclo de vida", "Certificados que requieren atención a su ciclo de vida", "Certificati che richiedono attenzione al ciclo di vita"),
+    "Legacy-algorithm certificates": ("Certificados com algoritmos legados", "Certificados con algoritmos heredados", "Certificati con algoritmi obsoleti"),
+    "RSA certificates": ("Certificados RSA", "Certificados RSA", "Certificati RSA"),
+    "ECC certificates": ("Certificados ECC", "Certificados ECC", "Certificati ECC"),
+    "Post-quantum components identified": ("Componentes pós-quânticos identificados", "Componentes poscuánticos identificados", "Componenti post-quantistici identificati"),
+    "Metadata insufficient": ("Metadados insuficientes", "Metadatos insuficientes", "Metadati insufficienti"),
+    "Quantum vulnerability distribution": ("Distribuição de vulnerabilidade quântica", "Distribución de vulnerabilidad cuántica", "Distribuzione della vulnerabilità quantistica"),
+    "Certificate distribution by risk": ("Distribuição de certificados por risco", "Distribución de certificados por riesgo", "Distribuzione dei certificati per rischio"),
+    "Certificate distribution by public-key algorithm": ("Distribuição de certificados por algoritmo de chave pública", "Distribución de certificados por algoritmo de clave pública", "Distribuzione dei certificati per algoritmo di chiave pubblica"),
+    "Certificates": ("Certificados", "Certificados", "Certificati"),
+    "Horizon": ("Horizonte", "Horizonte", "Orizzonte"),
+    "Actions": ("Ações", "Acciones", "Azioni"),
+    "Immediate": ("Imediato", "Inmediato", "Immediato"),
+    "Short/Medium Term": ("Curto/médio prazo", "Corto/medio plazo", "Breve/medio termine"),
+    "Long Term": ("Longo prazo", "Largo plazo", "Lungo termine"),
+    "No digital certificate metadata was found under resources/certificates/ or in collected Secrets.": (
+        "Nenhum metadado de certificado digital foi encontrado em resources/certificates/ ou nos Secrets coletados.",
+        "No se encontraron metadatos de certificados digitales en resources/certificates/ ni en los Secrets recopilados.",
+        "Nessun metadato di certificato digitale trovato in resources/certificates/ o nei Secret raccolti.",
+    ),
+    "Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm.": (
+        "Somente os metadados coletados são avaliados. Algoritmos ausentes, validação de confiança e negociação TLS permanecem desconhecidos; o hash da impressão digital não identifica o algoritmo de assinatura.",
+        "Solo se evalúan los metadatos recopilados. Los algoritmos ausentes, la validación de confianza y la negociación TLS siguen siendo desconocidos; el hash de la huella no identifica el algoritmo de firma.",
+        "Sono valutati solo i metadati raccolti. Algoritmi mancanti, verifica della fiducia e negoziazione TLS restano sconosciuti; l'hash dell'impronta non identifica l'algoritmo di firma.",
+    ),
+    "Readiness requires validation of clients, servers, TLS libraries and PKI. HNDL sensitivity cannot be inferred from certificate metadata alone.": (
+        "A prontidão exige validação de clientes, servidores, bibliotecas TLS e PKI. A sensibilidade a HNDL não pode ser inferida apenas dos metadados do certificado.",
+        "La preparación requiere validar clientes, servidores, bibliotecas TLS y PKI. La sensibilidad a HNDL no puede inferirse solo de los metadatos del certificado.",
+        "La preparazione richiede la verifica di client, server, librerie TLS e PKI. La sensibilità a HNDL non può essere dedotta dai soli metadati del certificato.",
+    ),
+    "Rules check SHA-1, MD5, DSA, weak RSA keys and obsolete ECC curves when algorithm metadata is available.": (
+        "As regras verificam SHA-1, MD5, DSA, chaves RSA fracas e curvas ECC obsoletas quando os metadados de algoritmos estão disponíveis.",
+        "Las reglas verifican SHA-1, MD5, DSA, claves RSA débiles y curvas ECC obsoletas cuando hay metadatos de algoritmos disponibles.",
+        "Le regole verificano SHA-1, MD5, DSA, chiavi RSA deboli e curve ECC obsolete quando sono disponibili metadati sugli algoritmi.",
+    ),
+    "Renew expired certificates; replace unsafe algorithms and weak keys.": (
+        "Renovar certificados expirados; substituir algoritmos inseguros e chaves fracas.",
+        "Renovar certificados caducados; sustituir algoritmos inseguros y claves débiles.",
+        "Rinnovare i certificati scaduti; sostituire algoritmi insicuri e chiavi deboli.",
+    ),
+    "Validate trust chains, automate renewal and modernize PKI, TLS and cryptographic libraries.": (
+        "Validar cadeias de confiança, automatizar renovações e modernizar PKI, TLS e bibliotecas criptográficas.",
+        "Validar cadenas de confianza, automatizar renovaciones y modernizar PKI, TLS y bibliotecas criptográficas.",
+        "Verificare le catene di fiducia, automatizzare i rinnovi e modernizzare PKI, TLS e librerie crittografiche.",
+    ),
+    "Evaluate ML-DSA, SLH-DSA and ML-KEM interoperability; plan a staged, crypto-agile migration.": (
+        "Avaliar a interoperabilidade de ML-DSA, SLH-DSA e ML-KEM; planejar uma migração gradual e criptoágil.",
+        "Evaluar la interoperabilidad de ML-DSA, SLH-DSA y ML-KEM; planificar una migración gradual y criptoágil.",
+        "Valutare l'interoperabilità di ML-DSA, SLH-DSA e ML-KEM; pianificare una migrazione graduale e cripto-agile.",
+    ),
+    "Collect missing algorithm metadata and validate certificate usage and trust.": (
+        "Coletar metadados de algoritmos ausentes e validar o uso e a confiança do certificado.",
+        "Recopilar los metadatos de algoritmos ausentes y validar el uso y la confianza del certificado.",
+        "Raccogliere i metadati mancanti sugli algoritmi e verificare utilizzo e fiducia del certificato.",
+    ),
+    "No critical findings were identified in the available metadata.": (
+        "Nenhum achado crítico foi identificado nos metadados disponíveis.",
+        "No se identificaron hallazgos críticos en los metadatos disponibles.",
+        "Nessun risultato critico identificato nei metadati disponibili.",
+    ),
+    "The certificate is expired.": ("O certificado está expirado.", "El certificado ha caducado.", "Il certificato è scaduto."),
+    "The certificate is not yet valid.": ("O certificado ainda não é válido.", "El certificado aún no es válido.", "Il certificato non è ancora valido."),
+    "The certificate expires within 30 days.": ("O certificado expira em até 30 dias.", "El certificado caduca en un plazo de 30 días.", "Il certificato scade entro 30 giorni."),
+    "The signature algorithm is legacy or cryptographically weak.": ("O algoritmo de assinatura é legado ou criptograficamente fraco.", "El algoritmo de firma es heredado o criptográficamente débil.", "L'algoritmo di firma è obsoleto o crittograficamente debole."),
+    "The public-key size or curve is inadequately weak.": ("O tamanho da chave pública ou a curva é inadequadamente fraco.", "El tamaño de la clave pública o la curva es inadecuadamente débil.", "La dimensione della chiave pubblica o la curva è inadeguatamente debole."),
+    "A legacy cryptographic algorithm is identified.": ("Um algoritmo criptográfico legado foi identificado.", "Se identificó un algoritmo criptográfico heredado.", "È stato identificato un algoritmo crittografico obsoleto."),
+    "The certificate uses a public-key mechanism vulnerable to Shor's algorithm.": ("O certificado usa um mecanismo de chave pública vulnerável ao algoritmo de Shor.", "El certificado usa un mecanismo de clave pública vulnerable al algoritmo de Shor.", "Il certificato usa un meccanismo a chiave pubblica vulnerabile all'algoritmo di Shor."),
+    "A standardized post-quantum cryptographic component is identified.": ("Um componente criptográfico pós-quântico padronizado foi identificado.", "Se identificó un componente criptográfico poscuántico estandarizado.", "È stato identificato un componente crittografico post-quantistico standardizzato."),
+    "A hybrid traditional/post-quantum configuration is identified.": ("Uma configuração híbrida tradicional/pós-quântica foi identificada.", "Se identificó una configuración híbrida tradicional/poscuántica.", "È stata identificata una configurazione ibrida tradizionale/post-quantistica."),
+    "Certificate metadata is insufficient for a complete cryptographic classification.": ("Os metadados do certificado são insuficientes para uma classificação criptográfica completa.", "Los metadatos del certificado son insuficientes para una clasificación criptográfica completa.", "I metadati del certificato sono insufficienti per una classificazione crittografica completa."),
+}
+
+
+def certificate_message(message: str, locale: str) -> str:
+    """Localize certificate prose without translating collected metadata."""
+    validate_locale(locale)
+    if locale == "en-US":
+        return message
+    index = ("pt-BR", "es-ES", "it-IT").index(locale)
+    return _CERTIFICATE_MESSAGES[message][index]
+
 _TRANSLATIONS: dict[str, dict[str, str]] = {
     "pt-BR": {},
     "en-US": {

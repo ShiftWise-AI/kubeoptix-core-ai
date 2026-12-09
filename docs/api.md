@@ -52,6 +52,25 @@ The configurations API's default `en` is not accepted by this service; specify
 `en-US` explicitly for English reports. Do not send a `PUT` blindly: it also
 replaces fields in an existing settings record. Once configured, retry the analysis.
 
+### Certificate metadata
+
+The assessment recursively reads the harvester's OpenSSL metadata files from
+`<KUBEOPTIX_METADATA_DIR>/<namespace>/resources/certificates/**/*.txt`, including
+`run-*/<kind>/<name>/<key>-<index>.txt`. Existing Secret YAML inputs remain
+supported; no additional cluster collection is performed.
+
+The certificate section includes tables for the resource, key/index, subject,
+issuer, SANs, serial, SHA-256 fingerprint, validity dates, remaining days,
+algorithms (when available), lifecycle, risk and source file. Each collected
+certificate entry, including chain members and separate collection runs, is
+reported with its source. Malformed files are recorded as ingestion errors
+without interrupting other certificates.
+
+Headings, tables, evidence and recommendations follow the selected system locale
+(`pt-BR`, `en-US`, `es-ES`, `it-IT`). Collected names and technical identifiers are
+preserved. Missing algorithm metadata remains unknown: a SHA-256 fingerprint does
+not identify the certificate's signature algorithm or prove quantum resistance.
+
 ### `POST /analysis`
 
 Runs analysis for one or more namespaces provided in the request. For each valid namespace, it writes a Markdown report to `KUBEOPTIX_OUTPUT_DIR`. The output directory is created automatically if it does not exist.

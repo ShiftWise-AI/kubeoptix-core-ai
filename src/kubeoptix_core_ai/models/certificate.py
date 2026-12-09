@@ -39,6 +39,10 @@ class CertificateSpec(BaseModel):
     name: str
     namespace: str
     secret_name: str
+    resource_key: str | None = None
+    certificate_index: int | None = None
+    serial: str | None = None
+    fingerprint: str | None = None
     certificate_type: str | None = None
     issuer: str | None = None
     subject: str | None = None

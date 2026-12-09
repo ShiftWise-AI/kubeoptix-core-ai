@@ -63,7 +63,8 @@ def _is_ignored_path(path: Path, namespace_root: Path) -> str | None:
         return "ReplicaSet histórico (não é fonte canônica de workload)"
 
     if path.suffix.lower() not in COUNTED_EXTENSIONS:
-        return f"extensão não suportada ({path.suffix})"
+        if not _is_certificate_metadata(path, namespace_root):
+            return f"extensão não suportada ({path.suffix})"
 
     if not _is_processable_file(path, namespace_root):
         return "categoria não processada nesta camada de ingestão"
@@ -72,11 +73,12 @@ def _is_ignored_path(path: Path, namespace_root: Path) -> str | None:
 
 
 def _is_processable_file(path: Path, namespace_root: Path) -> bool:
+    if _is_certificate_metadata(path, namespace_root):
+        return True
     try:
         rel = path.relative_to(namespace_root)
     except ValueError:
         return False
-
     parts = rel.parts
     if len(parts) < 3:
         return False
@@ -153,6 +155,17 @@ def _is_processable_file(path: Path, namespace_root: Path) -> bool:
     return False
 
 
+def _is_certificate_metadata(path: Path, namespace_root: Path) -> bool:
+    try:
+        relative = path.relative_to(namespace_root)
+    except ValueError:
+        return False
+    return (
+        relative.parts[:2] == ("resources", "certificates")
+        and path.suffix == ".txt"
+    )
+
+
 def scan_namespace_files(namespace_root: Path) -> NamespaceFileInventory:
     """Varre o namespace e classifica arquivos encontrados, processáveis e ignorados."""
     if not namespace_root.is_dir():
@@ -167,7 +180,8 @@ def scan_namespace_files(namespace_root: Path) -> NamespaceFileInventory:
         if not path.is_file():
             continue
         if path.suffix.lower() not in COUNTED_EXTENSIONS:
-            continue
+            if not _is_certificate_metadata(path, namespace_root):
+                continue
 
         found.append(str(path))
         reason = _is_ignored_path(path, namespace_root)

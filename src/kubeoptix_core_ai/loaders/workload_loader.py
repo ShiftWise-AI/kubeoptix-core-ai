@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from itertools import chain
 from pathlib import Path
 
 from kubeoptix_core_ai.config import AnalyzerConfig
@@ -28,7 +29,10 @@ from kubeoptix_core_ai.models.inventory import (
     ServiceSpec,
 )
 from kubeoptix_core_ai.models.certificate import CertificateSpec
-from kubeoptix_core_ai.parsers.certificate import parse_certificate_secret
+from kubeoptix_core_ai.parsers.certificate import (
+    parse_certificate_metadata,
+    parse_certificate_secret,
+)
 from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
@@ -73,6 +77,7 @@ _TRACKED_PATH_ATTRS = frozenset(
         "vpa_files",
         "pdb_files",
         "secret_files",
+        "certificate_files",
         "pvc_files",
         "service_files",
         "route_files",
@@ -203,7 +208,6 @@ class WorkloadLoader:
         certificates = _load_certificates(
             paths,
             secret_references,
-            routes,
             parse_errors,
             processed_files,
             logger,
@@ -558,42 +562,34 @@ def _load_inventory_resources(
 def _load_certificates(
     paths,
     secret_references: tuple[SecretReference, ...],
-    routes: tuple[RouteSpec, ...],
     parse_errors: list[str],
     processed_files: list[str],
     logger,
 ) -> tuple[CertificateSpec, ...]:
     certificates: list[CertificateSpec] = []
-    route_names = {r.name for r in routes}
-    for secret_file in getattr(paths, "secret_files", ()) :
+    files = chain(
+        ((path, False) for path in paths.secret_files),
+        ((path, True) for path in paths.certificate_files),
+    )
+    for secret_file, is_metadata in files:
         try:
-            certificate = parse_certificate_secret(secret_file)
+            certificate = (
+                parse_certificate_metadata(secret_file, paths.namespace)
+                if is_metadata else parse_certificate_secret(secret_file)
+            )
             processed_files.append(str(secret_file))
             if certificate is None:
                 continue
-            refs = tuple(ref for ref in secret_references if ref.name == certificate.secret_name)
-            usages = list(certificate.usages)
-            confidence = certificate.usage_confidence
+            refs = tuple(
+                ref for ref in secret_references
+                if certificate.source.resource_kind == "Secret"
+                and ref.name == certificate.secret_name
+            )
             workloads = tuple(sorted({ref.workload for ref in refs}))
-            applications = tuple(sorted({
-                ref.workload.rsplit("-", 1)[0] if "-" in ref.workload else ref.workload
-                for ref in refs
-            }))
-            if certificate.secret_name in route_names:
-                if "Ingress / Route" not in usages:
-                    usages.append("Ingress / Route")
-                confidence = "HIGH"
-            if workloads:
-                if "TLS/HTTPS" not in usages:
-                    usages.append("TLS/HTTPS")
-                confidence = "MEDIUM" if confidence == "UNKNOWN" else confidence
             certificates.append(certificate.model_copy(update={
                 "workloads": workloads,
-                "applications": applications,
-                "usages": tuple(sorted(set(usages))),
-                "usage_confidence": confidence,
             }))
-        except Exception as exc:
+        except ParseError as exc:
             msg = f"Failed to parse certificate metadata from {secret_file}: {exc}"
             parse_errors.append(msg)
             logger.warning(msg)

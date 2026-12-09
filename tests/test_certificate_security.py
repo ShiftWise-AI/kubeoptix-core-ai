@@ -4,7 +4,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
+import pytest
 
+from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
+from kubeoptix_core_ai.discovery.scanner import discover_namespace
+from kubeoptix_core_ai.errors import ParseError
+from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.analysis.certificates import (
     assess_certificate,
     build_certificate_readiness,
@@ -19,8 +25,136 @@ from kubeoptix_core_ai.models.certificate import (
     QuantumResistance,
 )
 from kubeoptix_core_ai.models.source import DataSourceRef
-from kubeoptix_core_ai.parsers.certificate import parse_certificate_secret
-from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
+from kubeoptix_core_ai.parsers.certificate import (
+    parse_certificate_metadata,
+    parse_certificate_secret,
+)
+from kubeoptix_core_ai.report.markdown import (
+    MarkdownReportGenerator,
+    _certificate_assessment_section,
+)
+from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+
+
+@pytest.fixture
+def collected_certificates(tmp_path: Path) -> AnalyzerConfig:
+    root = tmp_path / "assessment" / "test-ns"
+    for kind, name, key, index, expiry in (
+        ("secrets", "Certificates", "tls.crt", 1, "Jan  1 00:00:00 2020 GMT"),
+        ("secrets", "Certificates", "tls.crt", 2, "Jan  1 00:00:00 2099 GMT"),
+        ("routes", "api", "certificate", 1, "Jan  1 00:00:00 2099 GMT"),
+        ("configmaps", "ca", "ca.crt", 1, "Jan  1 00:00:00 2099 GMT"),
+    ):
+        run = "run-b" if kind == "routes" else "run-a"
+        path = root / "resources" / "certificates" / run / kind / name / f"{key}-{index}.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"namespace=test-ns\nresource={kind}/{name}\nkey={key}\ncertificate_index={index}\n"
+            "subject=CN=Certificates,O=Example\nissuer=CN=Example CA\nserial=ABC123\n"
+            f"notBefore=Jan  1 00:00:00 2019 GMT\nnotAfter={expiry}\n"
+            "sha256 Fingerprint=AA:BB:CC\nX509v3 Subject Alternative Name:\n"
+            "    DNS:Certificates.example, DNS:other.example, IP Address:10.0.0.1\n"
+            "private_key=PRIVATE_DATA_MUST_NOT_BE_REPORTED\n",
+            encoding="utf-8",
+        )
+    (root / "resources" / "certificates" / "broken.txt").write_text(
+        "invalid metadata", encoding="utf-8"
+    )
+    nodes = tmp_path / "nodes"
+    nodes.mkdir()
+    return AnalyzerConfig(workloads_base=root.parent, worknodes_path=nodes)
+
+
+def test_recursive_certificate_ingestion_and_progress(collected_certificates) -> None:
+    root = collected_certificates.namespace_path("test-ns")
+    paths = discover_namespace(root)
+    inventory = scan_namespace_files(root)
+    progress: list[tuple[int, int]] = []
+    bundle = WorkloadLoader(collected_certificates).load_namespace(
+        "test-ns", on_file_processed=lambda done, total: progress.append((done, total))
+    )
+
+    assert len(paths.certificate_files) == 5
+    assert inventory.files_to_process_count == 5
+    assert paths.processable_file_count == 5
+    assert progress == [(i, 5) for i in range(1, 6)]
+    assert len(bundle.certificates) == 4
+    assert len(bundle.parse_errors) == 1
+    assert len(bundle.processed_files) == 4
+    secrets = [c for c in bundle.certificates if c.source.resource_kind == "Secret"]
+    assert {c.certificate_index for c in secrets} == {1, 2}
+    assert len({c.name for c in secrets}) == 2
+    leaf = next(c for c in secrets if c.certificate_index == 1)
+    assert leaf.common_name == "Certificates"
+    assert leaf.serial == "ABC123"
+    assert leaf.fingerprint == "AA:BB:CC"
+    assert leaf.sans == ("DNS:Certificates.example", "DNS:other.example", "IP Address:10.0.0.1")
+    assert leaf.not_after == datetime(2020, 1, 1, tzinfo=timezone.utc)
+    assert leaf.public_key_algorithm is None
+    assert leaf.signature_algorithm is None
+    assert leaf.is_self_signed is None
+    assert not leaf.usages
+    route = next(c for c in bundle.certificates if c.source.resource_kind == "Route")
+    assert route.usages == ("Ingress / Route",)
+    assert route.usage_confidence == "HIGH"
+    assert any(c.source.resource_kind == "ConfigMap" for c in bundle.certificates)
+
+
+@pytest.mark.parametrize(
+    ("locale", "title", "inventory_title", "unknown", "expired"),
+    [
+        ("pt-BR", "Segurança de certificados digitais e prontidão quântica", "Inventário de certificados", "Desconhecido", "Expirado"),
+        ("en-US", "Digital Certificate Security & Quantum Readiness", "Certificate Inventory", "Unknown", "Expired"),
+        ("es-ES", "Seguridad de certificados digitales y preparación cuántica", "Inventario de certificados", "Desconocido", "Caducado"),
+        ("it-IT", "Sicurezza dei certificati digitali e preparazione quantistica", "Inventario dei certificati", "Sconosciuto", "Scaduto"),
+    ],
+)
+def test_collected_certificate_report_is_localized(
+    collected_certificates, locale, title, inventory_title, unknown, expired,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    markdown = MarkdownReportGenerator(locale).generate(bundle)
+    section = markdown.split("## 6.1. ", 1)[1].split("\n---", 1)[0]
+
+    assert section.startswith(title)
+    assert f"### 2. {inventory_title}" in section
+    assert unknown in section
+    assert expired in section
+    assert "secrets/Certificates/tls.crt#1" in section
+    assert "secrets/Certificates/tls.crt#2" in section
+    assert "routes/api/certificate#1" in section
+    assert "configmaps/ca/ca.crt#1" in section
+    assert "| CN=Certificates,O=Example | CN=Example CA |" in section
+    assert "DNS:Certificates.example" in section
+    assert "AA:BB:CC" in section
+    assert "ABC123" in section
+    assert "2020-01-01T00:00:00+00:00" in section
+    assert "100.0%" in section  # No signature/key algorithms in harvester headers.
+    assert "QUANTUM_NOT_APPLICABLE" in section
+    assert "QUANTUM_RESISTANT_COMPONENT" not in section
+    assert "PRIVATE_DATA_MUST_NOT_BE_REPORTED" not in markdown
+    if locale != "en-US":
+        assert "The certificate is expired." not in section
+        assert "Certificate Inventory" not in section
+        assert "Unknown" not in section
+
+    empty_ctx = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"certificates": ()}),
+        nodes=bundle.context.nodes,
+    )
+    empty = _certificate_assessment_section(empty_ctx, locale, bundle.generated_at)
+    assert title in empty
+    assert "resources/certificates/" in empty
+    if locale != "en-US":
+        assert "No digital certificate metadata" not in empty
+
+
+@pytest.mark.parametrize("bad_value", ["invalid date", "Feb 30 00:00:00 2026 GMT"])
+def test_malformed_collector_dates_are_reported(tmp_path: Path, bad_value: str) -> None:
+    path = tmp_path / "cert.txt"
+    path.write_text(f"resource=secrets/tls\nnotAfter={bad_value}\n", encoding="utf-8")
+    with pytest.raises(ParseError, match="Invalid certificate validity date"):
+        parse_certificate_metadata(path, "test-ns")
 
 
 def certificate(**updates):

@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
+from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.helpers import (
     aggregate_runtime_usage,
     derive_scheduling_pool_selector,
@@ -50,6 +51,7 @@ from kubeoptix_core_ai.report.finding_groups import (
 )
 from kubeoptix_core_ai.report.i18n import (
     babel_language,
+    certificate_message,
     resolve_system_locale,
     translate_report,
     validate_locale,
@@ -1666,168 +1668,139 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
     return intro + _md_table(("Secret (nome)", "Forma de uso", "Workload"), rows)
 
 
-def _certificate_assessment_section(ctx) -> str:
-    certificates = ctx.certificates
-    assessments = tuple(assess_certificate(certificate) for certificate in certificates)
+def _certificate_assessment_section(
+    ctx: AnalysisContext, locale: str, now: datetime
+) -> str:
+    def t(message: str) -> str:
+        return certificate_message(message, locale)
+
+    def table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+        return _md_table(tuple(t(h) if h not in ("Namespace", "SANs", "Total") else h for h in headers), rows)
+
+    def chart(title: str, counts: Counter[str]) -> str:
+        return "\n".join((
+            "```mermaid", "xychart-beta",
+            f"    title {json.dumps(t(title), ensure_ascii=False)}",
+            "    x-axis " + json.dumps(list(counts), ensure_ascii=False),
+            f'    y-axis "{t("Certificates")}"',
+            "    bar " + json.dumps(list(counts.values())), "```",
+        ))
+
+    unknown = t("Unknown")
+    statuses = {
+        "EXPIRED": t("Expired"), "EXPIRING_SOON": t("Expiring soon"),
+        "NOT_YET_VALID": t("Not yet valid"), "VALID": t("Valid"), "UNKNOWN": unknown,
+        "CRITICAL": t("Critical"), "HIGH": t("High"), "MEDIUM": t("Medium"), "LOW": t("Low"),
+    }
+
+    def boolean(value: bool | None) -> str:
+        return unknown if value is None else t("Yes" if value else "No")
+
+    assessments = tuple(assess_certificate(c, now=now) for c in ctx.certificates)
     readiness = build_certificate_readiness(assessments)
-    if not certificates:
-        return (
-            "## 7. Digital Certificate Security & Quantum Readiness\n\n"
-            "_No digital certificate metadata was identified in the collected Secret artifacts._\n\n"
-            "### Limitations\n\n"
-            "- A certificate inventory cannot be inferred from Secret names alone.\n"
-            "- X.509 data or explicitly collected certificate metadata is required."
-        )
+    sections = [f"## 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
+    if not assessments:
+        sections.append(t("No digital certificate metadata was found under resources/certificates/ or in collected Secrets."))
+        return "\n".join(sections)
 
     inventory_rows: list[tuple[str, ...]] = []
+    crypto_rows: list[tuple[str, ...]] = []
     lifecycle_rows: list[tuple[str, ...]] = []
+    detail_rows: list[tuple[str, ...]] = []
     finding_rows: list[tuple[str, ...]] = []
+    critical_rows: list[tuple[str, ...]] = []
     algorithm_counts: Counter[str] = Counter()
     risk_counts: Counter[str] = Counter()
     quantum_counts: Counter[str] = Counter()
-    namespace_risk: dict[str, Counter[str]] = {}
 
     for assessment in assessments:
-        certificate = assessment.certificate
-        algorithm_counts[certificate.public_key_algorithm or "UNKNOWN"] += 1
-        risk_counts[assessment.risk.value] += 1
+        c = assessment.certificate
+        resource = f"{c.source.resource_kind}/{c.source.resource_name}"
+        identifier = c.name
+        algorithm_counts[c.public_key_algorithm or unknown] += 1
+        risk = statuses[assessment.risk.value]
+        risk_counts[risk] += 1
         quantum_counts[assessment.quantum_resistance.value] += 1
-        namespace_risk.setdefault(certificate.namespace, Counter())[assessment.risk.value] += 1
-
-        expiry = certificate.not_after.isoformat() if certificate.not_after else "UNKNOWN"
-        issued = certificate.not_before.isoformat() if certificate.not_before else "UNKNOWN"
         inventory_rows.append((
-            f"`{certificate.secret_name}`",
-            certificate.namespace,
-            certificate.certificate_type or "UNKNOWN",
-            certificate.common_name or certificate.subject or "UNKNOWN",
-            certificate.signature_algorithm or "UNKNOWN",
-            certificate.public_key_algorithm or "UNKNOWN",
-            str(certificate.key_size) if certificate.key_size else (certificate.curve or "UNKNOWN"),
-            issued,
-            expiry,
-            ", ".join(certificate.usages) if certificate.usages else "UNKNOWN",
-            certificate.usage_confidence,
+            identifier, c.namespace, resource,
+            f"{c.resource_key or unknown} / {c.certificate_index or unknown}",
+            c.subject or c.common_name or unknown, c.issuer or unknown,
+            ", ".join(c.sans) or unknown,
         ))
+        crypto_rows.append((
+            identifier, c.signature_algorithm or unknown,
+            c.public_key_algorithm or unknown,
+            f"{c.key_size or unknown} / {c.curve or unknown}",
+            ", ".join(c.usages) or unknown,
+            statuses.get(c.usage_confidence, unknown),
+            ", ".join(c.workloads) or unknown,
+        ))
+        not_after = c.not_after
+        days = (
+            str(((not_after if not_after.tzinfo else not_after.replace(tzinfo=timezone.utc)) - now).days)
+            if not_after else unknown
+        )
         lifecycle_rows.append((
-            f"`{certificate.secret_name}`",
-            assessment.lifecycle_status.value,
-            certificate.issuer or "UNKNOWN",
-            "Yes" if certificate.is_self_signed else ("No" if certificate.is_self_signed is False else "UNKNOWN"),
-            "Yes" if certificate.chain_verified else ("No" if certificate.chain_verified is False else "UNKNOWN"),
-            assessment.risk.value,
+            identifier, c.not_before.isoformat() if c.not_before else unknown,
+            not_after.isoformat() if not_after else unknown, days,
+            statuses[assessment.lifecycle_status.value],
+            boolean(c.is_self_signed), boolean(c.chain_verified), risk,
         ))
-        evidence = "; ".join(assessment.evidence)
-        finding_rows.append((
-            f"`{certificate.secret_name}`",
-            certificate.namespace,
-            assessment.risk.value,
-            evidence,
-            "Renew/replace and modernize PKI/TLS; evaluate ML-DSA, SLH-DSA and ML-KEM.",
+        detail_rows.append((
+            identifier, c.serial or unknown, c.fingerprint or unknown,
+            ", ".join(c.certificate_chain) or unknown, c.source.file_path,
         ))
+        row = (
+            identifier, c.namespace, risk, "; ".join(t(e) for e in assessment.evidence),
+            t("Collect missing algorithm metadata and validate certificate usage and trust.")
+            if assessment.risk.value == "UNKNOWN" else t("Renew expired certificates; replace unsafe algorithms and weak keys."),
+        )
+        finding_rows.append(row)
+        if assessment.risk.value == "CRITICAL":
+            critical_rows.append(row)
 
-    sections = [
-        "## 7. Digital Certificate Security & Quantum Readiness",
-        "",
-        "### 1. Executive Summary",
-        "",
-        f"- Certificates identified: **{readiness.total}**.",
-        f"- Quantum-vulnerable certificates: **{readiness.quantum_vulnerable_count}**.",
-        f"- Certificates requiring lifecycle attention: **{readiness.lifecycle_attention_count}**.",
-        f"- Potential HNDL-sensitive services: **{readiness.hndl_count}**.",
-        "",
-        "> This section classifies certificate and public-key metadata only. It does not claim quantum readiness for the complete TLS connection or PKI.",
-        "",
-        "### 2. Certificate Inventory",
-        "",
-        _md_table(
-            ("Certificate / Secret", "Namespace", "Type", "Subject / CN", "Signature", "Public key", "Key / Curve", "Not Before", "Not After", "Usage", "Confidence"),
-            inventory_rows,
-        ),
-        "",
-        "### 3. Certificate Lifecycle Analysis",
-        "",
-        _md_table(
-            ("Certificate", "Lifecycle status", "Issuer", "Self-signed", "Chain verified", "Risk"),
-            lifecycle_rows,
-        ),
-        "",
-        "### 4. Legacy Cryptography Detection",
-        "",
-        f"- Legacy-algorithm certificates: **{readiness.legacy_percent:.1f}%**.",
-        "- Detection uses centralized rules for SHA-1, MD5, DSA, weak RSA keys and weak/obsolete ECC curves.",
-        "",
-        "### 5. Quantum Vulnerability Assessment",
-        "",
-        f"- Quantum-vulnerable: **{readiness.quantum_vulnerable_count}**.",
-        f"- Insufficient-data classifications: **{readiness.insufficient_percent:.1f}%**.",
-        "",
-        "```mermaid\nxychart-beta\n",
-        f'    title "Quantum vulnerability distribution"\n',
-        "    x-axis [" + ", ".join(f'\"{name}\"' for name in quantum_counts) + "]\n",
-        "    y-axis \"Certificates\"\n",
-        "    bar [" + ", ".join(str(v) for v in quantum_counts.values()) + "]\n"
-        "```",
-        "",
-        "```mermaid\nxychart-beta\n",
-        '    title "Certificate distribution by risk"\n',
-        "    x-axis [" + ", ".join(f'\"{name}\"' for name in risk_counts) + "]\n",
-        "    y-axis \"Certificates\"\n",
-        "    bar [" + ", ".join(str(v) for v in risk_counts.values()) + "]\n"
-        "```",
-        "",
-        "### 6. Quantum Readiness Assessment",
-        "",
-        f"- RSA certificates: **{readiness.rsa_percent:.1f}%**.",
-        f"- ECC certificates: **{readiness.ecc_percent:.1f}%**.",
-        f"- Post-quantum components identified: **{readiness.post_quantum_percent:.1f}%**.",
-        f"- Metadata insufficient: **{readiness.insufficient_percent:.1f}%**.",
-        "",
-        "Readiness is not established by a post-quantum certificate alone. Client and server protocol support, TLS libraries, PKI, and crypto-agility must also be validated.",
-        "",
-        "```mermaid\nxychart-beta\n",
-        '    title "Certificate distribution by public-key algorithm"\n',
-        "    x-axis [" + ", ".join(f'\"{name}\"' for name in algorithm_counts) + "]\n",
-        "    y-axis \"Certificates\"\n",
-        "    bar [" + ", ".join(str(v) for v in algorithm_counts.values()) + "]\n"
-        "```",
-        "",
-        "### 7. Risk Distribution by Namespace",
-        "",
-    ]
-    namespace_rows = [
-        (namespace, str(sum(counts.values())),
-         str(counts.get("CRITICAL", 0)), str(counts.get("HIGH", 0)),
-         str(counts.get("MEDIUM", 0)), str(counts.get("LOW", 0)),
-         str(counts.get("UNKNOWN", 0)))
-        for namespace, counts in sorted(namespace_risk.items())
-    ]
-    sections.append(_md_table(
-        ("Namespace", "Total", "Critical", "High", "Medium", "Low", "Unknown"),
-        namespace_rows,
-    ))
     sections.extend([
-        "",
-        "### 8. Critical Findings",
-        "",
-        _md_table(
-            ("Certificate", "Namespace", "Risk", "Evidence", "Priority action"),
-            finding_rows,
+        f"### 1. {t('Executive Summary')}", "",
+        f"- {t('Certificates identified')}: **{readiness.total}**.",
+        f"- {t('Quantum-vulnerable certificates')}: **{readiness.quantum_vulnerable_count}**.",
+        f"- {t('Certificates requiring lifecycle attention')}: **{readiness.lifecycle_attention_count}**.",
+        "", t("Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm."),
+        "", f"### 2. {t('Certificate Inventory')}", "",
+        table(("Certificate", "Namespace", "Resource", "Key / Index", "Subject / CN", "Issuer", "SANs"), inventory_rows),
+        table(("Certificate", "Signature", "Public key", "Key bits / Curve", "Usage", "Confidence", "Workloads"), crypto_rows),
+        table(("Certificate", "Serial", "SHA-256 fingerprint", "Certificate chain", "Source"), detail_rows),
+        "", f"### 3. {t('Certificate Lifecycle Analysis')}", "",
+        table(("Certificate", "Not Before", "Not After", "Days remaining", "Lifecycle status", "Self-signed", "Chain verified", "Risk"), lifecycle_rows),
+        "", f"### 4. {t('Legacy Cryptography Detection')}", "",
+        f"- {t('Legacy-algorithm certificates')}: **{readiness.legacy_percent:.1f}%**.",
+        t("Rules check SHA-1, MD5, DSA, weak RSA keys and obsolete ECC curves when algorithm metadata is available."),
+        "", f"### 5. {t('Quantum Vulnerability Assessment')}", "",
+        chart("Quantum vulnerability distribution", quantum_counts),
+        chart("Certificate distribution by risk", risk_counts),
+        "", f"### 6. {t('Quantum Readiness Assessment')}", "",
+        f"- {t('RSA certificates')}: **{readiness.rsa_percent:.1f}%**.",
+        f"- {t('ECC certificates')}: **{readiness.ecc_percent:.1f}%**.",
+        f"- {t('Post-quantum components identified')}: **{readiness.post_quantum_percent:.1f}%**.",
+        f"- {t('Metadata insufficient')}: **{readiness.insufficient_percent:.1f}%**.",
+        t("Readiness requires validation of clients, servers, TLS libraries and PKI. HNDL sensitivity cannot be inferred from certificate metadata alone."),
+        chart("Certificate distribution by public-key algorithm", algorithm_counts),
+        "", f"### 7. {t('Risk Distribution by Namespace')}", "",
+        table(
+            ("Namespace", "Total", "Critical", "High", "Medium", "Low", "Unknown"),
+            [(ns, str(sum(counts.values())), *(str(counts.get(r, 0)) for r in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")))
+             for ns, counts in sorted(readiness.risk_by_namespace.items())],
         ),
-        "",
-        "### 9. Recommended Actions",
-        "",
-        "- **Immediate:** renew expired certificates, remove proven unsafe algorithms, and repair incomplete trust chains.",
-        "- **Short/medium term:** modernize PKI, certificate automation, TLS versions, and cryptographic libraries.",
-        "- **Long term:** adopt ML-DSA, SLH-DSA and ML-KEM through validated hybrid/pure migrations and crypto-agile architecture.",
-        "",
-        "### 10. Migration Roadmap",
-        "",
-        "| Horizon | Actions |",
-        "|---|---|",
-        "| Immediate | Replace critical/expired certificates; remediate weak keys and legacy signatures. |",
-        "| Short/Medium Term | Inventory all TLS dependencies; test ML-KEM and PQ signature interoperability; upgrade PKI and libraries. |",
-        "| Long Term | Perform staged post-quantum migration, maintain rollback, and continuously assess HNDL exposure. |",
+        "", f"### 8. {t('Critical Findings')}", "",
+        table(("Certificate", "Namespace", "Risk", "Evidence", "Priority action"), critical_rows)
+        if critical_rows else t("No critical findings were identified in the available metadata."),
+        "", f"### 9. {t('Recommended Actions')}", "",
+        table(("Certificate", "Namespace", "Risk", "Evidence", "Priority action"), finding_rows),
+        "", f"### 10. {t('Migration Roadmap')}", "",
+        table(("Horizon", "Actions"), [
+            (t("Immediate"), t("Renew expired certificates; replace unsafe algorithms and weak keys.")),
+            (t("Short/Medium Term"), t("Validate trust chains, automate renewal and modernize PKI, TLS and cryptographic libraries.")),
+            (t("Long Term"), t("Evaluate ML-DSA, SLH-DSA and ML-KEM interoperability; plan a staged, crypto-agile migration.")),
+        ]),
     ])
     return "\n".join(sections)
 
@@ -2310,7 +2283,7 @@ class MarkdownReportGenerator:
             sections.append(_configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)))
         sections.append(_secrets_table(ctx.secret_references))
 
-        sections.extend(["", "---", "", _certificate_assessment_section(ctx), ""])
+        sections.extend(["", "---", "", "{KUBEOPTIX_CERTIFICATE_SECTION}", ""])
 
         sections.extend(["", "---", "", "## 7. Plano de ação", ""])
         sections.append("### Plano de ação\n")
@@ -2323,6 +2296,10 @@ class MarkdownReportGenerator:
 
         return _prepare_report_content(
             translate_report("\n".join(sections) + "\n", self._locale)
+            .replace(
+                "{KUBEOPTIX_CERTIFICATE_SECTION}",
+                _certificate_assessment_section(ctx, self._locale, bundle.generated_at),
+            )
         )
 
 

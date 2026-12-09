@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from kubeoptix_core_ai.models.certificate import CertificateSpec
-from kubeoptix_core_ai.models.source import source_from_document
+from kubeoptix_core_ai.errors import ParseError
+from kubeoptix_core_ai.models.source import DataSourceRef, source_from_document
 from kubeoptix_core_ai.parsers.base import load_yaml_file
 
 
@@ -48,7 +50,85 @@ def _parse_datetime(value: Any) -> datetime | None:
         parsed = datetime.fromisoformat(normalized)
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
-        return None
+        try:
+            return datetime.strptime(text, "%b %d %H:%M:%S %Y %Z").replace(
+                tzinfo=timezone.utc
+            )
+        except ValueError:
+            return None
+
+
+def parse_certificate_metadata(file_path: Path, namespace: str) -> CertificateSpec:
+    """Read the harvester's public OpenSSL headers, never source key material."""
+    try:
+        lines = file_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise ParseError("Cannot read certificate metadata", file_path=file_path) from exc
+
+    fields: dict[str, str] = {}
+    sans: list[str] = []
+    san_section = False
+    for line in lines:
+        stripped = line.strip()
+        if "=" in stripped:
+            key, value = stripped.split("=", 1)
+            fields[key.strip()] = value.strip()
+        if stripped.startswith("X509v3 Subject Alternative Name:"):
+            san_section = True
+        elif san_section and line[:1].isspace():
+            sans.extend(part.strip() for part in stripped.split(",") if part.strip())
+        else:
+            san_section = False
+
+    resource = fields.get("resource", "")
+    kind, separator, name = resource.partition("/")
+    if not separator or not name or not any(
+        fields.get(key) for key in ("subject", "issuer", "notBefore", "notAfter")
+    ):
+        raise ParseError("Invalid certificate metadata headers", file_path=file_path)
+    index = fields.get("certificate_index")
+    try:
+        certificate_index = int(index) if index is not None else None
+    except ValueError as exc:
+        raise ParseError("Invalid certificate index", file_path=file_path) from exc
+
+    for key in ("notBefore", "notAfter"):
+        if fields.get(key) and _parse_datetime(fields[key]) is None:
+            raise ParseError("Invalid certificate validity date", file_path=file_path)
+
+    resource_kind = {
+        "secrets": "Secret",
+        "configmaps": "ConfigMap",
+        "routes": "Route",
+        "routes.route.openshift.io": "Route",
+    }.get(kind, kind)
+    subject = fields.get("subject")
+    cn = re.search(r"(?:^|(?<!\\),)CN=((?:\\.|[^,])*)", subject or "")
+    key = fields.get("key")
+    route_certificate = resource_kind == "Route" and key == "certificate"
+    return CertificateSpec(
+        name=f"{resource}/{key or file_path.stem}#{certificate_index or 1}",
+        namespace=fields.get("namespace") or namespace,
+        secret_name=name,
+        resource_key=key,
+        certificate_index=certificate_index,
+        serial=fields.get("serial"),
+        fingerprint=fields.get("sha256 Fingerprint"),
+        subject=subject,
+        common_name=cn.group(1) if cn else None,
+        issuer=fields.get("issuer"),
+        sans=tuple(sans),
+        not_before=_parse_datetime(fields.get("notBefore")),
+        not_after=_parse_datetime(fields.get("notAfter")),
+        usages=("Ingress / Route",) if route_certificate else (),
+        usage_confidence="HIGH" if route_certificate else "UNKNOWN",
+        source=DataSourceRef(
+            file_path=str(file_path),
+            namespace=fields.get("namespace") or namespace,
+            resource_kind=resource_kind,
+            resource_name=name,
+        ),
+    )
 
 
 def _decode_secret_value(value: Any) -> bytes | None:
