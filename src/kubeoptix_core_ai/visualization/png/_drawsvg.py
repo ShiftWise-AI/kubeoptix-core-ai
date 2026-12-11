@@ -18,8 +18,14 @@ WHITE = "#FFFFFF"
 def save_drawing(drawing: drawsvg.Drawing, output_path: Path) -> None:
     """Render a drawsvg drawing to a white, 16:9 PNG."""
     drawing.set_pixel_scale(1)
+    svg_output = drawing.as_svg()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.with_suffix(".svg").write_text(
+        svg_output,
+        encoding="utf-8",
+    )
     png = resvg_py.svg_to_bytes(
-        svg_string=drawing.as_svg(),
+        svg_string=svg_output,
         background=WHITE,
         width=REPORT_WIDTH,
         height=REPORT_HEIGHT,

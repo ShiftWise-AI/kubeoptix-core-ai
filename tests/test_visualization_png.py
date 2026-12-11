@@ -49,6 +49,8 @@ def test_render_numeric_png(tmp_path: Path) -> None:
     assert rel == "assets/cpu_request.png"
     assert (tmp_path / "cpu_request.png").is_file()
     assert (tmp_path / "cpu_request.png").stat().st_size > 0
+    assert (tmp_path / "cpu_request.svg").is_file()
+    assert "1600" in (tmp_path / "cpu_request.svg").read_text(encoding="utf-8")
 
 
 def test_render_composition_png(tmp_path: Path) -> None:

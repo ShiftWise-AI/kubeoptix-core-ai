@@ -186,7 +186,27 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
             fill=KUBEOPTIX_THEME["text_secondary"],
             text_anchor="end",
         ))
-        drawing.append(drawsvg.Text(text, 300, y + 6, 22, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+        if percentage is not None and percentage < 30:
+            text_x = min(1380, 280 + 1100 * width / 100 + 20)
+            drawing.append(drawsvg.Text(
+                text,
+                text_x,
+                y + 6,
+                22,
+                fill=KUBEOPTIX_THEME["text_primary"],
+                text_anchor="start",
+                font_weight="bold",
+            ))
+        else:
+            drawing.append(drawsvg.Text(
+                text,
+                300,
+                y + 6,
+                22,
+                fill=KUBEOPTIX_THEME["text_primary"],
+                text_anchor="start",
+                font_weight="bold",
+            ))
         ax = None
     fig = _Figure(drawing)
     ax = fig.axes[0]

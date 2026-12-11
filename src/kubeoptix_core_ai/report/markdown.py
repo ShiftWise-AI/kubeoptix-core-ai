@@ -749,7 +749,7 @@ def _proposed_namespaces_section(
         intro = (
             f"O namespace `{partition.current_namespace}` concentra "
             f"**{partition.workload_count} workloads** em "
-            f"**{len(partition.groups)} grupo(s) de aplicação**. "
+            f"**{len(partition.groups)} grupos de aplicação**. "
             "A tabela sugere um namespace por grupo: aplicações só são unidas "
             "quando há comunicação comprovável (Service selector, `env`) ou "
             "dependência dedicada (PVC, Secret/ConfigMap de uso restrito)."
@@ -1518,7 +1518,7 @@ def _executive_narrative(
     ]
     if event_findings:
         themes.append(
-            f"8. **Events Warning**: {len(event_findings)} grupo(s) de eventos "
+            f"8. **Events Warning**: {len(event_findings)} grupos de eventos "
             "de alta severidade (HPA, volume, crash/OOM)."
         )
 

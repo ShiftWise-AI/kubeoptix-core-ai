@@ -87,21 +87,14 @@ def render_composition_png(dataset: CompositionDataset, output_path: Path) -> No
     drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
     cx, cy, radius = 650, 470, 250
     drawing.append(drawsvg.Circle(cx, cy, radius, fill=WHITE, stroke="#E2E8F0", stroke_width=80))
-    offset = 0.0
-    circumference = 2 * 3.141592653589793 * radius
+    angle = -90.0
     for value, color in zip(values, colors, strict=True):
-        length = circumference * value / total
-        drawing.append(drawsvg.Circle(
-            cx,
-            cy,
-            radius,
-            fill="none",
-            stroke=color,
-            stroke_width=80,
-            stroke_dasharray=f"{length} {circumference}",
-            stroke_dashoffset=-offset,
+        sweep = 360.0 * value / total
+        drawing.append(drawsvg.Arc(
+            cx, cy, radius, angle, angle + sweep,
+            stroke=color, stroke_width=80, fill="none",
         ))
-        offset += length
+        angle += sweep
     drawing.append(drawsvg.Text(format_chart_value(total), cx, cy + 12, 42, fill=KUBEOPTIX_THEME["text_primary"], text_anchor="middle", font_weight="bold"))
     for index, legend_label in enumerate(legend_labels):
         y = 220 + index * 100
@@ -131,17 +124,16 @@ def render_qos_png(dataset: CompositionDataset, output_path: Path) -> None:
     drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
     cx, cy, radius = 550, 470, 260
     drawing.append(drawsvg.Circle(cx, cy, radius, fill=WHITE, stroke=KUBEOPTIX_THEME["track_bg"], stroke_width=90))
-    offset = 0.0
-    circumference = 2 * 3.141592653589793 * radius
+    angle = -90.0
     if total:
         for value, color in zip(values, colors, strict=True):
-            length = circumference * value / total
-            if length:
-                drawing.append(drawsvg.Circle(
-                    cx, cy, radius, fill="none", stroke=color, stroke_width=90,
-                    stroke_dasharray=f"{length} {circumference}", stroke_dashoffset=-offset,
+            sweep = 360.0 * value / total
+            if sweep > 0:
+                drawing.append(drawsvg.Arc(
+                    cx, cy, radius, angle, angle + sweep,
+                    stroke=color, stroke_width=90, fill="none",
                 ))
-            offset += length
+            angle += sweep
     drawing.append(drawsvg.Text(
         format_locale_number(total, dataset.locale, decimals=0),
         cx,
