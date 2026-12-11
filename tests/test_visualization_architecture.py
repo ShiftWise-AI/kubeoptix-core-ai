@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from kubeoptix_core_ai.analysis.namespace_partition import propose_namespace_partition_from_context
 from kubeoptix_core_ai.config import AnalyzerConfig
@@ -13,9 +15,12 @@ from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_namespace_architecture_diagram,
+    build_report_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
 )
 from kubeoptix_core_ai.visualization.png.export_config import layout_profile_for_viz
+from kubeoptix_core_ai.visualization.png.architecture import _architecture_lanes, render_architecture_png
+from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
 from tests.conftest import EXAMPLE_NAMESPACE
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -73,6 +78,38 @@ def test_architecture_diagram_focuses_on_communication(
     assert not any(label.startswith("ConfigMap/") for label in labels)
 
 
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_report_architecture_uses_observed_relationships_and_theme(
+    architecture_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    config = AnalyzerConfig(workloads_base=architecture_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    workload = bundle.context.workloads[0].model_copy(update={
+        "referenced_configmaps": ("app-config",),
+        "referenced_secrets": ("app-secret",),
+    })
+    inventory = bundle.context.bundle.model_copy(update={"workloads": (workload,)})
+    bundle = replace(bundle, context=replace(bundle.context, bundle=inventory))
+    diagram = build_report_architecture_diagram(bundle, locale)
+    assert diagram is not None
+    labels = {node.id: node.label for node in diagram.nodes}
+    pairs = {(labels[edge.source_id], labels[edge.target_id]) for edge in diagram.edges}
+    deployment = f"{workload.kind}/{workload.name}"
+    assert (deployment, "ConfigMap/app-config") in pairs
+    assert (deployment, "Secret/app-secret") in pairs
+    assert any(edge.edge_type == "routes_to" for edge in diagram.edges)
+    assert any(edge.edge_type == "selects" for edge in diagram.edges)
+    lanes = _architecture_lanes(diagram)
+    assert any(lane.route and lane.service and lane.workload and len(lane.configs) == 2 for lane in lanes)
+    path = tmp_path / "architecture.png"
+    render_architecture_png(diagram, path, locale)
+    with Image.open(path) as image:
+        assert image.size == (1600, 900)
+        assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
+        colors = {color for _, color in image.convert("RGB").getcolors(1600 * 900)}
+        assert {(245, 243, 255), (240, 253, 250), (239, 246, 255)} <= colors
+
+
 def test_architecture_section_in_namespace_overview(
     architecture_tree: Path, tmp_path: Path
 ) -> None:
@@ -85,11 +122,11 @@ def test_architecture_section_in_namespace_overview(
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
 
     overview_start = md.index("## 3. Arquitetura reversa")
-    cpu_start = md.index("## 4. Recursos de CPU e memória")
+    cpu_start = md.index("## 4. Inventário de namespaces e workloads")
     overview = md[overview_start:cpu_start]
 
     assert "## 3. Arquitetura reversa" in md
-    assert "## 4. Recursos de CPU e memória" in md
+    assert "## 5. Recursos de CPU e memória" in md
     assert "### Arquitetura reversa (fallback textual)" in overview or "Fluxo de entrada" in overview
     assert (
         "Diagrama gerado a partir dos manifests YAML" in overview
@@ -237,13 +274,31 @@ def test_architecture_section_suggests_namespace_split(
 
     md = MarkdownReportGenerator().generate(bundle)
     overview_start = md.index("## 3. Arquitetura reversa")
-    cpu_start = md.index("## 4. Recursos de CPU e memória")
+    cpu_start = md.index("## 4. Inventário de namespaces e workloads")
     overview = md[overview_start:cpu_start]
     assert "### Redistribuição sugerida do namespace" in overview or "Namespace sugerido" in overview
     assert "Grupo de aplicação" in overview
     assert "Namespace sugerido" in overview
     for group in partition.groups:
         assert f"`{group.suggested_name}`" in overview
+
+
+@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
+def test_architecture_finding_links_match_localized_heading(
+    crowded_namespace_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    from tests.test_report_markdown import _validate_with_pandoc
+
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is required to validate links")
+    config = AnalyzerConfig(
+        workloads_base=crowded_namespace_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run("crowded-ns", enable_ml=False)
+    markdown = MarkdownReportGenerator(locale).generate(bundle)
+    assert "### RES-ARCH-" in markdown
+    _validate_with_pandoc(markdown, tmp_path)
 
 
 def test_proposed_architecture_diagram_keeps_group_workloads(

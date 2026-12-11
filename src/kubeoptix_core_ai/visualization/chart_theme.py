@@ -1,18 +1,28 @@
-"""Paleta e utilitários compartilhados entre gráficos do relatório.
-
-Paleta C — PatternFly sóbria (tons 400/500). Vermelho só a partir da 7ª cor,
-para não parecer alerta em gráficos com poucas séries.
-"""
+"""Paleta e utilitários compartilhados entre gráficos do relatório."""
 
 from __future__ import annotations
 
 import hashlib
 import html
 
+KUBEOPTIX_THEME = {
+    "bg": "#FFFFFF",
+    "cluster_bg": "#F8FAFC", "cluster_border": "#CBD5E1",
+    "track_bg": "#F1F5F9", "grid": "#E2E8F0",
+    "text_primary": "#0F172A", "text_secondary": "#475569", "text_muted": "#64748B",
+    "cpu_fill": "#2563EB", "mem_fill": "#0D9488",
+    "critical": "#DC2626", "best_effort": "#EA580C",
+    "burstable": "#F59E0B", "guaranteed": "#16A34A",
+    "route_fill": "#F5F3FF", "route_border": "#7C3AED",
+    "svc_fill": "#F0FDFA", "svc_border": "#0D9488",
+    "deploy_fill": "#EFF6FF", "deploy_border": "#2563EB",
+    "config_fill": "#F8FAFC", "config_border": "#64748B",
+}
+
 CHART_COLORS: tuple[str, ...] = (
-    "#004B95",
-    "#38812F",
-    "#005F60",
+    KUBEOPTIX_THEME["cpu_fill"],
+    KUBEOPTIX_THEME["mem_fill"],
+    KUBEOPTIX_THEME["guaranteed"],
     "#3C3D99",
     "#C58C00",
     "#C46100",
@@ -25,9 +35,9 @@ CHART_COLORS: tuple[str, ...] = (
 )
 
 CHART_FONT = "system-ui,-apple-system,sans-serif"
-CHART_TEXT_COLOR = "#151515"
-CHART_MUTED_COLOR = "#6A6E73"
-CHART_AXIS_COLOR = "#D2D2D2"
+CHART_TEXT_COLOR = KUBEOPTIX_THEME["text_primary"]
+CHART_MUTED_COLOR = KUBEOPTIX_THEME["text_muted"]
+CHART_AXIS_COLOR = KUBEOPTIX_THEME["grid"]
 
 CHART_MAX_WIDTH = 720
 CHART_LEGEND_MIN_WIDTH = 200

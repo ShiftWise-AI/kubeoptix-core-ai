@@ -6,13 +6,16 @@ import shutil
 import json
 import re
 import subprocess
+import base64
 from collections import Counter
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import pytest
 import yaml
+from PIL import Image
 
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.report.finding_groups import finding_section_ids
@@ -27,8 +30,10 @@ from kubeoptix_core_ai.report.markdown import (
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.finding import Severity
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import HPASpec
+from scripts.benchmark_report_structure import benchmark_report_structure
 
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -72,21 +77,22 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "babel-lang: brazil\n" in md
     assert "# Relatório de Assessment" in md
     assert "## 1. Sumário executivo" in md
-    assert "## 2. Inventário do namespace / aplicações" in md
-    assert "## 3. Arquitetura reversa" in md
-    assert "## 4. Recursos de CPU e memória" in md
-    assert "## 5. Observabilidade (métricas, logs, monitoramento)" in md
+    assert "## 2. Plano de ação" in md
+    assert "## 3. Arquitetura reversa e redistribuição" in md
+    assert "## 4. Inventário de namespaces e workloads" in md
+    assert "## 5. Recursos de CPU e memória" in md
+    assert "## 7. Observabilidade (métricas, logs, monitoramento)" in md
     assert "## 8. Referências utilizadas" in md
     assert "backend-acesso-app" in md
-    assert "**Namespace analisado:**" in md
+    assert "| Namespace | Data de geração |" in md
     assert "**Fonte dos dados:**" in md
     assert "request" in md.lower()
     assert "PodMetrics" in md or "uso real" in md.lower()
     assert "Principais achados" in md
     assert "Pool de scheduling relevante" in md
-    assert "### Sugestões de configuração Kubernetes/OpenShift" in md
+    assert "### Perfis declarados de containers" in md
     assert "### HPA (Horizontal Pod Autoscaler)" in md
-    assert "| Campo | Valor no assessment |" in md
+    assert "| Métrica | Request | Limit | Razão |" in md
     assert (
         "Os valores sugeridos reproduzem apenas requests e limits declarados nos "
         "manifests do assessment." in md
@@ -103,14 +109,12 @@ def test_resource_configuration_suggestions_use_declared_values_only(
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
     md = MarkdownReportGenerator().generate(bundle)
 
-    start = md.index("### Sugestões de configuração Kubernetes/OpenShift")
+    start = md.index("### Perfis declarados de containers")
     end = md.index("### HPA (Horizontal Pod Autoscaler)", start)
     suggestions = md[start:end]
 
-    assert "| `resources.requests.cpu` | `350m` |" in suggestions
-    assert "| `resources.requests.memory` | `384Mi` |" in suggestions
-    assert "| `resources.limits.cpu` | `700m` |" in suggestions
-    assert "| `resources.limits.memory` | `2Gi` |" in suggestions
+    assert "| **CPU** | `350m` | `700m` | 2,0x |" in suggestions
+    assert "| **Memória** | `384Mi` | `2Gi` | 5,3x |" in suggestions
     assert "    cpu: 350m" in suggestions
     assert "    memory: 384Mi" in suggestions
     assert "    cpu: 700m" in suggestions
@@ -135,13 +139,60 @@ def test_resource_suggestions_mark_missing_values_without_inventing_them(
     bundle = replace(bundle, context=context)
 
     md = MarkdownReportGenerator().generate(bundle)
-    start = md.index("### Sugestões de configuração Kubernetes/OpenShift")
+    start = md.index("### Perfis declarados de containers")
     end = md.index("### HPA (Horizontal Pod Autoscaler)", start)
     suggestions = md[start:end]
 
-    assert "| `resources.requests.cpu` | `Não declarado no assessment` |" in suggestions
+    assert "| **CPU** | — | `700m` | — |" in suggestions
     assert "requests:\n    memory: 384Mi" in suggestions
     assert "    cpu: 350m" not in suggestions
+
+
+def test_container_profiles_deduplicate_and_preserve_distinct_values(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    original = bundle.context.workloads[0]
+    same = original.model_copy(update={"name": "other-app"})
+    changed_container = original.containers[0].model_copy(update={"cpu_request": None})
+    changed = original.model_copy(update={"name": "third-app", "containers": (changed_container,)})
+    workload_bundle = bundle.context.bundle.model_copy(update={"workloads": (original, same, changed)})
+    bundle = replace(bundle, context=replace(bundle.context, bundle=workload_bundle))
+
+    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    profiles = markdown.split("### Declared container profiles", 1)[1].split(
+        "### HPA (Horizontal Pod Autoscaler)", 1
+    )[0]
+    assert profiles.count("#### Profile `P-") == 2
+    first, second = profiles.split("#### Profile `P-02`", 1)
+    assert "`backend-acesso-app`, `other-app`" in first
+    assert "`third-app`" in second
+    blocks = re.findall(r"```yaml\n(.*?)\n```", profiles, re.DOTALL)
+    assert len(blocks) == 2
+    first_resources, second_resources = (yaml.safe_load(block)["resources"] for block in blocks)
+    assert first_resources["requests"]["cpu"] == "350m"
+    assert "cpu" not in second_resources["requests"]
+    assert second_resources["limits"]["cpu"] == "700m"
+
+
+def test_executive_summary_counts_and_orders_actual_severities(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    sample = bundle.analysis.findings[0]
+    findings = tuple(
+        sample.model_copy(update={"id": f"RES-TEST-{i:03d}", "severity": severity, "analysis": f"finding-{i}"})
+        for i, severity in enumerate((Severity.LOW, Severity.MEDIUM, Severity.CRITICAL, Severity.HIGH), 1)
+    )
+    bundle = replace(bundle, analysis=bundle.analysis.model_copy(update={"findings": findings}))
+    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    summary = markdown.split("## 1.", 1)[1].split("## 2.", 1)[0]
+    assert "| **4** | **1** | **1** | **1** | **1** |" in summary
+    entries = [line for line in summary.splitlines() if line.startswith("1. ")]
+    assert [line[3:4] for line in entries] == ["🔴", "🟠", "🟡", "🔵"]
+    assert all(f"finding-{number}" in line for number, line in zip((3, 4, 2, 1), entries))
 
 
 def test_hpa_suggestion_reproduces_only_supported_assessment_values(
@@ -272,12 +323,12 @@ def test_markdown_report_is_fully_localized(
     assert f"lang: {locale}" in md
     assert f"# {title}" in md
     assert f"## 1. {summary}" in md
-    assert f"## 7. {action_plan}" in md
-    assert f"### {resource_heading}" in md
+    assert f"## 2. {action_plan}" in md
+    profile_headings = {"en-US": "Declared container profiles", "es-ES": "Perfiles declarados de contenedores", "it-IT": "Profili dichiarati dei container"}
+    assert f"### {profile_headings[locale]}" in md
     assert resource_description in md
-    assert resource_labels in md
-    assert f"#### {workload_label}" in md
-    assert container_label in md
+    assert "#### " in md and "`P-01`" in md
+    assert "`P-01`" in md
     assert "### HPA (Horizontal Pod Autoscaler)" in md
     assert "Nenhum HPA foi identificado." not in md
     assert "Os valores sugeridos reproduzem apenas" not in md
@@ -394,13 +445,23 @@ def test_action_plan_section(analysis_tree: Path, tmp_path: Path) -> None:
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
     md = MarkdownReportGenerator().generate(bundle)
 
-    assert "## 7. Plano de ação" in md
-    assert "### Plano de ação" in md
+    assert "## 2. Plano de ação" in md
     assert "Lista consolidada" in md or "Prioridade" in md
-    assert "### Lista consolidada" in md or "### Plano de ação" in md
+    assert "| Prioridade | Ação |" in md
 
     section_ids = finding_section_ids(bundle.analysis.findings)
     assert section_ids
+
+
+def test_structure_benchmark_accepts_new_report_order(analysis_tree: Path, tmp_path: Path) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    path = tmp_path / "report.md"
+    path.write_text(MarkdownReportGenerator("pt-BR").generate(bundle), encoding="utf-8")
+    metrics = benchmark_report_structure(path, path)
+    assert metrics["structure_score"] == 1.0
+    assert metrics["sections_expected"] == 9
+    assert metrics["architecture_ok"] is True
 
 
 def _validate_with_pandoc(markdown: str, directory: Path) -> tuple[list[tuple[int, str]], list[str], list[str]]:
@@ -421,6 +482,8 @@ def _validate_with_pandoc(markdown: str, directory: Path) -> tuple[list[tuple[in
             if kind == "Header":
                 headers.append((content[0], content[1][0]))
                 header_texts.append(json.dumps(content[2], ensure_ascii=False))
+            elif kind == "Table":
+                assert len(content[2]) <= 7, "table has more than seven columns"
             elif kind in ("Link", "Image"):
                 (links if kind == "Link" else images).append(content[2][0])
             for child in value.values():
@@ -463,8 +526,10 @@ def test_report_navigation_and_assets_match_pandoc(
     assert {url for _, _, url in documentation}.issubset(links)
     assert "{REPORT_NAVIGATION}" not in markdown
     major_ids = {anchor for level, anchor in headers if level == 2}
-    summary = markdown.split("\n## ", 2)[1]
-    fragment_counts = Counter(unquote(anchor) for anchor in re.findall(r"\]\(#([^)]+)\)", summary))
+    major_headings = re.findall(r"^## (.+)$", markdown, re.MULTILINE)
+    assert [heading.split(".", 1)[0] for heading in major_headings] == list("123456789")
+    navigation = markdown.split("\n## ", 1)[0]
+    fragment_counts = Counter(unquote(anchor) for anchor in re.findall(r"\]\(#([^)]+)\)", navigation))
     assert all(fragment_counts[anchor] >= 1 for anchor in major_ids)
     appendix = markdown.split("## 9.", 1)[1]
     appendix_headers = [anchor for level, anchor in headers if level == 3 and anchor.startswith(
@@ -472,19 +537,54 @@ def test_report_navigation_and_assets_match_pandoc(
     )]
     assert len(appendix_headers) >= 2
     for anchor in appendix_headers:
-        assert fragment_counts[anchor] >= 1
-        assert sum(unquote(urlsplit(link).fragment) == anchor for link in links) >= 2
+        assert sum(unquote(urlsplit(link).fragment) == anchor for link in links) >= 1
     appendix_sections = re.split(r"(?m)^### ", appendix)[1:]
     assert len(appendix_sections) == len(appendix_headers)
     for appendix_section in appendix_sections:
         backlink = re.search(r"\]\(#([^)]+)\)", appendix_section)
         assert backlink and unquote(backlink.group(1)) in major_ids
     main, appendix = markdown.split("## 9.", 1)
-    assert "resources.requests.cpu" in main
+    assert "#### " in main and "`P-01`" in main
     assert "| `backend-acesso-app` | Deployment |" in main
     assert "resources.requests.cpu" not in appendix
     assert "containers[0].usage.memory" in appendix
     assert "containers[0].usage.memory" not in main
+    main_section = markdown.split("\n## 1.", 1)[1].split("\n## 2.", 1)[0]
+    assert "Report navigation" not in main_section
+    assert "| `backend-acesso-app` | Deployment |" not in main_section
+    for line in markdown.splitlines():
+        if re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line):
+            assert line.count("|") - 1 <= 7
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_inline_images_are_references_at_eof(
+    analysis_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    path = write_assessment_report(bundle, tmp_path / locale, locale=locale)
+    markdown = path.read_text(encoding="utf-8")
+    from tests.test_report_markdown_pure import assert_pure_markdown
+
+    assert_pure_markdown(markdown)
+    for line in markdown.splitlines():
+        if re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line):
+            assert line.count("|") - 1 <= 7
+    assert "![" in markdown
+    assert "[fig-capacity]" in markdown and "[fig-qos]" in markdown and "[fig-arch]" in markdown
+    data_lines = [line for line in markdown.splitlines() if "data:image/png;base64," in line]
+    assert data_lines and all(re.fullmatch(r"\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+", line) for line in data_lines)
+    for line in data_lines:
+        with Image.open(BytesIO(base64.b64decode(line.split(",", 1)[1]))) as image:
+            assert image.size == (1600, 900) or (
+                image.size == (16, 9) and image.info["dpi"][0] == pytest.approx(200, abs=1)
+            )
+            assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
+    first = markdown.index(data_lines[0])
+    assert all(not line or line in data_lines for line in markdown[first:].splitlines())
+    if shutil.which("pandoc"):
+        _validate_with_pandoc(markdown, path.parent)
 
 
 def test_grouped_findings_link_to_their_pandoc_heading(
@@ -527,8 +627,8 @@ def test_inventory_and_event_tables_stay_in_main_sections(
     updated = bundle.context.bundle.model_copy(update={"events": (event,)})
     bundle = replace(bundle, context=replace(bundle.context, bundle=updated))
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
-    inventory = markdown.split("## 2.", 1)[1].split("## 3.", 1)[0]
-    observability = markdown.split("## 5.", 1)[1].split("## 6.", 1)[0]
+    inventory = markdown.split("## 4.", 1)[1].split("## 5.", 1)[0]
+    observability = markdown.split("## 7.", 1)[1].split("## 8.", 1)[0]
     security = markdown.split("## 6.", 1)[1].split("## 7.", 1)[0]
     appendix = markdown.split("## 9.", 1)[1]
     assert "### Services" in inventory and "### Routes" in inventory

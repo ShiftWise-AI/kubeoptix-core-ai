@@ -8,6 +8,7 @@ from kubeoptix_core_ai.visualization.chart_theme import (
     CHART_AXIS_COLOR,
     CHART_COLORS,
     CHART_MUTED_COLOR,
+    KUBEOPTIX_THEME,
     truncate_chart_label,
 )
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
@@ -53,11 +54,14 @@ def _point_for(series: ChartSeries, label: str) -> ChartPoint | None:
     return None
 
 
-def _empty_chart(output_path: Path, title: str) -> None:
+def _empty_chart(output_path: Path, title: str, locale: str) -> None:
+    from kubeoptix_core_ai.report.i18n import translate_report
+
     fig, ax = plt.subplots(figsize=EMPTY_CHART_FIGSIZE)
     ax.axis("off")
-    ax.text(0.5, 0.5, "Sem dados para exibir", ha="center", va="center", fontsize=12, color=CHART_MUTED_COLOR)
+    ax.text(0.5, 0.5, translate_report("Sem dados para exibir", locale), ha="center", va="center", fontsize=12, color=CHART_MUTED_COLOR)
     ax.set_title(title, fontsize=12, fontweight="bold")
+    fig.set_size_inches(8, 4.5)
     fig.tight_layout()
     save_figure(fig, output_path)
     plt.close(fig)
@@ -68,7 +72,7 @@ def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
     bars = _bar_series(dataset)
     lines = _line_series(dataset)
     if not dataset.x_labels or (not bars and not lines):
-        _empty_chart(output_path, dataset.title)
+        _empty_chart(output_path, dataset.title, dataset.locale)
         return
 
     labels = list(dataset.x_labels)
@@ -115,6 +119,62 @@ def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
     ax.grid(axis="y", linestyle="--", color=CHART_AXIS_COLOR)
     if len(bars) > 1 or lines:
         ax.legend(loc="best", fontsize=9)
+    fig.set_size_inches(8, 4.5)
+    fig.tight_layout()
+    save_figure(fig, output_path)
+    plt.close(fig)
+
+
+def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
+    """Render requests against each resource's own allocatable capacity."""
+    from kubeoptix_core_ai.report.i18n import format_locale_number, format_locale_percent, translate_report
+
+    if len(dataset.series) != 2:
+        raise ValueError("Capacity chart requires request and allocatable series")
+    if not dataset.x_labels:
+        _empty_chart(output_path, dataset.title, dataset.locale)
+        return
+
+    points = []
+    for label in dataset.x_labels:
+        request = _point_for(dataset.series[0], label)
+        capacity = _point_for(dataset.series[1], label)
+        if request is None or capacity is None:
+            raise ValueError(f"Missing request or capacity for {label!r}")
+        if request.value < 0 or capacity.value < 0:
+            raise ValueError(f"Negative request or capacity for {label!r}")
+        points.append((label, request, capacity))
+
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    fig.patch.set_facecolor(KUBEOPTIX_THEME["bg"])
+    ax.set_facecolor(KUBEOPTIX_THEME["bg"])
+    ax.set_xlim(0, 100)
+    ax.set_ylim(-0.65, len(dataset.x_labels) - 0.15)
+    ax.set_yticks([])
+    ax.set_xticks((0, 25, 50, 75, 100), ("0%", "25%", "50%", "75%", "100%"))
+    ax.tick_params(axis="x", colors=KUBEOPTIX_THEME["text_secondary"], length=0)
+    ax.set_title(dataset.title, loc="left", fontsize=13, fontweight="bold", color=KUBEOPTIX_THEME["text_primary"])
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+
+    def amount(point: ChartPoint) -> str:
+        decimals = 0 if point.value == int(point.value) else 2
+        value = format_locale_number(point.value, dataset.locale, decimals=decimals)
+        return f"{value}{' ' if point.unit == 'Mi' else ''}{point.unit}"
+
+    for index, (label, request, capacity) in enumerate(points):
+        y = len(dataset.x_labels) - index - 1
+        percentage = request.value / capacity.value * 100 if capacity.value > 0 else None
+        width = min(100.0, max(1.5, percentage)) if percentage is not None and percentage > 0 else 0
+        color = KUBEOPTIX_THEME["cpu_fill"] if request.unit == "m" else KUBEOPTIX_THEME["mem_fill"]
+        ax.barh(y, 100, height=0.28, color=KUBEOPTIX_THEME["track_bg"])
+        if width:
+            ax.barh(y, width, height=0.28, color=color)
+        pct = format_locale_percent(percentage, dataset.locale) if percentage is not None else translate_report("Indisponível", dataset.locale)
+        text = f"{amount(request)} / {amount(capacity)} ({pct})"
+        ax.text(0, y + 0.23, label, ha="left", va="center", fontweight="bold", color=KUBEOPTIX_THEME["text_primary"])
+        ax.text(100, y + 0.23, f"{translate_report('Capacidade total', dataset.locale)}: {amount(capacity)}", ha="right", va="center", color=KUBEOPTIX_THEME["text_secondary"], fontsize=9)
+        ax.text(1.8, y, text, va="center", color=KUBEOPTIX_THEME["bg"] if width >= 45 else KUBEOPTIX_THEME["text_primary"], fontsize=9, fontweight="bold")
     fig.tight_layout()
     save_figure(fig, output_path)
     plt.close(fig)

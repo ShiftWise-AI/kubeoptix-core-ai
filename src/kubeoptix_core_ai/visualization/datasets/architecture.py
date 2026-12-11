@@ -13,6 +13,7 @@ from kubeoptix_core_ai.analysis.workload_refs import (
 from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
+from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.visualization.datasets.communication import _tls_edge_label
 from kubeoptix_core_ai.visualization.models import (
     DiagramEdge,
@@ -32,6 +33,70 @@ _SCOPE_LABELS = {
     "cross_namespace": "entre namespaces",
     "external": "externo",
 }
+
+
+def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> FlowchartDataset | None:
+    """Build the report's ingress and configuration diagram from observed references."""
+    ctx = bundle.context
+    if not (ctx.workloads or ctx.services or ctx.routes):
+        return None
+    nodes: dict[str, DiagramNode] = {}
+    edges: list[DiagramEdge] = []
+    for workload in ctx.workloads:
+        workload_id = f"workload:{workload.kind}:{workload.name}"
+        nodes[workload_id] = DiagramNode(
+            id=workload_id, node_type="workload", label=f"{workload.kind}/{workload.name}",
+            subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),),
+        )
+        for kind, names in (("ConfigMap", workload.referenced_configmaps), ("Secret", workload.referenced_secrets)):
+            for name in names:
+                config_id = f"{kind}:{name}"
+                nodes.setdefault(config_id, DiagramNode(
+                    id=config_id, node_type="config", label=f"{kind}/{name}",
+                    subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),),
+                ))
+                edges.append(DiagramEdge(
+                    source_id=workload_id, target_id=config_id, edge_type="references",
+                    evidence=(from_source(workload.source),),
+                ))
+    for service in ctx.services:
+        service_id = f"service:{service.name}"
+        nodes[service_id] = DiagramNode(
+            id=service_id, node_type="service", label=f"Service/{service.name}",
+            provenance=(from_source(service.source),),
+        )
+        for workload in workloads_for_service(service, ctx.workloads):
+            edges.append(DiagramEdge(
+                source_id=service_id, target_id=f"workload:{workload.kind}:{workload.name}", edge_type="selects",
+                evidence=(matched("service.spec.selector ⊆ pod template labels", source=service.source),),
+            ))
+    if ctx.routes:
+        nodes["client"] = DiagramNode(
+            id="client", node_type="external", label=translate_report("Cliente externo", locale),
+        )
+    for route in ctx.routes:
+        route_id = f"route:{route.name}"
+        nodes[route_id] = DiagramNode(
+            id=route_id, node_type="route", label=f"Route/{route.name}",
+            provenance=(from_source(route.source),),
+        )
+        edges.append(DiagramEdge(source_id="client", target_id=route_id, edge_type="ingress", evidence=(from_source(route.source),)))
+        if route.target_service:
+            service_id = f"service:{route.target_service}"
+            nodes.setdefault(service_id, DiagramNode(
+                id=service_id, node_type="service", label=f"Service/{route.target_service}",
+                provenance=(from_source(route.source, field_path="spec.to.name"),),
+            ))
+            edges.append(DiagramEdge(
+                source_id=route_id, target_id=service_id, edge_type="routes_to",
+                evidence=(from_source(route.source, field_path="spec.to.name"),),
+            ))
+    return FlowchartDataset(
+        title=translate_report("Arquitetura do namespace", locale),
+        question=translate_report("Fluxo de entrada, Service e dependências internas", locale),
+        direction="LR", nodes=tuple(nodes.values()), edges=tuple(edges),
+        subgraphs=(FlowchartSubgraph(id=_SUBGRAPH_CURRENT, title=f"Namespace: {ctx.namespace}"),),
+    )
 
 
 def _edge_label(scope: str | None, detail: str | None) -> str | None:

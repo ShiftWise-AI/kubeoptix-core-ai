@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from kubeoptix_core_ai.visualization.chart_theme import CHART_MAX_WIDTH
-
 LayoutProfile = Literal["chart", "diagram", "architecture"]
 
 NAMESPACE_ARCHITECTURE_VIZ_ID = "namespace_architecture"
@@ -18,11 +16,11 @@ WIDE_DIAGRAM_VIZ_IDS = frozenset(
 
 # DPI único para todos os PNGs do relatório (gráficos matplotlib e diagramas
 # Graphviz/KubeDiagrams), garantindo a mesma densidade visual entre eles.
-REPORT_IMAGE_DPI = 120
+REPORT_IMAGE_DPI = 200
 
 # Gráficos matplotlib: compactos para edição do Markdown.
-REPORT_CHART_MAX_WIDTH_PX = CHART_MAX_WIDTH
-REPORT_CHART_MAX_HEIGHT_PX = 420
+REPORT_CHART_MAX_WIDTH_PX = 1600
+REPORT_CHART_MAX_HEIGHT_PX = 900
 
 # Convenção visual única para diagramas Graphviz/KubeDiagrams (perfis "diagram"
 # e "architecture"): mesma fonte, espaçamento e roteamento ortogonal de
@@ -36,17 +34,17 @@ REPORT_DIAGRAM_SPLINES = "ortho"
 # Diagramas de comunicação/workload: horizontais e moderados.
 REPORT_DIAGRAM_PAGE_WIDTH_IN = 9.0
 REPORT_DIAGRAM_PAGE_HEIGHT_IN = 5.0
-REPORT_DIAGRAM_MAX_WIDTH_PX = 960
-REPORT_DIAGRAM_MAX_HEIGHT_PX = 540
+REPORT_DIAGRAM_MAX_WIDTH_PX = 1600
+REPORT_DIAGRAM_MAX_HEIGHT_PX = 900
 REPORT_DIAGRAM_MIN_ASPECT_RATIO = 1.25
 
 # Arquitetura e placement: paisagem em largura de página (A4 landscape ~160 mm).
 # size Graphviz em polegadas; dpi 120 evita PNGs gigantes ilegíveis ao reduzir.
 REPORT_ARCHITECTURE_DPI = REPORT_IMAGE_DPI
 REPORT_ARCHITECTURE_PAGE_WIDTH_IN = 16.0
-REPORT_ARCHITECTURE_PAGE_HEIGHT_IN = 6.5
+REPORT_ARCHITECTURE_PAGE_HEIGHT_IN = 9.0
 REPORT_ARCHITECTURE_MAX_WIDTH_PX = 1600
-REPORT_ARCHITECTURE_MAX_HEIGHT_PX = 720
+REPORT_ARCHITECTURE_MAX_HEIGHT_PX = 900
 REPORT_ARCHITECTURE_TARGET_WIDTH_PX = 1600
 REPORT_ARCHITECTURE_MAX_UPSCALE = 2.5
 REPORT_ARCHITECTURE_MIN_ASPECT_RATIO = 1.6

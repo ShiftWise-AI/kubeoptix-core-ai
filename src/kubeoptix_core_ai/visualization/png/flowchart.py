@@ -250,11 +250,14 @@ def _draw_edge(ax: plt.Axes, source: _NodeLayout, target: _NodeLayout, label: st
         ax.text((sx + tx) / 2, (sy + ty) / 2, label, fontsize=6, ha="center", va="center", color=_EDGE_LABEL_COLOR)
 
 
-def _empty_chart(output_path: Path, title: str) -> None:
+def _empty_chart(output_path: Path, title: str, locale: str) -> None:
+    from kubeoptix_core_ai.report.i18n import translate_report
+
     fig, ax = plt.subplots(figsize=EMPTY_CHART_FIGSIZE)
     ax.axis("off")
-    ax.text(0.5, 0.5, "Sem dados para exibir", ha="center", va="center", fontsize=12, color=CHART_MUTED_COLOR)
+    ax.text(0.5, 0.5, translate_report("Sem dados para exibir", locale), ha="center", va="center", fontsize=12, color=CHART_MUTED_COLOR)
     ax.set_title(title, fontsize=12, fontweight="bold")
+    fig.set_size_inches(8, 4.5)
     fig.tight_layout()
     save_figure(fig, output_path, profile=layout_profile_for_output(output_path))
     plt.close(fig)
@@ -263,7 +266,7 @@ def _empty_chart(output_path: Path, title: str) -> None:
 def render_flowchart_png(dataset: FlowchartDataset, output_path: Path) -> None:
     """Gera PNG de flowchart a partir de um :class:`FlowchartDataset`."""
     if not dataset.nodes:
-        _empty_chart(output_path, dataset.title)
+        _empty_chart(output_path, dataset.title, dataset.locale)
         return
 
     direction = dataset.direction
@@ -323,6 +326,7 @@ def render_flowchart_png(dataset: FlowchartDataset, output_path: Path) -> None:
     ax.axis("off")
     ax.autoscale()
     ax.margins(0.15)
+    fig.set_size_inches(8, 4.5)
     fig.tight_layout()
     save_figure(fig, output_path, profile=layout_profile_for_output(output_path))
     plt.close(fig)

@@ -248,7 +248,9 @@ def test_certificate_table_status_uses_dashboard_color(
     )
     assert match
     with Image.open(BytesIO(base64.b64decode(match.group(1)))) as icon:
-        assert icon.getpixel((0, 0)) == ImageColor.getrgb(color)
+        assert icon.size == (16, 9)
+        assert icon.getpixel((0, 0)) == (255, 255, 255)
+        assert icon.getpixel((8, 4)) == ImageColor.getrgb(color)
 
 
 def test_certificate_status_icons_export_to_pdf(
@@ -405,10 +407,28 @@ def test_certificate_dashboard_image_and_inventory(
     assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
     assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
-    assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até | Dias restantes |" in section
+    assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até |" in section
+    assert "| Certificado | Dias restantes | Estado do ciclo de vida | Classificação quântica |" in section
     assert "Chave pública: Desconhecido; Assinatura: Desconhecido" in section
     assert "Impressão digital" not in section
     assert "Número de série" not in section
+
+
+def test_certificate_icons_use_footer_references_in_generated_report(
+    collected_certificates: AnalyzerConfig, tmp_path: Path,
+) -> None:
+    from tests.test_report_markdown import _validate_with_pandoc
+
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    definitions = re.findall(r"(?m)^\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+$", markdown)
+    assert definitions
+    body = markdown.split(definitions[0], 1)[0]
+    assert "data:image/png;base64," not in body
+    assert re.search(r"!\[[^]]+\]\[fig-image", body)
+    assert all(not line or line in definitions for line in markdown[len(body):].splitlines())
+    if shutil.which("pandoc"):
+        _validate_with_pandoc(markdown, tmp_path)
 
 
 def test_certificate_inventory_distinguishes_algorithm_components(

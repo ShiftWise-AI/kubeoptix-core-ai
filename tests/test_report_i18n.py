@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -12,9 +14,125 @@ from kubeoptix_core_ai.report.markdown import (
     _acceptance_criterion,
     _action_plan_table,
     _recommendations_list,
+    generate_markdown_slug,
 )
 from kubeoptix_core_ai.visualization.builders import _localize_numeric
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
+
+
+@pytest.mark.parametrize(
+    ("locale", "number", "percent", "severity", "ready"),
+    [
+        ("en-US", "23,571.95", "1.15%", "🟠 HIGH", "🟢 Ready"),
+        ("pt-BR", "23.571,95", "1,15%", "🟠 ALTO", "🟢 Pronto"),
+        ("es-ES", "23.571,95", "1,15%", "🟠 ALTO", "🟢 Listo"),
+        ("it-IT", "23.571,95", "1,15%", "🟠 ALTO", "🟢 Pronto"),
+    ],
+)
+def test_locale_formatting_and_semantic_labels(
+    locale: str, number: str, percent: str, severity: str, ready: str,
+) -> None:
+    assert i18n.format_locale_number(Decimal("23571.95"), locale) == number
+    assert i18n.format_locale_percent(Decimal("1.15"), locale) == percent
+    assert i18n.format_locale_datetime(
+        datetime(2026, 12, 11, 11, 35, tzinfo=timezone(timedelta(hours=-3))), locale
+    ) == "2026-12-11 14:35 UTC"
+    assert i18n.semantic_label("HIGH", locale) == severity
+    assert i18n.semantic_label("ready", locale) == ready
+    assert i18n.semantic_label("INFO", locale).startswith("🔵 ")
+    assert i18n.semantic_label("missing", locale).startswith("⚪ ")
+
+
+def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
+    with pytest.raises(ValueError):
+        i18n.format_locale_datetime(datetime(2026, 1, 1), "en-US")
+    with pytest.raises(ConfigurationError):
+        i18n.format_locale_number(1, "fr-FR")
+
+
+@pytest.mark.parametrize(
+    ("locale", "labels"),
+    [
+        ("en-US", ("🔴 CRITICAL", "🟠 HIGH", "🟡 MEDIUM", "🔵 LOW", "🟢 Enabled", "🟢 Ready", "⚪ Unavailable")),
+        ("pt-BR", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MÉDIO", "🔵 BAIXO", "🟢 Ativo", "🟢 Pronto", "⚪ Indisponível")),
+        ("es-ES", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
+        ("it-IT", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BASSO", "🟢 Attivo", "🟢 Pronto", "⚪ Non disponibile")),
+    ],
+)
+def test_all_semantic_tokens_match_the_report_spec(locale: str, labels: tuple[str, ...]) -> None:
+    keys = ("critical", "high", "medium", "low", "enabled", "ready", "unavailable")
+    assert tuple(i18n.semantic_label(key, locale) for key in keys) == labels
+
+
+def test_markdown_slug_matches_pandoc_for_report_headings() -> None:
+    assert generate_markdown_slug("3. CPU & Memória: ação / QoS!") == "3-cpu--memória-ação--qos"
+    assert generate_markdown_slug("  9.  Detalles técnicos  ") == "9-detalles-técnicos"
+    assert generate_markdown_slug("Café — già / Niño (CPU_1)") == "café--già--niño-cpu_1"
+
+
+@pytest.mark.parametrize(
+    ("locale", "event", "port", "role", "no_edges", "analysis"),
+    [
+        ("en-US", "Warning events", "Port", "HTTP exposure", "none evidenced", "distinct application groups"),
+        ("es-ES", "Eventos Warning", "Puerto", "exposición HTTP", "ninguna evidenciada", "grupos de aplicaciones distintos"),
+        ("it-IT", "Eventi Warning", "Porta", "esposizione HTTP", "nessuna rilevata", "gruppi applicativi distinti"),
+    ],
+)
+def test_architecture_and_warning_catalog_entries(
+    locale: str, event: str, port: str, role: str, no_edges: str, analysis: str,
+) -> None:
+    text = (
+        "8. **Events Warning**: 2 grupo(s) de eventos de alta severidade (HPA, volume, crash/OOM).\n"
+        "| Porta | Papel | Comunicação com outros grupos |\n"
+        "| 80 | exposição HTTP | nenhuma evidenciada |\n"
+        "O namespace `ns` concentra 2 workloads em grupos de aplicação distintos. "
+        "Sem comunicação comprovável entre os grupos (Service selector, env, PVC ou Secret/ConfigMap dedicado), "
+        "cada grupo é candidato a um namespace próprio: `ns-web`.\n"
+        "Namespaces superpovoados dificultam RBAC, cotas, NetworkPolicy e o ciclo de vida independente das aplicações.\n"
+        "A proposta usa evidência estática (selector, env, volumes). Tráfego real, service mesh e NetworkPolicies "
+        "não estão no dump; a quebra deve ser validada com o time dono da aplicação."
+    )
+    result = i18n.translate_report(text, locale)
+    assert event in result and f"| {port} |" in result
+    assert role in result and no_edges in result and analysis in result
+    assert "grupo(s)" not in result
+    assert "Sem comunicação comprovável" not in result
+    assert "Namespaces superpovoados" not in result
+    assert "A proposta usa evidência estática" not in result
+    assert "`ns`" in result and "`ns-web`" in result
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+def test_redistribution_prose_and_finding_recommendation_are_translated(locale: str) -> None:
+    text = (
+        "O namespace `ns` concentra **6 workloads** em **2 grupo(s) de aplicação**. "
+        "A tabela sugere um namespace por grupo: aplicações só são unidas quando há comunicação comprovável "
+        "(Service selector, `env`) ou dependência dedicada (PVC, Secret/ConfigMap de uso restrito).\n"
+        "| Grupo de aplicação | Namespace sugerido | Qtd. | Workloads | Papel | Comunicação com outros grupos |\n"
+        "> A comunicação residual passaria a ser entre namespaces e exige NetworkPolicy, DNS (`svc.namespace.svc`) "
+        "e RBAC explícitos. Tráfego real (service mesh) não está no dump — validar antes de migrar.\n"
+        "**Recomendação:** Avaliar a criação dos namespaces da tabela **Redistribuição sugerida do namespace**, "
+        "mantendo juntos apenas workloads que se comunicam ou compartilham dependências dedicadas.\n"
+        "2 workload(s) com papel de processamento em lote."
+    )
+    result = i18n.translate_report(text, locale)
+    for source in (
+        "grupo(s)", "A tabela sugere", "comunicação residual", "Tráfego real",
+        "Avaliar a criação", "mantendo juntos", "workload(s)", "processamento em lote",
+    ):
+        assert source not in result
+    assert "`ns`" in result and "`env`" in result and "`svc.namespace.svc`" in result
+
+
+def test_portuguese_redistribution_and_warning_do_not_use_parenthesized_plurals() -> None:
+    text = (
+        "O namespace `ns` concentra **6 workloads** em **2 grupo(s) de aplicação**.\n"
+        "**Events Warning**: 1 grupo(s) de eventos de alta severidade (HPA, volume, crash/OOM).\n"
+        "2 workload(s) com papel de processamento em lote."
+    )
+    result = i18n.translate_report(text, "pt-BR")
+    assert "grupo(s)" not in result and "workload(s)" not in result
+    assert "Grupos de aplicação: **2**" in result
 
 
 @pytest.mark.parametrize(

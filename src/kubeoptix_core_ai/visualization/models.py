@@ -58,6 +58,7 @@ class ChartDataset(BaseModel):
     y_axis_label: str
     x_axis_label: str = "Categoria"
     y_max: float | None = None
+    locale: str = "pt-BR"
 
 
 class PieSlice(BaseModel):
@@ -76,6 +77,7 @@ class CompositionDataset(BaseModel):
     title: str
     question: str
     slices: tuple[PieSlice, ...]
+    locale: str = "pt-BR"
 
 
 class DiagramNode(BaseModel):
@@ -115,6 +117,7 @@ class FlowchartDataset(BaseModel):
 
     title: str
     question: str
+    locale: str = "pt-BR"
     direction: Literal["LR", "TB"] = "LR"
     nodes: tuple[DiagramNode, ...]
     edges: tuple[DiagramEdge, ...]

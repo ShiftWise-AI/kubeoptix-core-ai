@@ -14,8 +14,8 @@ visualizations, recommendations, and explicit confidence levels for each item.
 
 - Python 3.12+
 - CPU only — no GPU, no external LLM, no paid APIs, no network at runtime
-- **matplotlib** — numeric and composition charts (included in dependencies)
-- **KubeDiagrams + Graphviz** — architecture diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
+- **matplotlib** — charts and the main namespace architecture diagram (included in dependencies)
+- **KubeDiagrams + Graphviz** — additional architecture and communication diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
 
 ## License
 
@@ -23,8 +23,10 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 ### Architecture diagrams
 
-The report invokes the [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`).
-It requires Graphviz `dot` in PATH.
+The main namespace diagram uses matplotlib and observed Route, Service, workload and
+configuration references. Additional diagrams invoke the
+[KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`),
+which requires Graphviz `dot` in PATH.
 
 ```bash
 # Fedora/RHEL
@@ -89,6 +91,11 @@ support `--json` for machine-readable output. Use `--metadata-dir
 `--workloads-base` and `--worknodes-path` separately. The `run` command requires
 `--metadata-dir` and `--output`; `run.sh` is a convenience wrapper for that
 command.
+
+The Markdown report places the action plan immediately after the executive
+summary. Inventory tables separate compute from placement, and identical declared
+container resources share a single profile. Embedded PNGs are referenced in the
+body and stored as Base64 definitions at the end of the report.
 
 ### Operational log benchmark
 

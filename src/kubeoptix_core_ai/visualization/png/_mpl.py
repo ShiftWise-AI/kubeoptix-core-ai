@@ -8,8 +8,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.png.export_config import REPORT_IMAGE_DPI, LayoutProfile
-from kubeoptix_core_ai.visualization.png.postprocess import finalize_report_png
 
 DEFAULT_FIGURE_DPI = REPORT_IMAGE_DPI
 DEFAULT_PAD_INCHES = 0.02
@@ -22,13 +22,11 @@ def save_figure(
     dpi: int = DEFAULT_FIGURE_DPI,
     profile: LayoutProfile = "chart",
 ) -> None:
-    """Exporta figura matplotlib com margens mínimas e normaliza o canvas PNG."""
+    """Exporta PNG branco de 1600 × 900 pixels."""
+    fig.set_size_inches(8, 4.5, forward=True)
     fig.savefig(
         output_path,
         dpi=dpi,
-        bbox_inches="tight",
-        pad_inches=DEFAULT_PAD_INCHES,
-        facecolor=fig.get_facecolor(),
+        facecolor=KUBEOPTIX_THEME["bg"],
         edgecolor="none",
     )
-    finalize_report_png(output_path, profile=profile)

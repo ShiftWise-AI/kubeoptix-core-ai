@@ -32,6 +32,7 @@ from kubeoptix_core_ai.visualization.png import PngRenderer
 def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
     return dataset.model_copy(
         update={
+            "locale": locale,
             "title": translate_report(dataset.title, locale),
             "question": translate_report(dataset.question, locale),
             "x_labels": tuple(translate_report(label, locale) for label in dataset.x_labels),
@@ -60,6 +61,7 @@ def _localize_composition(
 ) -> CompositionDataset:
     return dataset.model_copy(
         update={
+            "locale": locale,
             "title": translate_report(dataset.title, locale),
             "question": translate_report(dataset.question, locale),
             "slices": tuple(
@@ -75,6 +77,7 @@ def _localize_composition(
 def _localize_flowchart(dataset: FlowchartDataset, locale: str) -> FlowchartDataset:
     return dataset.model_copy(
         update={
+            "locale": locale,
             "title": translate_report(dataset.title, locale),
             "question": translate_report(dataset.question, locale),
             "nodes": tuple(

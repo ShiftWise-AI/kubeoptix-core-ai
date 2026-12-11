@@ -70,3 +70,12 @@ class DiagramRenderer:
         _ = fallback_dataset
 
         return DiagramRenderResult(image_relpath=None, engine=None, yaml_sources=yaml_sources)
+
+    def render_report_architecture(
+        self, manifests: tuple[Path, ...], dataset: FlowchartDataset, locale: str,
+    ) -> DiagramRenderResult:
+        return DiagramRenderResult(
+            image_relpath=self._matplotlib.render_report_architecture(dataset, locale),
+            engine="matplotlib",
+            yaml_sources=self._index.relative_sources(manifests) if manifests else (),
+        )

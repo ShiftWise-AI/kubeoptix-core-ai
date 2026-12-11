@@ -73,33 +73,35 @@ def build_certificate_dashboard(
 def render_certificate_dashboard(
     data: CertificateDashboard, path: Path, locale: str,
 ) -> None:
-    from kubeoptix_core_ai.visualization.png import _mpl  # selects the headless backend
+    from kubeoptix_core_ai.visualization.png._mpl import save_figure
+    from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
     from matplotlib import pyplot as plt
     from matplotlib.patches import FancyBboxPatch
 
-    del _mpl
     t = lambda text: certificate_message(text, locale)
-    fig, ax = plt.subplots(figsize=(8, 9.5), dpi=120, facecolor="#000000")
-    ax.set_facecolor("#000000")
+    theme = KUBEOPTIX_THEME
+    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=200, facecolor=theme["bg"])
+    ax.set_facecolor(theme["bg"])
+    ax.set_position((0, 0, 1, 1))
     ax.set_xlim(0, 100)
     ax.set_ylim(0, 100)
     ax.axis("off")
     ax.add_patch(FancyBboxPatch((1, 1), 98, 98, boxstyle="round,pad=0.1,rounding_size=2",
-                                edgecolor="#333333", facecolor="#050505", linewidth=1))
+                                edgecolor=theme["grid"], facecolor=theme["bg"], linewidth=1))
 
-    def text(x: float, y: float, value: str, *, size: int = 9, color: str = "#e7e7e7", weight: str = "normal", align: str = "left") -> None:
+    def text(x: float, y: float, value: str, *, size: int = 9, color: str = theme["text_primary"], weight: str = "normal", align: str = "left") -> None:
         ax.text(x, y, value, color=color, fontsize=size, weight=weight, va="center", ha=align)
 
     text(3, 96, t("Digital Certificate Security"), size=12, weight="bold")
-    text(3, 93, t("Certificate assessment overview"), size=8, color="#aaaaaa")
+    text(3, 93, t("Certificate assessment overview"), size=8, color=theme["text_secondary"])
     for x, label, value, color in (
-        (4, "Certificates identified", data.total, "#eeeeee"),
-        (38, "Quantum vulnerable", data.quantum["QUANTUM_VULNERABLE"], "#ff5555"),
-        (72, "Expired", data.expiration["Expired"], "#ff781f"),
+        (4, "Certificates identified", data.total, theme["text_primary"]),
+        (38, "Quantum vulnerable", data.quantum["QUANTUM_VULNERABLE"], theme["critical"]),
+        (72, "Expired", data.expiration["Expired"], theme["best_effort"]),
     ):
-        text(x, 88, t(label), size=8, color="#aaaaaa")
+        text(x, 88, t(label), size=8, color=theme["text_secondary"])
         text(x, 84, str(value), size=16, color=color, weight="bold")
-    ax.plot([3, 97], [80, 80], color="#292929", linewidth=.6)
+    ax.plot([3, 97], [80, 80], color=theme["grid"], linewidth=.6)
     text(3, 77, t("Quantum readiness distribution"), size=10, weight="bold")
     colors = tuple(QUANTUM_COLORS[key] for key in data.quantum)
     labels = ("Quantum safe", "Hybrid", "Quantum vulnerable", "Legacy", "Unknown")
@@ -113,7 +115,7 @@ def render_certificate_dashboard(
         x, y = (3 if index % 2 == 0 else 51), 69 - (index // 2) * 3
         ax.scatter([x + .6], [y], color=color, s=35, marker="s")
         text(x + 2, y, f"{t(label)} · {count}", size=8)
-    ax.plot([3, 97], [60, 60], color="#292929", linewidth=.6)
+    ax.plot([3, 97], [60, 60], color=theme["grid"], linewidth=.6)
     text(3, 57, t("Certificate expiration"), size=10, weight="bold")
     max_count = max(data.expiration.values(), default=0)
     for index, ((label, count), color) in enumerate(zip(
@@ -124,10 +126,10 @@ def render_certificate_dashboard(
         y = 53 - index * 3.5
         text(3, y, t(label), size=8)
         text(97, y, str(count), size=8, align="right")
-        ax.barh(y - 1.4, 94, left=3, height=.65, color="#292929")
+        ax.barh(y - 1.4, 94, left=3, height=.65, color=theme["track_bg"])
         if max_count:
             ax.barh(y - 1.4, 94 * count / max_count, left=3, height=.65, color=color)
-    ax.plot([3, 97], [28, 28], color="#292929", linewidth=.6)
+    ax.plot([3, 97], [28, 28], color=theme["grid"], linewidth=.6)
     text(3, 25.5, t("Namespace risk"), size=10, weight="bold")
     text(3, 22, "Namespace", size=8, weight="bold")
     text(53, 22, t("Quantum vulnerable"), size=8, align="right", weight="bold")
@@ -138,9 +140,9 @@ def render_certificate_dashboard(
         text(3, y, name if len(name) <= 34 else name[:31] + "...", size=8)
         text(53, y, str(vulnerable), size=8, align="right")
         text(75, y, str(expired), size=8, align="right")
-        text(80, y, t(risk.title()), size=8, color="#ff6f56" if risk in ("HIGH", "CRITICAL") else "#dddddd")
-        ax.plot([3, 97], [y - 1.5, y - 1.5], color="#222222", linewidth=.5)
-    text(3, 4, t("Risk is the highest certificate risk in this namespace."), size=7, color="#aaaaaa")
+        text(80, y, t(risk.title()), size=8, color=theme["critical"] if risk in ("HIGH", "CRITICAL") else theme["text_primary"])
+        ax.plot([3, 97], [y - 1.5, y - 1.5], color=theme["grid"], linewidth=.5)
+    text(3, 4, t("Risk is the highest certificate risk in this namespace."), size=7, color=theme["text_secondary"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=.03)
+    save_figure(fig, path)
     plt.close(fig)
