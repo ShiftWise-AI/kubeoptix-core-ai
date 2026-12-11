@@ -24,6 +24,11 @@ for mode in default true false; do
   else
     grep -q '^kind: StatefulSet$' "$TEST_DIR/manifest"
     grep -q '^kind: Service$' "$TEST_DIR/manifest"
+    grep -q '^        - name: api$' "$TEST_DIR/manifest"
+    if grep -q '^        - name: core-ai$' "$TEST_DIR/manifest"; then
+      echo 'StatefulSet rendered an obsolete core-ai sidecar' >&2
+      exit 1
+    fi
   fi
 done
 echo 'PASS: build-only rendering excludes workloads; default and final rendering preserve them'

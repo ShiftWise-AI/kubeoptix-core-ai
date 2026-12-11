@@ -69,19 +69,16 @@ prevents selection and is reported as an ingestion error; older snapshots are no
 silently substituted. When no quantum snapshot exists, legacy certificate files
 and Secret YAMLs remain available as before, and readiness remains insufficient.
 
-The readiness section separates TLS observations, certificates, PKI, operator
-assertions and HNDL. A successful probe is one connection from the collector and
-does not establish post-quantum support. Operator declarations are not independent
-verification. Complete scope, acceptance criteria and verifiable proof are not
-established automatically, so the readiness verdict remains insufficient rather
-than treating missing or declared data as a pass. Untrusted free-text details and
-potentially sensitive references may be withheld; consult the selected JSON
-securely for full operator-provided evidence.
+The certificate section presents a compact dashboard and an inventory showing
+each resource, associated workloads where known, validity and quantum
+classification. Counts represent collected resource entries, not necessarily
+unique certificates. Missing or partial collection and the limitations of
+certificate-only classifications are stated in the report. Certificate
+metadata does not establish TLS, PKI or end-to-end post-quantum readiness;
+consult the selected evidence JSON securely for detailed observations and
+operator declarations, which are not independent verification.
 
-The certificate section includes tables for the resource, key/index, subject,
-issuer, SANs, serial, SHA-256 fingerprint, validity dates, remaining days,
-algorithms (when available), lifecycle, risk and source file. Each collected
-certificate entry, including chain members, is reported with its source.
+Each collected certificate entry, including chain members, is reported.
 Without a quantum snapshot, certificate files from separate runs are listed
 separately. Malformed files are recorded as ingestion errors
 without interrupting other certificates.

@@ -323,6 +323,15 @@ fi
 echo "Fase 2/2: instalando StatefulSet e Services..."
 helm "${HELM_ARGS[@]}" --set buildOnly=false
 
+CORE_CONTAINER_NAMES="$(oc get statefulset "${RELEASE}" -n "${NAMESPACE}" \
+  -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"\n"}{end}' 2>/dev/null || true)"
+if grep -qx 'core-ai' <<<"${CORE_CONTAINER_NAMES}"; then
+  echo "Detectado container residual 'core-ai'; removendo a sidecar obsoleta..."
+  oc patch statefulset "${RELEASE}" -n "${NAMESPACE}" --type=json \
+    -p '[{"op":"remove","path":"/spec/template/spec/containers/0"}]'
+  oc delete pod "${RELEASE}-0" -n "${NAMESPACE}" --wait=false
+fi
+
 SA_NAME="$(oc get statefulset "${RELEASE}" -n "${NAMESPACE}" -o jsonpath='{.spec.template.spec.serviceAccountName}' 2>/dev/null || true)"
 if [[ -n "${SA_NAME}" ]] && ! oc get serviceaccount "${SA_NAME}" -n "${NAMESPACE}" >/dev/null 2>&1; then
   echo "StatefulSet referencia ServiceAccount inexistente (${SA_NAME}); recriando workload..."

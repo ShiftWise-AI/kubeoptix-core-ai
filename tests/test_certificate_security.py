@@ -26,6 +26,7 @@ from kubeoptix_core_ai.models.certificate import (
     QuantumResistance,
 )
 from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.models.inventory import SecretReference
 from kubeoptix_core_ai.parsers.certificate import (
     parse_certificate_metadata,
     parse_certificate_secret,
@@ -35,6 +36,8 @@ from kubeoptix_core_ai.report.markdown import (
     _certificate_assessment_section,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard
+from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
 
 
 @pytest.fixture
@@ -115,23 +118,21 @@ def test_collected_certificate_report_is_localized(
 ) -> None:
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator(locale).generate(bundle)
-    section = markdown.split("## 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
 
     assert section.startswith(title)
-    assert f"### 2. {inventory_title}" in section
+    assert f"#### {inventory_title}" in section
     assert unknown in section
     assert expired in section
     assert "secrets/Certificates/tls.crt#1" in section
     assert "secrets/Certificates/tls.crt#2" in section
     assert "routes/api/certificate#1" in section
     assert "configmaps/ca/ca.crt#1" in section
-    assert "| CN=Certificates,O=Example | CN=Example CA |" in section
-    assert "DNS:Certificates.example" in section
-    assert "AA:BB:CC" in section
-    assert "ABC123" in section
+    assert "Certificates (secrets/Certificates/tls.crt#1)" in section
+    assert "AA:BB:CC" not in section
+    assert "ABC123" not in section
     assert "2020-01-01T00:00:00+00:00" in section
-    assert "100.0%" in section  # No signature/key algorithms in harvester headers.
-    assert "QUANTUM_NOT_APPLICABLE" in section
+    assert "QUANTUM_NOT_APPLICABLE" not in section
     assert "QUANTUM_RESISTANT_COMPONENT" not in section
     assert "PRIVATE_DATA_MUST_NOT_BE_REPORTED" not in markdown
     if locale != "en-US":
@@ -263,6 +264,59 @@ def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:
     assert readiness.quantum_readiness_score == 60
     assert readiness.quantum_readiness_classification == "PARTIALLY_READY"
     assert readiness.risk_by_namespace["test-ns"]["HIGH"] == 1
+
+
+def test_certificate_dashboard_expiration_windows_and_unknowns() -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    offsets = (-1, 0, 7, 7.5, 30, 60, 90, 91)
+    assessments = tuple(
+        assess_certificate(
+            certificate(not_after=now + timedelta(days=offset), public_key_algorithm="RSA"),
+            now=now,
+        )
+        for offset in offsets
+    ) + (assess_certificate(certificate(), now=now),)
+    dashboard = build_certificate_dashboard(assessments, now)
+
+    assert list(dashboard.expiration.values()) == [1, 2, 2, 1, 1, 1, 1]
+    assert dashboard.quantum["QUANTUM_VULNERABLE"] == 8
+    assert dashboard.quantum["QUANTUM_UNKNOWN"] == 1
+    assert dashboard.namespaces == (("test-ns", 8, 1, "CRITICAL"),)
+
+
+def test_certificate_dashboard_image_and_inventory(
+    collected_certificates: AnalyzerConfig, tmp_path: Path,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    section = _certificate_assessment_section(
+        bundle.context, "pt-BR", bundle.generated_at,
+        assets_dir=tmp_path / "assets", assets_prefix="assets",
+    )
+    assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
+    assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
+    assert "| Certificado | Namespace | Recurso | Workloads | Válido até | Dias restantes |" in section
+    assert "Impressão digital" not in section
+    assert "Número de série" not in section
+
+
+def test_certificate_inventory_uses_evidenced_secret_workloads(
+    collected_certificates: AnalyzerConfig,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    secret = next(c for c in bundle.context.certificates if c.source.resource_kind == "Secret")
+    ref = SecretReference(
+        name=secret.source.resource_name, usage="volume", workload="backend", source=secret.source,
+    )
+    context = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"secret_references": (ref,)}),
+        nodes=bundle.context.nodes,
+    )
+    section = _certificate_assessment_section(context, "pt-BR", bundle.generated_at)
+    secret_row = next(line for line in section.splitlines() if secret.name in line)
+    route_row = next(line for line in section.splitlines() if "routes/api/certificate#1" in line)
+    assert "| Secret/Certificates | backend |" in secret_row
+    assert "| Route/api | Desconhecido |" in route_row
 
 
 def test_detailed_expiration_bands_are_configurable_and_independent() -> None:

@@ -87,20 +87,17 @@ def test_latest_snapshot_not_random_id_and_no_cross_run_mixing(tmp_path: Path) -
 
 @pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
 def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: Path, locale: str) -> None:
-    path = write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))
+    write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))
     bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     report = MarkdownReportGenerator(locale).generate(bundle)
-    assert str(path) in report
-    assert "X25519" in report and "TLSv1.3" in report
-    assert "id-ecPublicKey" in report and "ecdsa-with-SHA256" in report
-    assert "confidential" in report and "internal" in report
-    assert "report-1" in report
+    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    assert "secrets/web/tls.crt#1" in section
+    assert "AA:BB" not in section
     assert "do-not-print" not in report
-    assert "QUANTUM_VULNERABLE" in report
     assert {
-        "pt-BR": "EVIDÊNCIA INSUFICIENTE", "en-US": "INSUFFICIENT EVIDENCE",
-        "es-ES": "EVIDENCIA INSUFICIENTE", "it-IT": "EVIDENZA INSUFFICIENTE",
-    }[locale] in report
+        "pt-BR": "validação independente", "en-US": "independent validation",
+        "es-ES": "validación independiente", "it-IT": "verifica indipendente",
+    }[locale] in section
 
 
 def test_harvester_schema_v3_nested_certificate_metadata_is_ingested(tmp_path: Path) -> None:
@@ -179,6 +176,11 @@ def test_uncollected_certificates_are_not_replaced_by_old_files(tmp_path: Path) 
     assert bundle.quantum_evidence is not None
     assert bundle.quantum_evidence.certificate_status == "not_collected"
     assert not bundle.certificates
+    assessment = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    report = MarkdownReportGenerator("pt-BR").generate(assessment)
+    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    assert "**Estado da coleta de certificados:** Não coletados" in section
+    assert "**Certificados identificados:** 0" not in section
 
 
 @pytest.mark.parametrize(

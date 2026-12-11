@@ -40,8 +40,6 @@ from kubeoptix_core_ai.models.inventory import (
 )
 from kubeoptix_core_ai.analysis.certificates import (
     assess_certificate,
-    build_certificate_readiness,
-    quantum_component,
 )
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.workload import Workload
@@ -58,7 +56,10 @@ from kubeoptix_core_ai.report.i18n import (
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
-from kubeoptix_core_ai.report.quantum import render_quantum_evidence
+from kubeoptix_core_ai.report.certificate_dashboard import (
+    build_certificate_dashboard,
+    render_certificate_dashboard,
+)
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_namespace_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
@@ -1671,164 +1672,99 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
 
 
 def _certificate_assessment_section(
-    ctx: AnalysisContext, locale: str, now: datetime
+    ctx: AnalysisContext, locale: str, now: datetime, *,
+    assets_dir: Path | None = None, assets_prefix: str = "",
 ) -> str:
     def t(message: str) -> str:
         return certificate_message(message, locale)
-
-    def table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
-        return _md_table(tuple(t(h) if h not in ("Namespace", "SANs", "Total") else h for h in headers), rows)
-
-    def chart(title: str, counts: Counter[str]) -> str:
-        return "\n".join((
-            "```mermaid", "xychart-beta",
-            f"    title {json.dumps(t(title), ensure_ascii=False)}",
-            "    x-axis " + json.dumps(list(counts), ensure_ascii=False),
-            f'    y-axis "{t("Certificates")}"',
-            "    bar " + json.dumps(list(counts.values())), "```",
-        ))
 
     unknown = t("Unknown")
     statuses = {
         "EXPIRED": t("Expired"), "EXPIRING_SOON": t("Expiring soon"),
         "NOT_YET_VALID": t("Not yet valid"), "VALID": t("Valid"), "UNKNOWN": unknown,
-        "CRITICAL": t("Critical"), "HIGH": t("High"), "MEDIUM": t("Medium"), "LOW": t("Low"),
+        "QUANTUM_SAFE": t("Quantum safe"), "QUANTUM_HYBRID": t("Hybrid"),
+        "QUANTUM_VULNERABLE": t("Quantum vulnerable"), "QUANTUM_LEGACY": t("Legacy"),
+        "QUANTUM_UNKNOWN": unknown,
     }
-
-    def boolean(value: bool | None) -> str:
-        return unknown if value is None else t("Yes" if value else "No")
-
     assessments = tuple(assess_certificate(c, now=now) for c in ctx.certificates)
-    readiness = build_certificate_readiness(assessments)
-    sections = [f"## 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
-    sections.append(render_quantum_evidence(
-        ctx.quantum_evidence, locale, ctx.bundle.quantum_evidence_error, ctx.certificates,
-    ))
-    sections.append("")
+    sections = [f"### 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
+    evidence = ctx.quantum_evidence
+    collection = (
+        t("Collected") if evidence and evidence.certificate_status == "collected" else
+        t("Not collected") if evidence and evidence.certificate_status == "not_collected" else
+        t("Quantum evidence unavailable or ambiguous")
+    )
+    sections.extend([f"**{t('Collection status')}:** {collection}", ""])
+    if ctx.bundle.quantum_evidence_error:
+        sections.extend([f"> {ctx.bundle.quantum_evidence_error}", ""])
     if not assessments:
         sections.append(t("No digital certificate metadata was found under resources/certificates/ or in collected Secrets."))
+        sections.extend(["", f"> {t('Certificate classifications do not establish end-to-end quantum readiness, TLS compatibility or trust; independent validation is required.')}"])
         return "\n".join(sections)
 
-    inventory_rows: list[tuple[str, ...]] = []
-    crypto_rows: list[tuple[str, ...]] = []
-    lifecycle_rows: list[tuple[str, ...]] = []
-    detail_rows: list[tuple[str, ...]] = []
-    finding_rows: list[tuple[str, ...]] = []
-    critical_rows: list[tuple[str, ...]] = []
-    score_rows: list[tuple[str, ...]] = []
-    algorithm_counts: Counter[str] = Counter()
-    risk_counts: Counter[str] = Counter()
-    quantum_counts: Counter[str] = Counter()
-
+    dashboard = build_certificate_dashboard(assessments, now)
+    if assets_dir is not None:
+        filename = "certificate-dashboard.png"
+        render_certificate_dashboard(dashboard, assets_dir / filename, locale)
+        image_path = f"{assets_prefix}/{filename}" if assets_prefix else filename
+        sections.extend([_markdown_image(t("Digital Certificate Security"), image_path), ""])
+    sections.extend([
+        f"**{t('Certificates identified')}:** {dashboard.total} · "
+        f"**{t('Quantum vulnerable')}:** {dashboard.quantum['QUANTUM_VULNERABLE']} · "
+        f"**{t('Expired')}:** {dashboard.expiration['Expired']}",
+        "",
+        f"**{t('Quantum readiness distribution')}:** " + " · ".join(
+            f"{statuses[key]}: {count}" for key, count in dashboard.quantum.items()
+        ),
+        "",
+        f"**{t('Certificate expiration')}:** " + " · ".join(
+            f"{t(key)}: {count}" for key, count in dashboard.expiration.items()
+        ),
+        "",
+        f"**{t('Namespace risk')}:** " + " · ".join(
+            f"{name}: {t(risk.title())}" for name, _, _, risk in dashboard.namespaces
+        ),
+        "",
+        f"_{t('Risk is the highest certificate risk in this namespace.')}_",
+        "",
+        f"#### {t('Certificate Inventory')}",
+        "",
+    ])
+    inventory_rows = []
     for assessment in assessments:
         c = assessment.certificate
         resource = f"{c.source.resource_kind}/{c.source.resource_name}"
-        identifier = c.name
-        algorithm_counts[c.public_key_algorithm or unknown] += 1
-        risk = statuses[assessment.risk.value]
-        risk_counts[risk] += 1
-        quantum_counts[assessment.quantum_resistance.value] += 1
-        inventory_rows.append((
-            identifier, c.namespace, resource,
-            f"{c.resource_key or unknown} / {c.certificate_index or unknown}",
-            c.subject or c.common_name or unknown, c.issuer or unknown,
-            ", ".join(c.sans) or unknown,
-        ))
-        crypto_rows.append((
-            identifier, c.signature_algorithm or unknown,
-            quantum_component(c.signature_algorithm).value,
-            c.public_key_algorithm or unknown,
-            quantum_component(c.public_key_algorithm).value,
-            f"{c.key_size or unknown} / {c.curve or unknown}",
-            ", ".join(c.usages) or unknown,
-            statuses.get(c.usage_confidence, unknown),
-            ", ".join(c.workloads) or unknown,
-        ))
+        workloads = c.workloads
+        if not workloads and c.source.resource_kind == "Secret":
+            workloads = tuple(sorted({
+                ref.workload for ref in ctx.secret_references
+                if ref.name == c.source.resource_name
+            }))
         not_after = c.not_after
+        reference_time = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
         days = (
-            str(((not_after if not_after.tzinfo else not_after.replace(tzinfo=timezone.utc)) - now).days)
+            str(((not_after if not_after.tzinfo else not_after.replace(tzinfo=timezone.utc)) - reference_time).days)
             if not_after else unknown
         )
-        lifecycle_rows.append((
-            identifier, c.not_before.isoformat() if c.not_before else unknown,
-            not_after.isoformat() if not_after else unknown, days,
-            statuses[assessment.lifecycle_status.value],
-            boolean(c.is_self_signed), boolean(c.chain_verified), risk,
+        inventory_rows.append((
+            f"{c.common_name or c.subject} ({c.name})" if c.common_name or c.subject else c.name,
+            c.namespace,
+            resource,
+            ", ".join(workloads) or unknown,
+            not_after.isoformat() if not_after else unknown,
+            days,
+            statuses.get(assessment.lifecycle_status.value, unknown),
+            statuses.get(assessment.quantum_resistance.value, unknown),
         ))
-        detail_rows.append((
-            identifier, c.serial or unknown, c.fingerprint or unknown,
-            ", ".join(c.certificate_chain) or unknown,
-            "; ".join(f"{key}: {', '.join(values)}" for key, values in c.extensions.items()) or unknown,
-            c.source.file_path,
-        ))
-        row = (
-            identifier, c.namespace, risk, "; ".join(t(e) for e in assessment.evidence),
-            t("Collect missing algorithm metadata and validate certificate usage and trust.")
-            if assessment.risk.value == "UNKNOWN" else t("Renew expired certificates; replace unsafe algorithms and weak keys."),
-        )
-        finding_rows.append(row)
-        score_rows.append((
-            identifier,
-            str(assessment.overall_certificate_risk_score),
-            str(assessment.conventional_security_score),
-            str(assessment.quantum_risk_score),
-            str(assessment.lifecycle_risk_score),
-            str(assessment.certificate_hygiene_score),
-            f"{assessment.data_completeness:.0%}",
-            assessment.confidence,
-            ", ".join(assessment.scoring_rules) or unknown,
-        ))
-        if assessment.risk.value == "CRITICAL":
-            critical_rows.append(row)
-
     sections.extend([
-        f"### 1. {t('Executive Summary')}", "",
-        f"- {t('Certificates identified')}: **{readiness.total}**.",
-        f"- {t('Identified quantum-vulnerable certificates')}: **{readiness.quantum_vulnerable_count}**.",
-        f"- {t('Certificates requiring lifecycle attention')}: **{readiness.lifecycle_attention_count}**.",
-        f"- {t('Quantum-safe certificates')}: **{readiness.quantum_safe_certificates}**.",
-        f"- {t('Quantum-hybrid certificates')}: **{readiness.quantum_hybrid_certificates}**.",
-        f"- {t('Unknown/incomplete quantum certificates')}: **{readiness.quantum_unknown_certificates}**.",
-        f"- {t('Inventory coverage')}: **{readiness.quantum_inventory_coverage:.1f}%**.",
-        "", t("Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm."),
-        "", f"### 2. {t('Certificate Inventory')}", "",
-        table(("Certificate", "Namespace", "Resource", "Key / Index", "Subject / CN", "Issuer", "SANs"), inventory_rows),
-        table(("Certificate", "Signature", "Signature quantum status", "Public key", "Public-key quantum status", "Key bits / Curve", "Usage", "Confidence", "Workloads"), crypto_rows),
-        table(("Certificate", "Serial", "SHA-256 fingerprint", "Certificate chain", "Extensions", "Source"), detail_rows),
-        "", f"### 3. {t('Certificate Lifecycle Analysis')}", "",
-        table(("Certificate", "Not Before", "Not After", "Days remaining", "Lifecycle status", "Self-signed", "Chain verified", "Risk"), lifecycle_rows),
-        "", f"### 3.1. {t('Explainable Certificate Risk Scores')}", "",
-        table(("Certificate", "Overall", "Conventional", "Quantum", "Lifecycle", "Hygiene", "Data completeness", "Confidence", "Scoring rules"), score_rows),
-        "", f"### 4. {t('Legacy Cryptography Detection')}", "",
-        f"- {t('Certificates with identified legacy algorithms')}: **{readiness.legacy_percent:.1f}%**.",
-        t("Rules check SHA-1, MD5, DSA, weak RSA keys and obsolete ECC curves when algorithm metadata is available."),
-        "", f"### 5. {t('Quantum Vulnerability Assessment')}", "",
-        chart("Quantum vulnerability distribution", quantum_counts),
-        chart("Certificate distribution by risk", risk_counts),
-        "", f"### 6. {t('Quantum Readiness Assessment')}", "",
-        f"- {t('Certificates with identified RSA keys')}: **{readiness.rsa_percent:.1f}%**.",
-        f"- {t('Certificates with identified ECC keys')}: **{readiness.ecc_percent:.1f}%**.",
-        f"- {t('Post-quantum components identified')}: **{readiness.post_quantum_percent:.1f}%**.",
-        f"- {t('Metadata insufficient')}: **{readiness.insufficient_percent:.1f}%**.",
-        t("Readiness requires validation of clients, servers, TLS libraries and PKI. HNDL sensitivity cannot be inferred from certificate metadata alone."),
-        chart("Certificate distribution by public-key algorithm", algorithm_counts),
-        "", f"### 7. {t('Risk Distribution by Namespace')}", "",
-        table(
-            ("Namespace", "Total", "Critical", "High", "Medium", "Low", "Unknown"),
-            [(ns, str(sum(counts.values())), *(str(counts.get(r, 0)) for r in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")))
-             for ns, counts in sorted(readiness.risk_by_namespace.items())],
+        _md_table(
+            (t("Certificate"), "Namespace", t("Resource"), t("Workloads"),
+             t("Not After"), t("Days remaining"), t("Lifecycle status"), t("Quantum status")),
+            inventory_rows,
         ),
-        "", f"### 8. {t('Critical Findings')}", "",
-        table(("Certificate", "Namespace", "Risk", "Evidence", "Priority action"), critical_rows)
-        if critical_rows else t("No critical findings were identified in the available metadata."),
-        "", f"### 9. {t('Recommended Actions')}", "",
-        table(("Certificate", "Namespace", "Risk", "Evidence", "Priority action"), finding_rows),
-        "", f"### 10. {t('Migration Roadmap')}", "",
-        table(("Horizon", "Actions"), [
-            (t("Immediate"), t("Renew expired certificates; replace unsafe algorithms and weak keys.")),
-            (t("Short/Medium Term"), t("Validate trust chains, automate renewal and modernize PKI, TLS and cryptographic libraries.")),
-            (t("Long Term"), t("Evaluate ML-DSA, SLH-DSA and ML-KEM interoperability; plan a staged, crypto-agile migration.")),
-        ]),
+        f"#### {t('Assessment limitations')}", "",
+        f"- {t('Certificate records are counted per resource; the same certificate may appear more than once.')}",
+        f"- {t('Certificate classifications do not establish end-to-end quantum readiness, TLS compatibility or trust; independent validation is required.')}",
     ])
     return "\n".join(sections)
 
@@ -2326,7 +2262,10 @@ class MarkdownReportGenerator:
             translate_report("\n".join(sections) + "\n", self._locale)
             .replace(
                 "{KUBEOPTIX_CERTIFICATE_SECTION}",
-                _certificate_assessment_section(ctx, self._locale, bundle.generated_at),
+                _certificate_assessment_section(
+                    ctx, self._locale, bundle.generated_at,
+                    assets_dir=assets_dir, assets_prefix=assets_prefix,
+                ),
             )
         )
 
