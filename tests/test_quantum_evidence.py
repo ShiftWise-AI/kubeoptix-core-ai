@@ -85,6 +85,34 @@ def test_latest_snapshot_not_random_id_and_no_cross_run_mixing(tmp_path: Path) -
     assert not is_legacy_algorithm(cert)
 
 
+def test_snapshot_excludes_known_platform_configmaps_only(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    certificates = data["certificate_evidence"]["certificates"]
+    original = certificates[0]
+    for resource in (
+        "configmaps/openshift-service-ca.crt",
+        "configmaps/kube-root-ca.crt",
+        "configmaps/app-openshift-service-ca.crt",
+        "secrets/openshift-service-ca.crt",
+    ):
+        certificates.append({**original, "resource": resource, "key": "ca.crt"})
+    write_run(tmp_path, "run-a", data)
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    assert len(bundle.context.certificates) == 5
+    assert {cert.source.resource_name for cert in bundle.context.assessment_certificates} == {
+        "web", "app-openshift-service-ca.crt", "openshift-service-ca.crt",
+    }
+    findings = [finding for finding in bundle.analysis.findings if finding.category == "CERT"]
+    assert len(findings) == 3
+    assert {finding.sources[0].resource_kind for finding in findings} == {"ConfigMap", "Secret"}
+    report = MarkdownReportGenerator("en-US").generate(bundle)
+    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    assert "**Certificates identified:** 3" in section
+    assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
+    assert "configmaps/app-openshift-service-ca.crt/ca.crt#1" in section
+    assert "secrets/openshift-service-ca.crt/ca.crt#1" in section
+
+
 @pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
 def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: Path, locale: str) -> None:
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))

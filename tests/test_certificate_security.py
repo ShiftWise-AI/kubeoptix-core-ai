@@ -110,6 +110,64 @@ def test_recursive_certificate_ingestion_and_progress(collected_certificates) ->
     assert any(c.source.resource_kind == "ConfigMap" for c in bundle.certificates)
 
 
+def test_platform_ca_metadata_is_retained_but_not_assessed(
+    collected_certificates: AnalyzerConfig,
+) -> None:
+    root = collected_certificates.namespace_path("test-ns")
+    for name in ("openshift-service-ca.crt", "kube-root-ca.crt"):
+        path = root / "resources" / "certificates" / "run-a" / "configmaps" / name / "ca.crt-1.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"namespace=test-ns\nresource=configmaps/{name}\nkey=ca.crt\n"
+            "certificate_index=1\nsubject=CN=platform\n"
+            "notAfter=Jan  1 00:00:00 2020 GMT\n",
+            encoding="utf-8",
+        )
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    assert len(bundle.context.certificates) == 6
+    assert len(bundle.context.assessment_certificates) == 4
+    findings = [finding for finding in bundle.analysis.findings if finding.category == "CERT"]
+    assert len(findings) == 4
+    assert all(finding.sources[0].resource_name not in {
+        "openshift-service-ca.crt", "kube-root-ca.crt",
+    } for finding in findings)
+    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    assert "**Certificates identified:** 4" in section
+    assert "excluded from this assessment" in section
+    assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
+    assert "configmaps/kube-root-ca.crt/ca.crt#1" not in section
+    assert "configmaps/openshift-service-ca.crt" in markdown.split("## 9.", 1)[1]
+
+
+@pytest.mark.parametrize(
+    ("locale", "message"),
+    [
+        ("pt-BR", "Nenhum certificado permanece no escopo"),
+        ("en-US", "No certificates remain in scope"),
+        ("es-ES", "No quedan certificados en el alcance"),
+        ("it-IT", "Nessun certificato rimane nell'ambito"),
+    ],
+)
+def test_only_platform_certificates_report_exclusion(
+    collected_certificates: AnalyzerConfig, locale: str, message: str,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    source = DataSourceRef(
+        file_path="platform.yaml", resource_kind="ConfigMap",
+        resource_name="openshift-service-ca.crt", namespace="test-ns",
+    )
+    platform = bundle.context.certificates[0].model_copy(update={"source": source})
+    context = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"certificates": (platform,)}),
+        nodes=bundle.context.nodes,
+    )
+    section = _certificate_assessment_section(context, locale, bundle.generated_at)
+    assert message in section
+    assert "openshift-service-ca.crt" in section
+    assert "| Certificate |" not in section
+
+
 @pytest.mark.parametrize(
     ("locale", "title", "inventory_title", "unknown", "expired"),
     [

@@ -69,6 +69,11 @@ inventories in their main sections. Place data sources, file paths and field
 references in domain-specific appendix subsections. Link each subsection to its
 associated main section in both directions. Never include Secret values.
 
+Certificates from the platform ConfigMaps `openshift-service-ca.crt` and
+`kube-root-ca.crt` are retained as collected data but excluded from certificate
+findings, risk indicators, and the certificate inventory. Other ConfigMaps and
+Secrets remain in scope, even when their names are similar.
+
 The PDF export uses Pandoc's GFM reader. The report tests validate localized
 heading identifiers, internal links, and local assets using that reader when
 Pandoc is installed. External documentation destinations are checked for

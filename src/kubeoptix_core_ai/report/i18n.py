@@ -154,6 +154,16 @@ _CERTIFICATE_MESSAGES: dict[str, tuple[str, str, str]] = {
         "No se encontraron metadatos de certificados digitales en resources/certificates/ ni en los Secrets recopilados.",
         "Nessun metadato di certificato digitale trovato in resources/certificates/ o nei Secret raccolti.",
     ),
+    "Certificates from the platform ConfigMaps `openshift-service-ca.crt` and `kube-root-ca.crt` are excluded from this assessment.": (
+        "Os certificados dos ConfigMaps de plataforma `openshift-service-ca.crt` e `kube-root-ca.crt` estão excluídos desta avaliação.",
+        "Los certificados de los ConfigMaps de plataforma `openshift-service-ca.crt` y `kube-root-ca.crt` están excluidos de esta evaluación.",
+        "I certificati dei ConfigMap di piattaforma `openshift-service-ca.crt` e `kube-root-ca.crt` sono esclusi da questa valutazione.",
+    ),
+    "No certificates remain in scope after excluding platform certificates.": (
+        "Nenhum certificado permanece no escopo após a exclusão dos certificados de plataforma.",
+        "No quedan certificados en el alcance tras excluir los certificados de plataforma.",
+        "Nessun certificato rimane nell'ambito dopo l'esclusione dei certificati di piattaforma.",
+    ),
     "Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm.": (
         "Somente os metadados coletados são avaliados. Algoritmos ausentes, validação de confiança e negociação TLS permanecem desconhecidos; o hash da impressão digital não identifica o algoritmo de assinatura.",
         "Solo se evalúan los metadatos recopilados. Los algoritmos ausentes, la validación de confianza y la negociación TLS siguen siendo desconocidos; el hash de la huella no identifica el algoritmo de firma.",

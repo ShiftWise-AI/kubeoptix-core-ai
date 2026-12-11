@@ -1748,7 +1748,7 @@ def _certificate_assessment_section(
         "QUANTUM_VULNERABLE": t("Quantum vulnerable"), "QUANTUM_LEGACY": t("Legacy"),
         "QUANTUM_UNKNOWN": unknown,
     }
-    assessments = tuple(assess_certificate(c, now=now) for c in ctx.certificates)
+    assessments = tuple(assess_certificate(c, now=now) for c in ctx.assessment_certificates)
     sections = [f"### 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
     evidence = ctx.quantum_evidence
     collection = (
@@ -1757,10 +1757,20 @@ def _certificate_assessment_section(
         t("Quantum evidence unavailable or ambiguous")
     )
     sections.extend([f"**{t('Collection status')}:** {collection}", ""])
+    if len(ctx.assessment_certificates) < len(ctx.certificates):
+        sections.extend([
+            t("Certificates from the platform ConfigMaps `openshift-service-ca.crt` and `kube-root-ca.crt` are excluded from this assessment."),
+            "",
+        ])
     if ctx.bundle.quantum_evidence_error:
         sections.extend([f"> {ctx.bundle.quantum_evidence_error}", ""])
     if not assessments:
-        sections.append(t("No digital certificate metadata was found under resources/certificates/ or in collected Secrets."))
+        message = (
+            "No certificates remain in scope after excluding platform certificates."
+            if ctx.certificates else
+            "No digital certificate metadata was found under resources/certificates/ or in collected Secrets."
+        )
+        sections.append(t(message))
         sections.extend(["", f"> {t('Certificate classifications do not establish end-to-end quantum readiness, TLS compatibility or trust; independent validation is required.')}"])
         return "\n".join(sections)
 
