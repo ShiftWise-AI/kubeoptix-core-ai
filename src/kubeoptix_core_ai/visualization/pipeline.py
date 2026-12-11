@@ -31,7 +31,7 @@ def create_renderers(
     *,
     assets_prefix: str = "",
 ) -> VisualizationRenderers:
-    """Cria renderizadores PNG (matplotlib) e diagramas (KubeDiagrams + fallback)."""
+    """Cria renderizadores PNG vetoriais e diagramas."""
     png_renderer = PngRenderer(assets_dir, path_prefix=assets_prefix)
     index = manifest_index_for(bundle)
     kubediagrams = KubeDiagramsRenderer(

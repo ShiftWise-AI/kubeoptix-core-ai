@@ -1,4 +1,4 @@
-"""Renderização unificada de diagramas: KubeDiagrams (padrão) + matplotlib (fallback)."""
+"""Renderização unificada de diagramas para o relatório."""
 
 from __future__ import annotations
 
@@ -28,12 +28,12 @@ class DiagramRenderer:
     def __init__(
         self,
         kubediagrams: KubeDiagramsRenderer,
-        matplotlib: PngRenderer,
+        png: PngRenderer,
         *,
         manifest_index: ManifestIndex,
     ) -> None:
         self._kubediagrams = kubediagrams
-        self._matplotlib = matplotlib
+        self._png = png
         self._index = manifest_index
 
     def render_flowchart(
@@ -75,7 +75,7 @@ class DiagramRenderer:
         self, manifests: tuple[Path, ...], dataset: FlowchartDataset, locale: str,
     ) -> DiagramRenderResult:
         return DiagramRenderResult(
-            image_relpath=self._matplotlib.render_report_architecture(dataset, locale),
-            engine="matplotlib",
+            image_relpath=self._png.render_report_architecture(dataset, locale),
+            engine="drawsvg",
             yaml_sources=self._index.relative_sources(manifests) if manifests else (),
         )

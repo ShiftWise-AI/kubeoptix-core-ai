@@ -73,76 +73,46 @@ def build_certificate_dashboard(
 def render_certificate_dashboard(
     data: CertificateDashboard, path: Path, locale: str,
 ) -> None:
-    from kubeoptix_core_ai.visualization.png._mpl import save_figure
-    from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
-    from matplotlib import pyplot as plt
-    from matplotlib.patches import FancyBboxPatch
+    import drawsvg
+    from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_HEIGHT, REPORT_WIDTH, WHITE, save_drawing
 
     t = lambda text: certificate_message(text, locale)
-    theme = KUBEOPTIX_THEME
-    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=200, facecolor=theme["bg"])
-    ax.set_facecolor(theme["bg"])
-    ax.set_position((0, 0, 1, 1))
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    ax.axis("off")
-    ax.add_patch(FancyBboxPatch((1, 1), 98, 98, boxstyle="round,pad=0.1,rounding_size=2",
-                                edgecolor=theme["grid"], facecolor=theme["bg"], linewidth=1))
-
-    def text(x: float, y: float, value: str, *, size: int = 9, color: str = theme["text_primary"], weight: str = "normal", align: str = "left") -> None:
-        ax.text(x, y, value, color=color, fontsize=size, weight=weight, va="center", ha=align)
-
-    text(3, 96, t("Digital Certificate Security"), size=12, weight="bold")
-    text(3, 93, t("Certificate assessment overview"), size=8, color=theme["text_secondary"])
+    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
+    drawing.append(drawsvg.Text(t("Digital Certificate Security"), 50, 65, 36, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Certificate assessment overview"), 50, 110, 22, fill="#64748B"))
     for x, label, value, color in (
-        (4, "Certificates identified", data.total, theme["text_primary"]),
-        (38, "Quantum vulnerable", data.quantum["QUANTUM_VULNERABLE"], theme["critical"]),
-        (72, "Expired", data.expiration["Expired"], theme["best_effort"]),
+        (50, "Certificates identified", data.total, "#0F172A"),
+        (550, "Quantum vulnerable", data.quantum["QUANTUM_VULNERABLE"], "#DC2626"),
+        (1050, "Expired", data.expiration["Expired"], "#EA580C"),
     ):
-        text(x, 88, t(label), size=8, color=theme["text_secondary"])
-        text(x, 84, str(value), size=16, color=color, weight="bold")
-    ax.plot([3, 97], [80, 80], color=theme["grid"], linewidth=.6)
-    text(3, 77, t("Quantum readiness distribution"), size=10, weight="bold")
-    colors = tuple(QUANTUM_COLORS[key] for key in data.quantum)
+        drawing.append(drawsvg.Text(t(label), x, 170, 22, fill="#64748B"))
+        drawing.append(drawsvg.Text(str(value), x, 230, 44, fill=color, font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Quantum readiness distribution"), 50, 320, 28, fill="#0F172A", font_weight="bold"))
     labels = ("Quantum safe", "Hybrid", "Quantum vulnerable", "Legacy", "Unknown")
-    left = 3.0
-    for count, color in zip(data.quantum.values(), colors, strict=True):
-        width = 94 * count / data.total if data.total else 0
+    left = 50
+    for count, color in zip(data.quantum.values(), (QUANTUM_COLORS[key] for key in data.quantum), strict=True):
+        width = 1500 * count / data.total if data.total else 0
         if width:
-            ax.barh(73, width, left=left, height=1.5, color=color)
+            drawing.append(drawsvg.Rectangle(left, 350, width, 40, fill=color))
         left += width
-    for index, (label, count, color) in enumerate(zip(labels, data.quantum.values(), colors, strict=True)):
-        x, y = (3 if index % 2 == 0 else 51), 69 - (index // 2) * 3
-        ax.scatter([x + .6], [y], color=color, s=35, marker="s")
-        text(x + 2, y, f"{t(label)} · {count}", size=8)
-    ax.plot([3, 97], [60, 60], color=theme["grid"], linewidth=.6)
-    text(3, 57, t("Certificate expiration"), size=10, weight="bold")
-    max_count = max(data.expiration.values(), default=0)
-    for index, ((label, count), color) in enumerate(zip(
-        data.expiration.items(),
-        ("#dc2929", "#ed5e1b", "#dd8100", "#e7b800", "#72829b", "#557264", "#777777"),
-        strict=True,
-    )):
-        y = 53 - index * 3.5
-        text(3, y, t(label), size=8)
-        text(97, y, str(count), size=8, align="right")
-        ax.barh(y - 1.4, 94, left=3, height=.65, color=theme["track_bg"])
-        if max_count:
-            ax.barh(y - 1.4, 94 * count / max_count, left=3, height=.65, color=color)
-    ax.plot([3, 97], [28, 28], color=theme["grid"], linewidth=.6)
-    text(3, 25.5, t("Namespace risk"), size=10, weight="bold")
-    text(3, 22, "Namespace", size=8, weight="bold")
-    text(53, 22, t("Quantum vulnerable"), size=8, align="right", weight="bold")
-    text(75, 22, t("Expired"), size=8, align="right", weight="bold")
-    text(80, 22, t("Risk"), size=8, weight="bold")
+    for index, (label, count, color) in enumerate(zip(labels, data.quantum.values(), (QUANTUM_COLORS[key] for key in data.quantum), strict=True)):
+        x = 50 + (index % 3) * 500
+        y = 450 + (index // 3) * 60
+        drawing.append(drawsvg.Rectangle(x, y - 15, 20, 20, fill=color))
+        drawing.append(drawsvg.Text(f"{t(label)} · {count}", x + 30, y, 20, fill="#0F172A"))
+    drawing.append(drawsvg.Text(t("Namespace risk"), 50, 600, 28, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text("Namespace", 50, 650, 20, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Quantum vulnerable"), 650, 650, 20, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Expired"), 1050, 650, 20, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Risk"), 1300, 650, 20, fill="#0F172A", font_weight="bold"))
     for index, (name, vulnerable, expired, risk) in enumerate(data.namespaces[:4]):
-        y = 19 - index * 3
-        text(3, y, name if len(name) <= 34 else name[:31] + "...", size=8)
-        text(53, y, str(vulnerable), size=8, align="right")
-        text(75, y, str(expired), size=8, align="right")
-        text(80, y, t(risk.title()), size=8, color=theme["critical"] if risk in ("HIGH", "CRITICAL") else theme["text_primary"])
-        ax.plot([3, 97], [y - 1.5, y - 1.5], color=theme["grid"], linewidth=.5)
-    text(3, 4, t("Risk is the highest certificate risk in this namespace."), size=7, color=theme["text_secondary"])
+        y = 700 + index * 45
+        display_name = name if len(name) <= 34 else name[:31] + "..."
+        drawing.append(drawsvg.Text(display_name, 50, y, 18, fill="#0F172A"))
+        drawing.append(drawsvg.Text(str(vulnerable), 650, y, 18, fill="#0F172A"))
+        drawing.append(drawsvg.Text(str(expired), 1050, y, 18, fill="#0F172A"))
+        drawing.append(drawsvg.Text(t(risk.title()), 1300, y, 18, fill="#DC2626" if risk in ("HIGH", "CRITICAL") else "#0F172A"))
+    drawing.append(drawsvg.Text(t("Risk is the highest certificate risk in this namespace."), 50, 870, 16, fill="#64748B"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    save_figure(fig, path)
-    plt.close(fig)
+    save_drawing(drawing, path)

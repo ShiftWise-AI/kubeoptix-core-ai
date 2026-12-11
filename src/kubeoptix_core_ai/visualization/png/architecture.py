@@ -6,13 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from textwrap import fill
 
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Patch
-import matplotlib.pyplot as plt
+import drawsvg
 
 from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.models import DiagramNode, FlowchartDataset
-from kubeoptix_core_ai.visualization.png._mpl import save_figure
+from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_HEIGHT, REPORT_WIDTH, WHITE, save_drawing
 
 
 @dataclass(frozen=True)
@@ -69,19 +68,13 @@ def render_architecture_png(dataset: FlowchartDataset, output_path: Path, locale
     if not lanes:
         raise ValueError("Architecture diagram contains no displayable resources")
     theme = KUBEOPTIX_THEME
-    fig, ax = plt.subplots(figsize=(8, 4.5), facecolor=theme["bg"])
-    ax.set_position((0, 0, 1, 1))
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    ax.axis("off")
-    ax.text(3, 96, dataset.title, fontsize=12, weight="bold", color=theme["text_primary"], va="center")
-    ax.add_patch(FancyBboxPatch(
-        (55, 13), 43, 74, boxstyle="round,pad=0.25",
-        facecolor=theme["cluster_bg"], edgecolor=theme["cluster_border"], linestyle="--", linewidth=1,
-    ))
+    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
+    drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=theme["text_primary"], font_weight="bold"))
     namespace = dataset.subgraphs[0].title if dataset.subgraphs else "Namespace"
-    ax.text(56, 85, namespace, fontsize=7, weight="bold", color=theme["text_secondary"], va="center")
-    positions = ((2, 14), (19, 14), (36, 14), (58, 16), (79, 17))
+    drawing.append(drawsvg.Rectangle(720, 130, 820, 620, rx=20, fill=theme["cluster_bg"], stroke=theme["cluster_border"], stroke_dasharray="12 10", stroke_width=2))
+    drawing.append(drawsvg.Text(namespace, 760, 170, 22, fill=theme["text_secondary"], font_weight="bold"))
+    positions = ((50, 220), (340, 220), (630, 220), (850, 220), (1120, 220))
     styles = (
         (theme["bg"], theme["text_muted"]),
         (theme["route_fill"], theme["route_border"]),
@@ -89,12 +82,10 @@ def render_architecture_png(dataset: FlowchartDataset, output_path: Path, locale
         (theme["deploy_fill"], theme["deploy_border"]),
         (theme["config_fill"], theme["config_border"]),
     )
-    row_height = min(8.0, 64.0 / len(lanes))
-    box_height = row_height * 0.68
-    font_size = min(7.5, max(3.0, row_height * 0.85))
-
+    row_step = min(110, 520 / max(len(lanes), 1))
+    box_height = min(72, row_step * 0.68)
     for index, lane in enumerate(lanes):
-        y = 81 - (index + 0.5) * 64 / len(lanes)
+        y = 220 + index * row_step
         labels = (
             lane.client.label if lane.client else None,
             lane.route.label if lane.route else None,
@@ -105,32 +96,22 @@ def render_architecture_png(dataset: FlowchartDataset, output_path: Path, locale
         for column, label in enumerate(labels):
             if label is None:
                 continue
-            x, width = positions[column]
+            x, width = positions[column][0], 230
             face, border = styles[column]
-            ax.add_patch(FancyBboxPatch(
-                (x, y - box_height / 2), width, box_height,
-                boxstyle="round,pad=0.15", facecolor=face, edgecolor=border, linewidth=0.8,
-            ))
-            lines = "\n".join(fill(part, width=22) for part in label.splitlines())
-            text_size = min(font_size, max(2.2, box_height * 1.7 / max(1, lines.count("\n") + 1)))
-            ax.text(x + width / 2, y, lines, ha="center", va="center", fontsize=text_size,
-                    color=theme["text_primary"], clip_on=True)
-            if column and labels[column - 1] is not None:
-                previous_x, previous_width = positions[column - 1]
-                ax.add_patch(FancyArrowPatch(
-                    (previous_x + previous_width + 0.2, y), (x - 0.2, y),
-                    arrowstyle="-|>", mutation_scale=6, linewidth=0.8,
-                    linestyle="--" if column == 4 else "-", color=theme["text_muted"],
-                ))
+            drawing.append(drawsvg.Rectangle(x, y, width, box_height, rx=12, fill=face, stroke=border, stroke_width=2))
+            text = "\n".join(fill(part, width=22) for part in label.splitlines())
+            drawing.append(drawsvg.Text(text, x + width / 2, y + box_height / 2 + 8, 18, fill=theme["text_primary"], text_anchor="middle"))
+            if column:
+                previous_x = positions[column - 1][0] + 230
+                drawing.append(drawsvg.Line(previous_x + 10, y + box_height / 2, x - 10, y + box_height / 2, stroke=theme["text_muted"], stroke_width=3))
     legend = (
         ("Routes", "route_fill", "route_border"),
         ("Services", "svc_fill", "svc_border"),
         ("Workloads", "deploy_fill", "deploy_border"),
         ("ConfigMaps e Secrets", "config_fill", "config_border"),
     )
-    handles = [Patch(facecolor=theme[face], edgecolor=theme[border], label=translate_report(label, locale))
-               for label, face, border in legend]
-    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.015),
-              ncol=4, frameon=False, fontsize=7)
-    save_figure(fig, output_path)
-    plt.close(fig)
+    for index, (label, face, border) in enumerate(legend):
+        x = 180 + index * 350
+        drawing.append(drawsvg.Rectangle(x, 820, 40, 40, rx=8, fill=theme[face], stroke=theme[border], stroke_width=2))
+        drawing.append(drawsvg.Text(translate_report(label, locale), x + 55, 850, 20, fill=theme["text_primary"]))
+    save_drawing(drawing, output_path)

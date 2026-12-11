@@ -1,4 +1,4 @@
-"""Renderização de datasets em imagens PNG (matplotlib)."""
+"""Renderização de datasets em imagens PNG via drawsvg."""
 
 from __future__ import annotations
 

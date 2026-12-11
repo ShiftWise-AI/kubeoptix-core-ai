@@ -14,7 +14,9 @@ visualizations, recommendations, and explicit confidence levels for each item.
 
 - Python 3.12+
 - CPU only — no GPU, no external LLM, no paid APIs, no network at runtime
-- **matplotlib** — charts and the main namespace architecture diagram (included in dependencies)
+- **drawsvg** — SVG-based CPU, memory, QoS, architecture and certificate charts
+- **resvg-py** — high-resolution PNG rasterization with a solid white background
+- **Pillow** — PNG post-processing and dimension/layout validation
 - **KubeDiagrams + Graphviz** — additional architecture and communication diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
 
 ## License
@@ -23,8 +25,9 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 ### Architecture diagrams
 
-The main namespace diagram uses matplotlib and observed Route, Service, workload and
-configuration references. Additional diagrams invoke the
+The main namespace, capacity and QoS diagrams use `drawsvg` vectors rasterized by
+`resvg-py`. They use a 16:9 canvas, white background and DejaVu Sans/DejaVu Sans Mono
+fonts. Additional diagrams invoke the
 [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`),
 which requires Graphviz `dot` in PATH.
 

@@ -2,8 +2,8 @@
 # Agrupa por categoria de inventário (não por labels Helm/app) e define
 # recursos OpenShift com relações extraídas apenas dos campos YAML.
 #
-# Paleta única do relatório (compartilhada com os gráficos matplotlib em
-# chart_theme.py): cada domínio arquitetural recebe uma cor distinta e
+# Paleta única do relatório (compartilhada com os gráficos drawsvg):
+# cada domínio arquitetural recebe uma cor distinta e
 # consistente em todos os diagramas, sem tons próximos entre categorias
 # não relacionadas (ex.: Workloads e Nodes não usam mais o mesmo vermelho).
 #   Workloads    -> azul       (domínio central: controllers e HPA/PDB)

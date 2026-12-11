@@ -17,7 +17,9 @@ The report should include, when supported by the available data:
 
 ## Architecture diagram rules
 
-- Prefer KubeDiagrams with Graphviz when available.
+- Use `drawsvg` to construct the main namespace, capacity, QoS and certificate diagrams.
+- Rasterize SVG output to 16:9 PNG with `resvg-py` and a solid white background.
+- Use KubeDiagrams with Graphviz for additional manifest-based architecture and communication diagrams.
 - Use a diagram that reflects actual selectors, `spec.to`, `envFrom`, `volumes`, and `scaleTargetRef` relationships.
 - If KubeDiagrams fails, fall back to a textual architecture summary in the markdown report.
 - Do not invent relationships not present in the YAML corpus.

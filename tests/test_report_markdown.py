@@ -115,10 +115,8 @@ def test_resource_configuration_suggestions_use_declared_values_only(
 
     assert "| **CPU** | `350m` | `700m` | 2,0x |" in suggestions
     assert "| **Memória** | `384Mi` | `2Gi` | 5,3x |" in suggestions
-    assert "    cpu: 350m" in suggestions
-    assert "    memory: 384Mi" in suggestions
-    assert "    cpu: 700m" in suggestions
-    assert "    memory: 2Gi" in suggestions
+    assert "```yaml" not in suggestions
+    assert "resources:" not in suggestions
     assert "6365928n" not in suggestions
     assert "841428Ki" not in suggestions
 
@@ -144,8 +142,8 @@ def test_resource_suggestions_mark_missing_values_without_inventing_them(
     suggestions = md[start:end]
 
     assert "| **CPU** | — | `700m` | — |" in suggestions
-    assert "requests:\n    memory: 384Mi" in suggestions
-    assert "    cpu: 350m" not in suggestions
+    assert "| **Memória** | `384Mi` | `2Gi` | 5,3x |" in suggestions
+    assert "```yaml" not in suggestions
 
 
 def test_container_profiles_deduplicate_and_preserve_distinct_values(
@@ -168,12 +166,10 @@ def test_container_profiles_deduplicate_and_preserve_distinct_values(
     first, second = profiles.split("#### Profile `P-02`", 1)
     assert "`backend-acesso-app`, `other-app`" in first
     assert "`third-app`" in second
-    blocks = re.findall(r"```yaml\n(.*?)\n```", profiles, re.DOTALL)
-    assert len(blocks) == 2
-    first_resources, second_resources = (yaml.safe_load(block)["resources"] for block in blocks)
-    assert first_resources["requests"]["cpu"] == "350m"
-    assert "cpu" not in second_resources["requests"]
-    assert second_resources["limits"]["cpu"] == "700m"
+    assert "`350m`" in first
+    assert "`700m`" in first
+    assert "```yaml" not in profiles
+    assert "resources:" not in profiles
 
 
 def test_executive_summary_counts_and_orders_actual_severities(

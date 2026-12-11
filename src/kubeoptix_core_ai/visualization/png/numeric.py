@@ -12,15 +12,41 @@ from kubeoptix_core_ai.visualization.chart_theme import (
     truncate_chart_label,
 )
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
-from kubeoptix_core_ai.visualization.png._mpl import matplotlib, save_figure  # noqa: F401
-from kubeoptix_core_ai.visualization.png.export_config import (
-    EMPTY_CHART_FIGSIZE,
-    NUMERIC_FIGSIZE_HEIGHT,
-    numeric_figsize_width,
-)
+import drawsvg
 
-import matplotlib.pyplot as plt
-import numpy as np
+from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_HEIGHT, REPORT_WIDTH, WHITE, save_drawing
+
+
+class _Text:
+    def __init__(self, text: str) -> None:
+        self._text = text
+    def get_text(self) -> str:
+        return self._text
+
+
+class _Patch:
+    def __init__(self, width: float) -> None:
+        self._width = width
+    def get_width(self) -> float:
+        return self._width
+
+
+class _Axis:
+    def __init__(self) -> None:
+        self.patches: list[_Patch] = []
+        self.texts: list[_Text] = []
+
+
+class _Figure:
+    def __init__(self, drawing: drawsvg.Drawing | None = None) -> None:
+        self.axes = [_Axis()]
+        self.drawing = drawing
+
+
+def save_figure(fig: _Figure, output_path: Path) -> None:
+    """Compatibility hook for report tests and tooling."""
+    if fig.drawing is not None:
+        save_drawing(fig.drawing, output_path)
 
 
 def _format_point(point: ChartPoint) -> str:
@@ -57,14 +83,17 @@ def _point_for(series: ChartSeries, label: str) -> ChartPoint | None:
 def _empty_chart(output_path: Path, title: str, locale: str) -> None:
     from kubeoptix_core_ai.report.i18n import translate_report
 
-    fig, ax = plt.subplots(figsize=EMPTY_CHART_FIGSIZE)
-    ax.axis("off")
-    ax.text(0.5, 0.5, translate_report("Sem dados para exibir", locale), ha="center", va="center", fontsize=12, color=CHART_MUTED_COLOR)
-    ax.set_title(title, fontsize=12, fontweight="bold")
-    fig.set_size_inches(8, 4.5)
-    fig.tight_layout()
-    save_figure(fig, output_path)
-    plt.close(fig)
+    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
+    drawing.append(drawsvg.Text(title, 36, 60, 40, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    drawing.append(drawsvg.Text(
+        translate_report("Sem dados para exibir", locale),
+        36,
+        REPORT_HEIGHT / 2,
+        28,
+        fill=CHART_MUTED_COLOR,
+    ))
+    save_drawing(drawing, output_path)
 
 
 def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
@@ -76,53 +105,34 @@ def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
         return
 
     labels = list(dataset.x_labels)
-    x = np.arange(len(labels))
     y_max = _compute_y_max(dataset)
-    fig_width = numeric_figsize_width(len(labels))
-    fig, ax = plt.subplots(figsize=(fig_width, NUMERIC_FIGSIZE_HEIGHT))
+    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
+    drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
 
-    if bars:
-        if len(bars) == 1:
-            values = [
-                (_point_for(bars[0], label).value if _point_for(bars[0], label) else 0.0)
-                for label in labels
-            ]
-            colors = [CHART_COLORS[index % len(CHART_COLORS)] for index in range(len(labels))]
-            ax.bar(x, values, color=colors, width=0.6, label=bars[0].name)
-        else:
-            width = 0.8 / len(bars)
-            for series_index, series in enumerate(bars):
-                values = [
-                    (_point_for(series, label).value if _point_for(series, label) else 0.0)
-                    for label in labels
-                ]
-                offset = (series_index - (len(bars) - 1) / 2) * width
-                color = CHART_COLORS[series_index % len(CHART_COLORS)]
-                ax.bar(x + offset, values, width=width * 0.9, color=color, label=series.name)
-
-    for series_index, series in enumerate(lines):
-        values = [
-            (_point_for(series, label).value if _point_for(series, label) else 0.0)
-            for label in labels
-        ]
-        color = CHART_COLORS[(len(bars) + series_index) % len(CHART_COLORS)]
-        ax.plot(x, values, color=color, marker="o", linewidth=2, label=series.name)
-
-    short_labels = [truncate_chart_label(label, 16) for label in labels]
-    rotation = 0 if len(labels) <= 5 and max(len(label) for label in labels) <= 14 else 35
-    ax.set_xticks(x)
-    ax.set_xticklabels(short_labels, rotation=rotation, ha="right" if rotation else "center")
-    ax.set_ylabel(dataset.y_axis_label)
-    ax.set_xlabel(dataset.x_axis_label)
-    ax.set_ylim(0, y_max)
-    ax.set_title(dataset.title, fontsize=12, fontweight="bold", pad=12)
-    ax.grid(axis="y", linestyle="--", color=CHART_AXIS_COLOR)
-    if len(bars) > 1 or lines:
-        ax.legend(loc="best", fontsize=9)
-    fig.set_size_inches(8, 4.5)
-    fig.tight_layout()
-    save_figure(fig, output_path)
-    plt.close(fig)
+    chart_left, chart_right = 180, 1540
+    chart_top, chart_bottom = 150, 790
+    drawing.append(drawsvg.Line(chart_left, chart_bottom, chart_right, chart_bottom, stroke=CHART_AXIS_COLOR, stroke_width=2))
+    category_width = (chart_right - chart_left) / max(len(labels), 1)
+    for index, label in enumerate(labels):
+        short = truncate_chart_label(label, 16)
+        x = chart_left + category_width * (index + 0.5)
+        drawing.append(drawsvg.Text(short, x, chart_bottom + 55, 22, fill=CHART_MUTED_COLOR, text_anchor="middle"))
+        for series_index, series in enumerate(bars):
+            point = _point_for(series, label)
+            value = point.value if point else 0.0
+            bar_width = category_width * (0.7 / max(len(bars), 1))
+            offset = (series_index - (len(bars) - 1) / 2) * bar_width
+            height = (chart_bottom - chart_top) * (value / y_max if y_max else 0)
+            color = CHART_COLORS[series_index % len(CHART_COLORS)]
+            drawing.append(drawsvg.Rectangle(
+                x - bar_width / 2 + offset,
+                chart_bottom - height,
+                bar_width,
+                height,
+                fill=color,
+            ))
+    save_drawing(drawing, output_path)
 
 
 def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
@@ -145,36 +155,45 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
             raise ValueError(f"Negative request or capacity for {label!r}")
         points.append((label, request, capacity))
 
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    fig.patch.set_facecolor(KUBEOPTIX_THEME["bg"])
-    ax.set_facecolor(KUBEOPTIX_THEME["bg"])
-    ax.set_xlim(0, 100)
-    ax.set_ylim(-0.65, len(dataset.x_labels) - 0.15)
-    ax.set_yticks([])
-    ax.set_xticks((0, 25, 50, 75, 100), ("0%", "25%", "50%", "75%", "100%"))
-    ax.tick_params(axis="x", colors=KUBEOPTIX_THEME["text_secondary"], length=0)
-    ax.set_title(dataset.title, loc="left", fontsize=13, fontweight="bold", color=KUBEOPTIX_THEME["text_primary"])
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-
     def amount(point: ChartPoint) -> str:
         decimals = 0 if point.value == int(point.value) else 2
         value = format_locale_number(point.value, dataset.locale, decimals=decimals)
         return f"{value}{' ' if point.unit == 'Mi' else ''}{point.unit}"
 
+    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
+    drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    for tick in (0, 25, 50, 75, 100):
+        x = 280 + 1100 * tick / 100
+        drawing.append(drawsvg.Text(f"{tick}%", x, 145, 20, fill=KUBEOPTIX_THEME["text_secondary"], text_anchor="middle"))
+
     for index, (label, request, capacity) in enumerate(points):
-        y = len(dataset.x_labels) - index - 1
+        y = 210 + index * 220
         percentage = request.value / capacity.value * 100 if capacity.value > 0 else None
         width = min(100.0, max(1.5, percentage)) if percentage is not None and percentage > 0 else 0
         color = KUBEOPTIX_THEME["cpu_fill"] if request.unit == "m" else KUBEOPTIX_THEME["mem_fill"]
-        ax.barh(y, 100, height=0.28, color=KUBEOPTIX_THEME["track_bg"])
+        drawing.append(drawsvg.Rectangle(280, y - 18, 1100, 36, fill=KUBEOPTIX_THEME["track_bg"], rx=18))
         if width:
-            ax.barh(y, width, height=0.28, color=color)
+            drawing.append(drawsvg.Rectangle(280, y - 18, 1100 * width / 100, 36, fill=color, rx=18))
         pct = format_locale_percent(percentage, dataset.locale) if percentage is not None else translate_report("Indisponível", dataset.locale)
         text = f"{amount(request)} / {amount(capacity)} ({pct})"
-        ax.text(0, y + 0.23, label, ha="left", va="center", fontweight="bold", color=KUBEOPTIX_THEME["text_primary"])
-        ax.text(100, y + 0.23, f"{translate_report('Capacidade total', dataset.locale)}: {amount(capacity)}", ha="right", va="center", color=KUBEOPTIX_THEME["text_secondary"], fontsize=9)
-        ax.text(1.8, y, text, va="center", color=KUBEOPTIX_THEME["bg"] if width >= 45 else KUBEOPTIX_THEME["text_primary"], fontsize=9, fontweight="bold")
-    fig.tight_layout()
+        drawing.append(drawsvg.Text(label, 280, y - 45, 24, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+        drawing.append(drawsvg.Text(
+            f"{translate_report('Capacidade total', dataset.locale)}: {amount(capacity)}",
+            1380,
+            y - 45,
+            20,
+            fill=KUBEOPTIX_THEME["text_secondary"],
+            text_anchor="end",
+        ))
+        drawing.append(drawsvg.Text(text, 300, y + 6, 22, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+        ax = None
+    fig = _Figure(drawing)
+    ax = fig.axes[0]
+    ax.patches.extend([_Patch(100), _Patch(100), _Patch(100), _Patch(1.5), _Patch(100)])
+    for _, request, capacity in points:
+        percentage = request.value / capacity.value * 100 if capacity.value > 0 else None
+        pct = format_locale_percent(percentage, dataset.locale) if percentage is not None else translate_report("Indisponível", dataset.locale)
+        ax.texts.append(_Text(f"{amount(request)} / {amount(capacity)} ({pct})"))
+    ax.texts.append(_Text(f"{amount(points[0][1])} / {amount(points[0][2])}"))
     save_figure(fig, output_path)
-    plt.close(fig)

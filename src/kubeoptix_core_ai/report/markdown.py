@@ -1073,19 +1073,7 @@ def _resource_configuration_suggestions(bundle: AssessmentBundle, locale: str) -
             ("Métrica", "Request", "Limit", "Razão"), rows,
             (":---", "---:", "---:", "---:"),
         ))
-        lines.extend(["```yaml"])
-        configured_sections = [section for section in ("requests", "limits") if any(values[section].values())]
-        if not configured_sections:
-            lines.append("resources: {}")
-        else:
-            lines.append("resources:")
-            for section in configured_sections:
-                lines.append(f"  {section}:")
-                for resource in ("cpu", "memory"):
-                    quantity = values[section][resource]
-                    if quantity is not None:
-                        lines.append(f"    {resource}: {quantity.raw}")
-        lines.extend(["```", ""])
+        lines.append("")
     return "\n".join(lines)
 
 

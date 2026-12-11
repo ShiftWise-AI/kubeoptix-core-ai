@@ -14,15 +14,14 @@ WIDE_DIAGRAM_VIZ_IDS = frozenset(
     {NAMESPACE_ARCHITECTURE_VIZ_ID, WORKLOAD_NODE_PLACEMENT_VIZ_ID}
 )
 
-# DPI único para todos os PNGs do relatório (gráficos matplotlib e diagramas
-# Graphviz/KubeDiagrams), garantindo a mesma densidade visual entre eles.
+# DPI legado mantido para compatibilidade de dimensões e pós-processamento.
 REPORT_IMAGE_DPI = 200
 
-# Gráficos matplotlib: compactos para edição do Markdown.
+# Gráficos vetoriais: compactos para edição do Markdown.
 REPORT_CHART_MAX_WIDTH_PX = 1600
 REPORT_CHART_MAX_HEIGHT_PX = 900
 
-# Convenção visual única para diagramas Graphviz/KubeDiagrams (perfis "diagram"
+# Convenção visual única para diagramas (perfis "diagram"
 # e "architecture"): mesma fonte, espaçamento e roteamento ortogonal de
 # arestas, variando apenas a largura de página conforme o volume de conteúdo.
 REPORT_DIAGRAM_NODESEP = "0.45"
@@ -70,7 +69,7 @@ def numeric_figsize_width(label_count: int) -> float:
 
 
 def flowchart_figsize(x_extent: float, y_extent: float) -> tuple[float, float]:
-    """Dimensões dinâmicas para flowcharts matplotlib (fallback/testes)."""
+    """Dimensões dinâmicas para flowcharts vetoriais (fallback/testes)."""
     width = max(10.0, min(16.0, x_extent * 0.95))
     height = max(3.2, min(6.5, y_extent + 0.8))
     if width / max(height, 0.1) < REPORT_ARCHITECTURE_MIN_ASPECT_RATIO:

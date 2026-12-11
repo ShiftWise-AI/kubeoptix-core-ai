@@ -221,8 +221,9 @@ pipeline tests (including Git clone/reservation/retry) and full pytest suite:
 238 passed, 4 skipped on Python 3.14.7. CI targets Python 3.12. The unchanged
 Containerfile built successfully with Podman; a network-disabled container
 imported the API successfully as UID 1001 and reported installed version 1.0.0.
-The build emitted a preexisting KubeDiagrams/pygraphviz dependency warning;
-dependencies were not changed in this pilot.
+The build may emit a KubeDiagrams/pygraphviz dependency warning. The container
+also includes drawsvg/resvg-py for the main report charts; KubeDiagrams remains
+available for additional manifest-based diagrams.
 These tests do not prove real Actions, Quay authentication/push, Trivy/SAST,
 environment approval, Operator Go execution, protected merge behavior or
 deployment. Those require the real acceptance run above. The pilot is NOT
