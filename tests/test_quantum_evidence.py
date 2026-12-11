@@ -91,13 +91,12 @@ def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: P
     bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     report = MarkdownReportGenerator(locale).generate(bundle)
     section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
-    assert "secrets/web/tls.crt#1" not in section
-    assert "secrets/web/tls.crt#1" in report
-    assert "id-ecPublicKey" in report and "ecdsa-with-SHA256" in report
+    assert "secrets/web/tls.crt#1" in section
+    assert "id-ecPublicKey" in section and "ecdsa-with-SHA256" in section
     assert {
         "pt-BR": "| Algoritmo |", "en-US": "| Algorithm |",
         "es-ES": "| Algoritmo |", "it-IT": "| Algoritmo |",
-    }[locale] in report
+    }[locale] in section
     assert "AA:BB" not in section
     assert "do-not-print" not in report
     assert {

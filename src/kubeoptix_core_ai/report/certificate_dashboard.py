@@ -10,6 +10,14 @@ from pathlib import Path
 from kubeoptix_core_ai.models.certificate import CertificateAssessment
 from kubeoptix_core_ai.report.i18n import certificate_message
 
+QUANTUM_COLORS = {
+    "QUANTUM_SAFE": "#20a15a",
+    "QUANTUM_HYBRID": "#2775cf",
+    "QUANTUM_VULNERABLE": "#d62727",
+    "QUANTUM_LEGACY": "#c07116",
+    "QUANTUM_UNKNOWN": "#818181",
+}
+
 
 @dataclass(frozen=True)
 class CertificateDashboard:
@@ -93,7 +101,7 @@ def render_certificate_dashboard(
         text(x, 84, str(value), size=16, color=color, weight="bold")
     ax.plot([3, 97], [80, 80], color="#292929", linewidth=.6)
     text(3, 77, t("Quantum readiness distribution"), size=10, weight="bold")
-    colors = ("#20a15a", "#2775cf", "#d62727", "#c07116", "#818181")
+    colors = tuple(QUANTUM_COLORS[key] for key in data.quantum)
     labels = ("Quantum safe", "Hybrid", "Quantum vulnerable", "Legacy", "Unknown")
     left = 3.0
     for count, color in zip(data.quantum.values(), colors, strict=True):

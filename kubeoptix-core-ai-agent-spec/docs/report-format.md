@@ -64,10 +64,10 @@ The structure may be adapted after inspection of the reference report.
 ## Navigation and technical details
 
 The executive summary links to the generated major sections and their technical
-appendices. Keep findings and action plans readable in the main report; place
-resource inventories, configuration examples, finding evidence, and certificate
-inventory details in domain-specific appendix subsections. Link each subsection
-to its associated main section in both directions. Never include Secret values.
+appendices. Keep findings, inventories, configuration tables and certificate
+inventories in their main sections. Place data sources, file paths and field
+references in domain-specific appendix subsections. Link each subsection to its
+associated main section in both directions. Never include Secret values.
 
 The PDF export uses Pandoc's GFM reader. The report tests validate localized
 heading identifiers, internal links, and local assets using that reader when

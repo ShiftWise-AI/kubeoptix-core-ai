@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import base64
+import re
+import shutil
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 
 import yaml
 import pytest
+from PIL import Image, ImageColor
 
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
@@ -34,6 +39,7 @@ from kubeoptix_core_ai.parsers.certificate import (
 from kubeoptix_core_ai.report.markdown import (
     MarkdownReportGenerator,
     _certificate_assessment_section,
+    write_assessment_pdf,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard
@@ -119,20 +125,18 @@ def test_collected_certificate_report_is_localized(
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator(locale).generate(bundle)
     section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
-    appendix = markdown.split(f"#### {inventory_title}", 1)[1].split("\n### ", 1)[0]
-
     assert section.startswith(title)
-    assert f"#### {inventory_title}" not in section
-    assert unknown in appendix
+    assert f"#### {inventory_title}" in section
+    assert unknown in section
     assert expired in section
-    assert "secrets/Certificates/tls.crt#1" in appendix
-    assert "secrets/Certificates/tls.crt#2" in appendix
-    assert "routes/api/certificate#1" in appendix
-    assert "configmaps/ca/ca.crt#1" in appendix
-    assert "Certificates (secrets/Certificates/tls.crt#1)" in appendix
+    assert "secrets/Certificates/tls.crt#1" in section
+    assert "secrets/Certificates/tls.crt#2" in section
+    assert "routes/api/certificate#1" in section
+    assert "configmaps/ca/ca.crt#1" in section
+    assert "Certificates (secrets/Certificates/tls.crt#1)" in section
     assert "AA:BB:CC" not in markdown
     assert "ABC123" not in markdown
-    assert "2020-01-01T00:00:00+00:00" in appendix
+    assert "2020-01-01T00:00:00+00:00" in section
     assert "QUANTUM_NOT_APPLICABLE" not in markdown
     assert "QUANTUM_RESISTANT_COMPONENT" not in markdown
     assert "PRIVATE_DATA_MUST_NOT_BE_REPORTED" not in markdown
@@ -150,6 +154,53 @@ def test_collected_certificate_report_is_localized(
     assert "resources/certificates/" in empty
     if locale != "en-US":
         assert "No digital certificate metadata" not in empty
+
+
+@pytest.mark.parametrize(
+    ("status", "color", "label"),
+    [
+        (QuantumResistance.QUANTUM_SAFE, "#20a15a", "Quantum safe"),
+        (QuantumResistance.QUANTUM_HYBRID, "#2775cf", "Hybrid"),
+        (QuantumResistance.QUANTUM_VULNERABLE, "#d62727", "Quantum vulnerable"),
+        (QuantumResistance.QUANTUM_LEGACY, "#c07116", "Legacy"),
+        (QuantumResistance.QUANTUM_UNKNOWN, "#818181", "Unknown"),
+        (QuantumResistance.QUANTUM_NOT_APPLICABLE, "#818181", "Unknown"),
+    ],
+)
+def test_certificate_table_status_uses_dashboard_color(
+    collected_certificates: AnalyzerConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    status: QuantumResistance,
+    color: str,
+    label: str,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    certificate = bundle.context.certificates[0]
+    assessment = assess_certificate(certificate, now=bundle.generated_at).model_copy(
+        update={"quantum_resistance": status},
+    )
+    monkeypatch.setattr(
+        "kubeoptix_core_ai.report.markdown.assess_certificate",
+        lambda certificate, *, now: assessment,
+    )
+    section = _certificate_assessment_section(bundle.context, "en-US", bundle.generated_at)
+    match = re.search(
+        rf"!\[{re.escape(label)}\]\(data:image/png;base64,([A-Za-z0-9+/=]+)\) {re.escape(label)}",
+        section,
+    )
+    assert match
+    with Image.open(BytesIO(base64.b64decode(match.group(1)))) as icon:
+        assert icon.getpixel((0, 0)) == ImageColor.getrgb(color)
+
+
+def test_certificate_status_icons_export_to_pdf(
+    collected_certificates: AnalyzerConfig, tmp_path: Path,
+) -> None:
+    if not shutil.which("pandoc") or not shutil.which("xelatex"):
+        pytest.skip("Pandoc and XeLaTeX are required for PDF export")
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    pdf = write_assessment_pdf(bundle, tmp_path / "report", locale="en-US")
+    assert pdf.read_bytes().startswith(b"%PDF-")
 
 
 def test_collector_sha256_fingerprint_key_is_case_insensitive(tmp_path: Path) -> None:

@@ -26,6 +26,8 @@ from kubeoptix_core_ai.report.markdown import (
     write_assessment_report,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import HPASpec
 
 from tests.conftest import EXAMPLE_NAMESPACE
@@ -468,7 +470,7 @@ def test_report_navigation_and_assets_match_pandoc(
     appendix_headers = [anchor for level, anchor in headers if level == 3 and anchor.startswith(
         ("detalhes-técnicos", "technical-details", "detalles-técnicos", "dettagli-tecnici")
     )]
-    assert len(appendix_headers) == 5
+    assert len(appendix_headers) >= 2
     for anchor in appendix_headers:
         assert fragment_counts[anchor] >= 1
         assert sum(unquote(urlsplit(link).fragment) == anchor for link in links) >= 2
@@ -477,8 +479,12 @@ def test_report_navigation_and_assets_match_pandoc(
     for appendix_section in appendix_sections:
         backlink = re.search(r"\]\(#([^)]+)\)", appendix_section)
         assert backlink and unquote(backlink.group(1)) in major_ids
-    assert "resources.requests.cpu" in markdown.split("## 9.", 1)[1]
-    assert "resources.requests.cpu" not in markdown.split("## 9.", 1)[0]
+    main, appendix = markdown.split("## 9.", 1)
+    assert "resources.requests.cpu" in main
+    assert "| `backend-acesso-app` | Deployment |" in main
+    assert "resources.requests.cpu" not in appendix
+    assert "containers[0].usage.memory" in appendix
+    assert "containers[0].usage.memory" not in main
 
 
 def test_grouped_findings_link_to_their_pandoc_heading(
@@ -497,6 +503,39 @@ def test_grouped_findings_link_to_their_pandoc_heading(
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
     assert "(2 workloads" in markdown
     _validate_with_pandoc(markdown, tmp_path)
+
+
+def test_inventory_and_event_tables_stay_in_main_sections(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    resources = analysis_tree / EXAMPLE_NAMESPACE / "resources"
+    for kind, filename in (
+        ("services", "service_backend_acesso_app.yaml"),
+        ("routes.route.openshift.io", "route_backend_acesso_app.yaml"),
+        ("configmaps", "configmap_frontend.yaml"),
+    ):
+        folder = resources / kind
+        folder.mkdir(parents=True)
+        shutil.copy(FIXTURES / filename, folder / filename)
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    assert bundle.context.services and bundle.context.routes and bundle.context.configmaps
+    event = EventSpec(
+        name="event-test", namespace=EXAMPLE_NAMESPACE, reason="Warning",
+        source=DataSourceRef(file_path="event.yaml", resource_kind="Event", resource_name="event-test"),
+    )
+    updated = bundle.context.bundle.model_copy(update={"events": (event,)})
+    bundle = replace(bundle, context=replace(bundle.context, bundle=updated))
+    markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
+    inventory = markdown.split("## 2.", 1)[1].split("## 3.", 1)[0]
+    observability = markdown.split("## 5.", 1)[1].split("## 6.", 1)[0]
+    security = markdown.split("## 6.", 1)[1].split("## 7.", 1)[0]
+    appendix = markdown.split("## 9.", 1)[1]
+    assert "### Services" in inventory and "### Routes" in inventory
+    assert "| ConfigMap |" in security
+    assert "Warning" in observability
+    assert "| ConfigMap |" not in appendix
+    assert "service_backend_acesso_app.yaml" in appendix
 
 
 @pytest.mark.parametrize("markdown", [

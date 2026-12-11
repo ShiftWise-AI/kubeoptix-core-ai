@@ -9,8 +9,11 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from base64 import b64encode
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
@@ -49,7 +52,6 @@ from kubeoptix_core_ai.report.finding_groups import (
     finding_section_ids,
     format_grouped_finding,
     group_identical_res_findings,
-    severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
     babel_language,
@@ -60,6 +62,7 @@ from kubeoptix_core_ai.report.i18n import (
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.report.certificate_dashboard import (
+    QUANTUM_COLORS,
     build_certificate_dashboard,
     render_certificate_dashboard,
 )
@@ -1327,23 +1330,6 @@ def _section_findings(findings: tuple[Finding, ...], intro: str) -> str:
     return "\n".join(parts)
 
 
-def _findings_overview(
-    findings: tuple[Finding, ...], section_ids: dict[str, str],
-) -> str:
-    if not findings:
-        return "_Nenhum finding nesta categoria._\n"
-    parts = ["**Achados e recomendações**", ""]
-    groups = sorted(group_identical_res_findings(findings), key=severity_sort_key)
-    for group in groups[:5]:
-        finding = group[0]
-        link = _finding_link(finding.id, section_ids)
-        parts.append(f"- **{finding.severity.value}** — {finding.analysis}")
-        parts.append(f"  - Ver evidências e detalhes de {link}")
-    if len(groups) > 5:
-        parts.append(f"\nOutros grupos de achados estão nos detalhes técnicos: {len(groups) - 5}.")
-    return "\n".join(parts)
-
-
 def _heading_anchor(title: str) -> str:
     """Match Pandoc's GFM auto identifiers for the plain report section titles."""
     return "".join(
@@ -1357,15 +1343,33 @@ def _section_link(label: str, title: str) -> str:
     return f"[{label}](#{quote(_heading_anchor(title))})"
 
 
-def _nest_headings(content: str) -> str:
-    lines = content.splitlines()
-    fenced = False
-    for index, line in enumerate(lines):
-        if line.startswith("```"):
-            fenced = not fenced
-        elif not fenced and re.match(r"^#{3,5} ", line):
-            lines[index] = "#" + line
+def _finding_sources(findings: tuple[Finding, ...], section_ids: dict[str, str]) -> str:
+    lines = []
+    for finding in findings:
+        refs = [
+            f"`{source.resource_kind}/{source.resource_name}` ← `{source.file_path}`"
+            for source in finding.sources
+        ]
+        refs.extend(
+            " · ".join(f"`{value}`" for value in (item.field_path, item.file_path) if value)
+            for item in finding.evidence if item.field_path or item.file_path
+        )
+        if refs:
+            lines.append(f"- {_finding_link(finding.id, section_ids)}: " + "; ".join(refs))
     return "\n".join(lines)
+
+
+def _findings_without_sources(findings: tuple[Finding, ...]) -> tuple[Finding, ...]:
+    return tuple(
+        finding.model_copy(update={
+            "sources": (),
+            "evidence": tuple(
+                item.model_copy(update={"field_path": None, "file_path": None})
+                for item in finding.evidence
+            ),
+        })
+        for finding in findings
+    )
 
 
 def _executive_narrative(
@@ -1719,6 +1723,16 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
     return intro + _md_table(("Secret (nome)", "Forma de uso", "Workload"), rows)
 
 
+@lru_cache(maxsize=len(QUANTUM_COLORS))
+def _quantum_status_icon(status: str) -> str:
+    from PIL import Image
+
+    image = Image.new("RGB", (12, 12), QUANTUM_COLORS[status])
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return "data:image/png;base64," + b64encode(output.getvalue()).decode("ascii")
+
+
 def _certificate_assessment_section(
     ctx: AnalysisContext, locale: str, now: datetime, *,
     assets_dir: Path | None = None, assets_prefix: str = "",
@@ -1794,6 +1808,10 @@ def _certificate_assessment_section(
             str(((not_after if not_after.tzinfo else not_after.replace(tzinfo=timezone.utc)) - reference_time).days)
             if not_after else unknown
         )
+        quantum_status = assessment.quantum_resistance.value
+        if quantum_status not in QUANTUM_COLORS:
+            quantum_status = "QUANTUM_UNKNOWN"
+        quantum_label = statuses[quantum_status]
         inventory_rows.append((
             f"{c.common_name or c.subject} ({c.name})" if c.common_name or c.subject else c.name,
             c.namespace,
@@ -1804,7 +1822,7 @@ def _certificate_assessment_section(
             not_after.isoformat() if not_after else unknown,
             days,
             statuses.get(assessment.lifecycle_status.value, unknown),
-            statuses.get(assessment.quantum_resistance.value, unknown),
+            f"{_markdown_image(quantum_label, _quantum_status_icon(quantum_status))} {quantum_label}",
         ))
     sections.extend([
         _md_table(
@@ -2136,12 +2154,22 @@ class MarkdownReportGenerator:
             architecture_title: [_architecture_legend()],
             resources_title: [],
             observability_title: [],
-            security_title: [],
+            security_title: [
+                f"- `{certificate.source.resource_kind}/{certificate.source.resource_name}`"
+                f" ← `{certificate.source.file_path}`"
+                for certificate in ctx.certificates
+            ],
         }
         appendix_ids = {title: str(index) for index, title in enumerate(appendices)}
 
         def technical_link(title: str) -> str:
             return f"{{{{TECHNICAL:{appendix_ids[title]}}}}}"
+
+        def append_findings(title: str, findings: tuple[Finding, ...], intro: str) -> str:
+            sources = _finding_sources(findings, section_ids)
+            if sources:
+                appendices[title].append(sources)
+            return _section_findings(_findings_without_sources(findings), intro)
 
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
@@ -2215,37 +2243,29 @@ class MarkdownReportGenerator:
                 inventory_details.append(f"- _… e mais {len(diag.processed_files) - 20} arquivo(s)_")
 
         if ctx.services:
-            inventory_details.append("\n#### Services\n")
-            inventory_details.append(_services_table(ctx.services))
+            sections.append("\n### Services\n")
+            sections.append(_services_table(ctx.services))
         if ctx.routes:
-            inventory_details.append("\n#### Routes (exposição externa)\n")
-            inventory_details.append(_routes_table(ctx.routes))
-        if ctx.configmaps:
-            appendices[security_title].append("\n#### ConfigMaps\n")
-            appendices[security_title].append(
-                _configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads))
-            )
-        appendices[security_title].append("\n#### Secrets referenciados\n")
-        appendices[security_title].append(_secrets_table(ctx.secret_references))
+            sections.append("\n### Routes (exposição externa)\n")
+            sections.append(_routes_table(ctx.routes))
         if ctx.pod_logs:
-            inventory_details.append("\n#### Logs de pods (amostra)\n")
-            inventory_details.append(_pod_logs_table(ctx.pod_logs))
+            sections.append("\n### Logs de pods (amostra)\n")
+            sections.append(_pod_logs_table(ctx.pod_logs))
 
         inventory_findings = _findings_by_categories(
             report.findings, _SECTION_CATEGORIES["inventory"]
         )
         if inventory_findings:
-            sections.append(_findings_overview(inventory_findings, section_ids))
-            inventory_details.append(
-                _nest_headings(_section_findings(inventory_findings, "Findings de inventário / observabilidade:"))
-            )
+            sections.append(append_findings(
+                inventory_title, inventory_findings, "Findings de inventário / observabilidade:"
+            ))
 
         sections.append("\n### Workloads consolidados\n")
         sections.append(_workload_kinds_summary(ctx.workloads))
-        inventory_details.append("\n#### Detalhamento por workload\n")
-        inventory_details.append(_workloads_table(ctx.workloads))
-        inventory_details.append("\n#### Placement observado\n")
-        inventory_details.append(_placement_table(ctx.workloads, ctx.nodes))
+        sections.append("\n### Detalhamento por workload\n")
+        sections.append(_workloads_table(ctx.workloads))
+        sections.append("\n### Placement observado\n")
+        sections.append(_placement_table(ctx.workloads, ctx.nodes))
         sections.append("\n" + technical_link(inventory_title))
 
         sections.extend(["", "---", "", f"## {architecture_title}", ""])
@@ -2268,21 +2288,18 @@ class MarkdownReportGenerator:
             report.findings, _SECTION_CATEGORIES["architecture"]
         )
         if arch_findings:
-            sections.append(_findings_overview(arch_findings, section_ids))
-            appendices[architecture_title].append(
-                _nest_headings(_section_findings(
-                    arch_findings,
-                    "Finding de arquitetura / redistribuição de namespace:",
-                ))
-            )
+            sections.append(append_findings(
+                architecture_title, arch_findings,
+                "Finding de arquitetura / redistribuição de namespace:",
+            ))
         sections.append("\n" + technical_link(architecture_title))
 
         sections.extend(["", "---", "", f"## {resources_title}", ""])
         sections.append(_namespace_totals_table(bundle))
         sections.append("\n### Comparativo request / limit / uso (snapshot)\n")
         sections.append(_resource_balance_table(bundle))
-        appendices[resources_title].append(_nest_headings(_resource_configuration_suggestions(bundle)))
-        appendices[resources_title].append(_nest_headings(_hpa_configuration_suggestions(bundle)))
+        sections.append(_resource_configuration_suggestions(bundle))
+        sections.append(_hpa_configuration_suggestions(bundle))
         sections.append("\n### Visualizações\n")
         sections.append(render_section_visualizations(visualizations.by_section("namespace_overview")))
         resource_findings = tuple(
@@ -2295,28 +2312,23 @@ class MarkdownReportGenerator:
             )
         )
         if resource_findings:
-            sections.append(_findings_overview(resource_findings, section_ids))
-            appendices[resources_title].append(
-                _nest_headings(_section_findings(
-                    resource_findings,
-                    "Principais achados",
-                ))
-            )
-        sections.append("\n" + technical_link(resources_title))
+            sections.append(append_findings(resources_title, resource_findings, "Principais achados"))
+        if appendices[resources_title]:
+            sections.append("\n" + technical_link(resources_title))
 
         sections.extend(["", "---", "", f"## {observability_title}", ""])
         event_findings = _findings_by_categories(report.findings, _SECTION_CATEGORIES["events"])
-        sections.append(_findings_overview(event_findings, section_ids))
-        appendices[observability_title].append(_events_summary_table(ctx.events))
-        appendices[observability_title].append(
-            _nest_headings(_section_findings(
-                event_findings, "Findings de Events:",
-            ))
-        )
-        sections.append("\n" + technical_link(observability_title))
+        sections.append(_events_summary_table(ctx.events))
+        sections.append(append_findings(observability_title, event_findings, "Findings de Events:"))
+        if appendices[observability_title]:
+            sections.append("\n" + technical_link(observability_title))
 
         sections.extend(["", "---", "", f"## {security_title}", ""])
-        sections.append(technical_link(security_title))
+        if ctx.configmaps:
+            sections.append(_configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)))
+        sections.append(_secrets_table(ctx.secret_references))
+        if appendices[security_title]:
+            sections.append(technical_link(security_title))
 
         sections.extend(["", "{KUBEOPTIX_CERTIFICATE_SECTION}", ""])
 
@@ -2331,14 +2343,6 @@ class MarkdownReportGenerator:
             ctx, self._locale, bundle.generated_at,
             assets_dir=assets_dir, assets_prefix=assets_prefix,
         )
-        inventory_heading = f"#### {certificate_message('Certificate Inventory', self._locale)}"
-        limitations_heading = f"#### {certificate_message('Assessment limitations', self._locale)}"
-        if inventory_heading in certificate:
-            summary, details = certificate.split(inventory_heading, 1)
-            inventory, limitations = details.split(limitations_heading, 1)
-            certificate = summary + limitations_heading + limitations
-            appendices[security_title].append(inventory_heading + inventory)
-
         sections.extend(["", "---", "", "## 9. Apêndices", ""])
         for title, details in appendices.items():
             if not details:
