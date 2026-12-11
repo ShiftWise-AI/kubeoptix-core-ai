@@ -6,7 +6,13 @@ import httpx
 import pytest
 
 from kubeoptix_core_ai.errors import ConfigurationError
+from kubeoptix_core_ai.models.finding import Confidence, Finding, Severity
 from kubeoptix_core_ai.report import i18n
+from kubeoptix_core_ai.report.markdown import (
+    _acceptance_criterion,
+    _action_plan_table,
+    _recommendations_list,
+)
 from kubeoptix_core_ai.visualization.builders import _localize_numeric
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
 
@@ -61,6 +67,121 @@ def test_visualization_dataset_is_localized_before_rendering() -> None:
     assert localized.x_axis_label == "Risorsa"
     assert localized.y_axis_label == "Quantità"
     assert localized.series[0].name == "Valori"
+
+
+@pytest.mark.parametrize(
+    ("locale", "recommendation", "probe_criterion", "fallback_criterion"),
+    [
+        ("en-US", "Add a livenessProbe", "Probes respond OK", "Validate in a non-production environment"),
+        ("es-ES", "Añadir una livenessProbe", "Las probes responden correctamente", "Validar en un entorno no productivo"),
+        ("it-IT", "Aggiungere una livenessProbe", "Le probe rispondono correttamente", "Verificare in un ambiente non di produzione"),
+    ],
+)
+def test_action_plan_and_recommendations_are_translated(
+    locale: str, recommendation: str, probe_criterion: str, fallback_criterion: str
+) -> None:
+    probe = Finding(
+        id="PROBE-1", category="PROBE", severity=Severity.HIGH,
+        confidence=Confidence.HIGH, namespace="test", analysis="test",
+        recommendation="Adicionar livenessProbe para detectar deadlocks.",
+    )
+    other = probe.model_copy(update={
+        "id": "OTHER-1", "category": "OTHER",
+        "recommendation": "Avaliar aumento de réplicas ou HPA para cargas que exigem HA.",
+    })
+    findings = (probe, other)
+    plan = i18n.translate_report(_action_plan_table(findings, {}), locale)
+    recommendations = i18n.translate_report(_recommendations_list(findings, {}), locale)
+
+    assert recommendation in plan and recommendation in recommendations
+    assert probe_criterion in plan
+    assert fallback_criterion in plan
+    assert "Adicionar livenessProbe" not in plan
+    assert "Validar em ambiente não produtivo" not in plan
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+@pytest.mark.parametrize(
+    "category", ["MEM", "PROBE", "CPU", "RES", "SCHED", "WNODE", "REPLICA", "EVENT", "OPER", "MLSTAT", "OTHER"]
+)
+def test_action_plan_acceptance_criteria_cover_all_categories(
+    locale: str, category: str
+) -> None:
+    finding = Finding(
+        id="TEST-1", category=category, severity=Severity.HIGH,
+        confidence=Confidence.HIGH, namespace="test", analysis="test",
+    )
+    criterion = _acceptance_criterion(finding)
+    translated = i18n.translate_report(criterion, locale)
+    assert translated != criterion
+    if category in ("SCHED", "WNODE", "REPLICA"):
+        assert "`oc get pods -o wide`" in translated
+    if category == "EVENT":
+        assert "`oc get events`" in translated
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+def test_dynamic_findings_preserve_technical_values(locale: str) -> None:
+    text = (
+        "O container `Memória` não define livenessProbe.\n"
+        "Container `Memória` monta volume `Recurso` em `/config/Memória`.\n"
+        "K-Means (k=3) agrupou os 9 workloads do namespace em perfis numéricos: cluster 0: 9.\n"
+        "Adicionar livenessProbe para detectar deadlocks.\n"
+        "https://example.test/Memória/Recurso\n"
+        "```yaml\nname: Memória\npath: /Recurso\n"
+        "O container `Memória` não define livenessProbe.\n```\n"
+        "`oc get pods -o wide`"
+    )
+    result = i18n.translate_report(text, locale)
+    assert result.count("não define") == 1
+    assert "monta volume" not in result
+    assert "agrupou os" not in result
+    assert "`Memória`" in result
+    assert "`Recurso`" in result
+    assert "`/config/Memória`" in result
+    assert "https://example.test/Memória/Recurso" in result
+    assert (
+        "```yaml\nname: Memória\npath: /Recurso\n"
+        "O container `Memória` não define livenessProbe.\n```"
+    ) in result
+    assert "`oc get pods -o wide`" in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en-US", "`selector=all collected nodes, nodes=12`"),
+        ("es-ES", "`selector=todos los nodos recopilados, nodos=12`"),
+        ("it-IT", "`selector=tutti i nodi raccolti, nodi=12`"),
+    ],
+)
+def test_generated_scheduling_pool_description_is_localized(locale: str, expected: str) -> None:
+    assert i18n.translate_report("`selector=todos os nós coletados, nós=12`", locale) == expected
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "O certificado digital"),
+        ("es-ES", "El certificado digital"),
+        ("it-IT", "Il certificato digitale"),
+    ],
+)
+def test_certificate_findings_are_localized_without_changing_classifications(
+    locale: str, expected: str
+) -> None:
+    text = (
+        "Digital certificate `secret-a` was classified as HIGH risk, "
+        "with quantum resistance QUANTUM_VULNERABLE. "
+        "The certificate expires within 42 days. "
+        "The certificate includes a signature or public-key mechanism vulnerable to Shor's algorithm."
+    )
+    result = i18n.translate_report(text, locale)
+    assert expected in result
+    assert "`secret-a`" in result
+    assert "HIGH" in result and "QUANTUM_VULNERABLE" in result
+    assert "42" in result
+    assert "The certificate" not in result
 
 
 @pytest.mark.parametrize("language", [None, "", "pt-br", "fr-FR", 123])

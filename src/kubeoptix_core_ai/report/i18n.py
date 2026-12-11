@@ -10,6 +10,11 @@ from collections.abc import Mapping
 import httpx
 
 from kubeoptix_core_ai.errors import ConfigurationError
+from kubeoptix_core_ai.report.i18n_report_messages import (
+    CERTIFICATE_FINDING_MESSAGES,
+    REPORT_MESSAGES,
+    REPORT_PATTERNS,
+)
 
 SYSTEM_SETTINGS_BASE_URL = "http://localhost:8000"
 SYSTEM_SETTINGS_PATH = "/system-settings"
@@ -878,21 +883,96 @@ def babel_language(locale: str) -> str:
     return _BABEL_LANGUAGES[validate_locale(locale)]
 
 
+def _sub_report_text(
+    pattern: str,
+    replacement: str,
+    content: str,
+    *,
+    literal: bool = False,
+    allowed_inline: str | None = None,
+) -> str:
+    if not re.search(pattern, content):
+        return content
+    protected = tuple(
+        re.finditer(r"```[^\n]*\n[\s\S]*?```|`[^`\n]*`|https?://[^\s)>]+", content)
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        for span in protected:
+            if span.start() > match.start():
+                break
+            if span.start() < match.start() and match.end() <= span.end():
+                if allowed_inline is not None and span.group() == f"`{allowed_inline}`":
+                    break
+                return match.group()
+        return replacement if literal else match.expand(replacement)
+
+    return re.sub(pattern, replace, content)
+
+
 def _replace_catalog_entry(content: str, source: str, target: str) -> str:
+    if source not in content:
+        return content
     pattern = re.escape(source)
     if source[0].isalnum():
         pattern = rf"(?<!\w){pattern}"
     if source[-1].isalnum():
         pattern = rf"{pattern}(?!\w)"
-    return re.sub(pattern, lambda _: target, content)
+    allowed_inline = (
+        source if source in ("Não declarado no assessment", "todos os nós coletados") else None
+    )
+    return _sub_report_text(pattern, target, content, literal=True, allowed_inline=allowed_inline)
 
 
 def translate_report(content: str, locale: str) -> str:
     """Translate user-facing report fragments while preserving technical values."""
     locale = validate_locale(locale)
     for pattern, replacement in _PATTERN_TRANSLATIONS[locale]:
-        content = re.sub(pattern, replacement, content)
-    translations = _TRANSLATIONS[locale]
+        content = _sub_report_text(pattern, replacement, content)
+    if locale != "pt-BR":
+        index = ("en-US", "es-ES", "it-IT").index(locale)
+        for pattern, replacements in REPORT_PATTERNS:
+            content = _sub_report_text(pattern, replacements[index], content)
+        pool_descriptions = (
+            r"`selector=all collected nodes, nodes=\1`",
+            r"`selector=todos los nodos recopilados, nodos=\1`",
+            r"`selector=tutti i nodi raccolti, nodi=\1`",
+        )
+        content = _sub_report_text(
+            r"`selector=todos os nós coletados, nós=(\d+)`",
+            pool_descriptions[index],
+            content,
+        )
+    if locale != "en-US":
+        certificate_index = ("pt-BR", "es-ES", "it-IT").index(locale)
+        certificate_patterns = (
+            (
+                r"Digital certificate (`[^`]+`) was classified as ([A-Z_]+) risk, with quantum resistance ([A-Z_]+)\.",
+                (
+                    r"O certificado digital \1 foi classificado com risco \2 e resistência quântica \3.",
+                    r"El certificado digital \1 se clasificó con riesgo \2 y resistencia cuántica \3.",
+                    r"Il certificato digitale \1 è stato classificato con rischio \2 e resistenza quantistica \3.",
+                ),
+            ),
+            (
+                r"The certificate expires within (\d+) days\.",
+                (
+                    r"O certificado expira em até \1 dias.",
+                    r"El certificado caduca en un plazo de \1 días.",
+                    r"Il certificato scade entro \1 giorni.",
+                ),
+            ),
+        )
+        for pattern, replacements in certificate_patterns:
+            content = _sub_report_text(pattern, replacements[certificate_index], content)
+    translations = dict(_TRANSLATIONS[locale])
+    if locale != "pt-BR":
+        translations.update({source: targets[index] for source, targets in REPORT_MESSAGES.items()})
+    if locale != "en-US":
+        translations.update({
+            source: targets[certificate_index]
+            for source, targets in CERTIFICATE_FINDING_MESSAGES.items()
+        })
     for source, target in sorted(translations.items(), key=lambda item: len(item[0]), reverse=True):
         content = _replace_catalog_entry(content, source, target)
     return content
