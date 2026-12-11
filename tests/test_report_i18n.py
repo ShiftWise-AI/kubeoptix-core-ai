@@ -32,6 +32,26 @@ def test_report_catalogs_use_supported_bcp47_locales(
     assert i18n.translate_report("Relatório de Assessment", locale) == expected
 
 
+@pytest.mark.parametrize(
+    ("locale", "no_events", "pod"),
+    [
+        ("en-US", "_No Events were collected", "Analyzed pod"),
+        ("es-ES", "_No se recopilaron Events", "Pod analizado"),
+        ("it-IT", "_Nessun Event raccolto", "Pod analizzato"),
+    ],
+)
+def test_appendix_evidence_and_empty_state_are_localized(
+    locale: str, no_events: str, pod: str,
+) -> None:
+    translated = i18n.translate_report(
+        "_Nenhum Event coletado no dump deste namespace._\nPod analisado: `pod-a`",
+        locale,
+    )
+    assert no_events in translated
+    assert pod in translated
+    assert "`pod-a`" in translated
+
+
 def test_translation_does_not_replace_singular_terms_inside_plurals() -> None:
     translated = i18n.translate_report(
         "**Evidências:** Valores agregados. Referências utilizadas.",
@@ -157,6 +177,18 @@ def test_dynamic_findings_preserve_technical_values(locale: str) -> None:
 )
 def test_generated_scheduling_pool_description_is_localized(locale: str, expected: str) -> None:
     assert i18n.translate_report("`selector=todos os nós coletados, nós=12`", locale) == expected
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en-US", "`selector=env=prd, type=app, nodes=1`"),
+        ("es-ES", "`selector=env=prd, type=app, nodos=1`"),
+        ("it-IT", "`selector=env=prd, type=app, nodi=1`"),
+    ],
+)
+def test_specific_scheduling_pool_is_localized(locale: str, expected: str) -> None:
+    assert i18n.translate_report("`selector=env=prd, type=app, nós=1`", locale) == expected
 
 
 @pytest.mark.parametrize(

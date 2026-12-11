@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import shutil
+import json
+import re
+import subprocess
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import pytest
 import yaml
 
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.report.finding_groups import finding_section_ids
+from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
 from kubeoptix_core_ai.report.markdown import (
     REPORT_FILE_ENCODING,
     REPORT_FILE_LANGUAGE,
+    _REDHAT_TECHNICAL_DOCUMENTATION,
+    _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION,
     MarkdownReportGenerator,
     write_assessment_report,
 )
@@ -94,7 +102,7 @@ def test_resource_configuration_suggestions_use_declared_values_only(
     md = MarkdownReportGenerator().generate(bundle)
 
     start = md.index("### Sugestões de configuração Kubernetes/OpenShift")
-    end = md.index("### Visualizações", start)
+    end = md.index("### HPA (Horizontal Pod Autoscaler)", start)
     suggestions = md[start:end]
 
     assert "| `resources.requests.cpu` | `350m` |" in suggestions
@@ -126,7 +134,7 @@ def test_resource_suggestions_mark_missing_values_without_inventing_them(
 
     md = MarkdownReportGenerator().generate(bundle)
     start = md.index("### Sugestões de configuração Kubernetes/OpenShift")
-    end = md.index("### Visualizações", start)
+    end = md.index("### HPA (Horizontal Pod Autoscaler)", start)
     suggestions = md[start:end]
 
     assert "| `resources.requests.cpu` | `Não declarado no assessment` |" in suggestions
@@ -391,3 +399,125 @@ def test_action_plan_section(analysis_tree: Path, tmp_path: Path) -> None:
 
     section_ids = finding_section_ids(bundle.analysis.findings)
     assert section_ids
+
+
+def _validate_with_pandoc(markdown: str, directory: Path) -> tuple[list[tuple[int, str]], list[str], list[str]]:
+    result = subprocess.run(
+        ["pandoc", "--from=gfm", "--to=json"],
+        input=markdown, check=True, capture_output=True, text=True,
+    )
+    document = json.loads(result.stdout)
+    headers: list[tuple[int, str]] = []
+    header_texts: list[str] = []
+    links: list[str] = []
+    images: list[str] = []
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            kind = value.get("t")
+            content = value.get("c")
+            if kind == "Header":
+                headers.append((content[0], content[1][0]))
+                header_texts.append(json.dumps(content[2], ensure_ascii=False))
+            elif kind in ("Link", "Image"):
+                (links if kind == "Link" else images).append(content[2][0])
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(document)
+    ids = [anchor for _, anchor in headers]
+    assert len(ids) == len(set(ids)), "duplicate identifiers"
+    assert len(header_texts) == len(set(header_texts)), "ambiguous duplicate headings"
+    for link in links:
+        parsed = urlsplit(link)
+        if not parsed.scheme and not parsed.netloc:
+            if parsed.path:
+                assert (directory / unquote(parsed.path)).is_file(), link
+            elif parsed.fragment:
+                assert unquote(parsed.fragment) in ids, link
+    for image in images:
+        parsed = urlsplit(image)
+        if not parsed.scheme and not parsed.netloc:
+            assert (directory / unquote(parsed.path)).is_file(), image
+    return headers, links, images
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_report_navigation_and_assets_match_pandoc(
+    analysis_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is required to validate the GFM renderer")
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    path = write_assessment_report(bundle, tmp_path / locale, inline_images=False, locale=locale)
+    markdown = path.read_text(encoding="utf-8")
+    headers, links, images = _validate_with_pandoc(markdown, path.parent)
+    assert images
+    documentation = _REDHAT_TECHNICAL_DOCUMENTATION + _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION
+    assert {url for _, _, url in documentation}.issubset(links)
+    assert "{REPORT_NAVIGATION}" not in markdown
+    major_ids = {anchor for level, anchor in headers if level == 2}
+    summary = markdown.split("\n## ", 2)[1]
+    fragment_counts = Counter(unquote(anchor) for anchor in re.findall(r"\]\(#([^)]+)\)", summary))
+    assert all(fragment_counts[anchor] >= 1 for anchor in major_ids)
+    appendix = markdown.split("## 9.", 1)[1]
+    appendix_headers = [anchor for level, anchor in headers if level == 3 and anchor.startswith(
+        ("detalhes-técnicos", "technical-details", "detalles-técnicos", "dettagli-tecnici")
+    )]
+    assert len(appendix_headers) == 5
+    for anchor in appendix_headers:
+        assert fragment_counts[anchor] >= 1
+        assert sum(unquote(urlsplit(link).fragment) == anchor for link in links) >= 2
+    appendix_sections = re.split(r"(?m)^### ", appendix)[1:]
+    assert len(appendix_sections) == len(appendix_headers)
+    for appendix_section in appendix_sections:
+        backlink = re.search(r"\]\(#([^)]+)\)", appendix_section)
+        assert backlink and unquote(backlink.group(1)) in major_ids
+    assert "resources.requests.cpu" in markdown.split("## 9.", 1)[1]
+    assert "resources.requests.cpu" not in markdown.split("## 9.", 1)[0]
+
+
+def test_grouped_findings_link_to_their_pandoc_heading(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is required to validate the GFM renderer")
+    deployment = analysis_tree / EXAMPLE_NAMESPACE / "apps" / "backend-acesso-app" / "deployments" / "backend-acesso-app.yaml"
+    other = deployment.parent / "other.yaml"
+    other.write_text(
+        deployment.read_text(encoding="utf-8").replace("backend-acesso-app", "other-app"),
+        encoding="utf-8",
+    )
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
+    assert "(2 workloads" in markdown
+    _validate_with_pandoc(markdown, tmp_path)
+
+
+@pytest.mark.parametrize("markdown", [
+    "# One\n\n[Missing](#absent)\n",
+    "# One\n\n![Missing](missing.png)\n",
+    "# One\n\n[Missing](missing.md)\n",
+    "# Repeated\n\n# Repeated\n",
+])
+def test_pandoc_validation_rejects_broken_references_and_ambiguous_headings(
+    tmp_path: Path, markdown: str,
+) -> None:
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is required to validate the GFM renderer")
+    with pytest.raises(AssertionError):
+        _validate_with_pandoc(markdown, tmp_path)
+
+
+def test_pandoc_validation_handles_accented_headings(tmp_path: Path) -> None:
+    if not shutil.which("pandoc"):
+        pytest.skip("Pandoc is required to validate the GFM renderer")
+    markdown = "## Résumé e / avaliação\n\n[Details](#r%C3%A9sum%C3%A9-e--avalia%C3%A7%C3%A3o)\n"
+    _validate_with_pandoc(markdown, tmp_path)
+    with pytest.raises(AssertionError):
+        _validate_with_pandoc(markdown.replace("--avalia", "-avalia"), tmp_path)

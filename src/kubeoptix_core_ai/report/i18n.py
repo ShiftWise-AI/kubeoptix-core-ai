@@ -943,6 +943,15 @@ def translate_report(content: str, locale: str) -> str:
             pool_descriptions[index],
             content,
         )
+        content = _sub_report_text(
+            r"`(selector=[^`\n]+), nós=(\d+)`",
+            (
+                r"`\1, nodes=\2`",
+                r"`\1, nodos=\2`",
+                r"`\1, nodi=\2`",
+            )[index],
+            content,
+        )
     if locale != "en-US":
         certificate_index = ("pt-BR", "es-ES", "it-IT").index(locale)
         certificate_patterns = (

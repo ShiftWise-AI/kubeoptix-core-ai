@@ -119,21 +119,22 @@ def test_collected_certificate_report_is_localized(
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator(locale).generate(bundle)
     section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    appendix = markdown.split(f"#### {inventory_title}", 1)[1].split("\n### ", 1)[0]
 
     assert section.startswith(title)
-    assert f"#### {inventory_title}" in section
-    assert unknown in section
+    assert f"#### {inventory_title}" not in section
+    assert unknown in appendix
     assert expired in section
-    assert "secrets/Certificates/tls.crt#1" in section
-    assert "secrets/Certificates/tls.crt#2" in section
-    assert "routes/api/certificate#1" in section
-    assert "configmaps/ca/ca.crt#1" in section
-    assert "Certificates (secrets/Certificates/tls.crt#1)" in section
-    assert "AA:BB:CC" not in section
-    assert "ABC123" not in section
-    assert "2020-01-01T00:00:00+00:00" in section
-    assert "QUANTUM_NOT_APPLICABLE" not in section
-    assert "QUANTUM_RESISTANT_COMPONENT" not in section
+    assert "secrets/Certificates/tls.crt#1" in appendix
+    assert "secrets/Certificates/tls.crt#2" in appendix
+    assert "routes/api/certificate#1" in appendix
+    assert "configmaps/ca/ca.crt#1" in appendix
+    assert "Certificates (secrets/Certificates/tls.crt#1)" in appendix
+    assert "AA:BB:CC" not in markdown
+    assert "ABC123" not in markdown
+    assert "2020-01-01T00:00:00+00:00" in appendix
+    assert "QUANTUM_NOT_APPLICABLE" not in markdown
+    assert "QUANTUM_RESISTANT_COMPONENT" not in markdown
     assert "PRIVATE_DATA_MUST_NOT_BE_REPORTED" not in markdown
     if locale != "en-US":
         assert "The certificate is expired." not in section

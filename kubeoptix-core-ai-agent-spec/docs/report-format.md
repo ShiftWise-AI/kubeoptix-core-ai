@@ -2,7 +2,8 @@
 
 ## Objective
 
-Generate a Markdown report in American English for the analyzed namespace.
+Generate a Markdown report for the analyzed namespace in the selected supported
+locale: `pt-BR`, `en-US`, `es-ES`, or `it-IT`.
 
 The reference report should be inspected by the agent to reproduce its organization, tone, tables, and depth.
 
@@ -60,9 +61,22 @@ It is a structural and methodological reference, not a source of data for other 
 
 The structure may be adapted after inspection of the reference report.
 
+## Navigation and technical details
+
+The executive summary links to the generated major sections and their technical
+appendices. Keep findings and action plans readable in the main report; place
+resource inventories, configuration examples, finding evidence, and certificate
+inventory details in domain-specific appendix subsections. Link each subsection
+to its associated main section in both directions. Never include Secret values.
+
+The PDF export uses Pandoc's GFM reader. The report tests validate localized
+heading identifiers, internal links, and local assets using that reader when
+Pandoc is installed. External documentation destinations are checked for
+preservation, not network availability.
+
 ## Writing rules
 
-- Write in English (US).
+- Write in the selected locale.
 - Be technical and objective.
 - Do not use alarmist language.
 - Do not present inferences as facts.

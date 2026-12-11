@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.helpers import (
@@ -47,6 +49,7 @@ from kubeoptix_core_ai.report.finding_groups import (
     finding_section_ids,
     format_grouped_finding,
     group_identical_res_findings,
+    severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
     babel_language,
@@ -814,7 +817,7 @@ def _proposed_namespaces_section(
     return "\n".join(lines)
 
 
-def _render_architecture_text_fallback(bundle: AssessmentBundle) -> str:
+def _render_architecture_text_fallback(bundle: AssessmentBundle, locale: str = "pt-BR") -> str:
     """Fallback textual para arquitetura reversa quando KubeDiagrams não está disponível."""
     svc_by_name = {svc.name: svc for svc in bundle.context.services}
     workloads = sorted(bundle.context.workloads, key=lambda wl: wl.name)
@@ -832,7 +835,8 @@ def _render_architecture_text_fallback(bundle: AssessmentBundle) -> str:
     if bundle.context.routes:
         for route in sorted(bundle.context.routes, key=lambda r: r.name):
             target = route.target_service or "service-indefinido"
-            route_lines.append(f"[Cliente externo] --> Route/{route.name} ({route.host or 'host-indefinido'})")
+            client = translate_report("Cliente externo", locale)
+            route_lines.append(f"[{client}] --> Route/{route.name} ({route.host or 'host-indefinido'})")
             route_lines.append(f"    |")
             route_lines.append(f"    v")
             route_lines.append(f"Service/{target}")
@@ -840,7 +844,7 @@ def _render_architecture_text_fallback(bundle: AssessmentBundle) -> str:
                 for workload_name in workload_by_service[target]:
                     route_lines.append(f"          --> Workload/{workload_name}")
     if not route_lines:
-        route_lines.append("[Cliente externo] --> [Namespace]")
+        route_lines.append(f"[{translate_report('Cliente externo', locale)}] --> [Namespace]")
         for service in sorted(svc_by_name):
             target_names = workload_by_service.get(service, [])
             route_lines.append(f"    |")
@@ -851,7 +855,7 @@ def _render_architecture_text_fallback(bundle: AssessmentBundle) -> str:
 
     lines = [
         "```text",
-        "Fluxo de entrada, Service e dependências internas",
+        translate_report("Fluxo de entrada, Service e dependências internas", locale),
         "",
         *route_lines,
         "```",
@@ -862,6 +866,9 @@ def _render_architecture_text_fallback(bundle: AssessmentBundle) -> str:
 def _namespace_architecture_section(
     bundle: AssessmentBundle,
     diagram_renderer: DiagramRenderer | None,
+    *,
+    locale: str = "pt-BR",
+    include_legend: bool = True,
 ) -> str:
     """Diagrama de arquitetura do namespace (KubeDiagrams quando disponível; fallback textual local)."""
     diagram = build_namespace_architecture_diagram(bundle)
@@ -871,7 +878,7 @@ def _namespace_architecture_section(
         return (
             "> Não foram identificadas relações de comunicação suficientes no "
             "inventário YAML para representar a arquitetura deste namespace.\n\n"
-            f"{_render_architecture_text_fallback(bundle)}\n"
+            f"{_render_architecture_text_fallback(bundle, locale)}\n"
         )
 
     image_path, yaml_sources = _render_architecture_image(
@@ -881,11 +888,11 @@ def _namespace_architecture_section(
         diagram_renderer,
     )
 
-    lines = [_architecture_legend(), ""]
+    lines = [_architecture_legend(), ""] if include_legend else []
     if image_path is None:
         lines.append("### Arquitetura reversa (fallback textual)")
         lines.append("")
-        lines.append(_render_architecture_text_fallback(bundle))
+        lines.append(_render_architecture_text_fallback(bundle, locale))
         lines.append("")
         return "\n".join(lines)
 
@@ -896,7 +903,7 @@ def _namespace_architecture_section(
         manifests=manifests,
         yaml_sources=yaml_sources,
     )
-    lines.append(_render_architecture_text_fallback(bundle))
+    lines.append(_render_architecture_text_fallback(bundle, locale))
     return "\n".join(lines)
 
 
@@ -1318,6 +1325,47 @@ def _section_findings(findings: tuple[Finding, ...], intro: str) -> str:
         parts.append(_format_finding_with_anchor(group))
         parts.append("")
     return "\n".join(parts)
+
+
+def _findings_overview(
+    findings: tuple[Finding, ...], section_ids: dict[str, str],
+) -> str:
+    if not findings:
+        return "_Nenhum finding nesta categoria._\n"
+    parts = ["**Achados e recomendações**", ""]
+    groups = sorted(group_identical_res_findings(findings), key=severity_sort_key)
+    for group in groups[:5]:
+        finding = group[0]
+        link = _finding_link(finding.id, section_ids)
+        parts.append(f"- **{finding.severity.value}** — {finding.analysis}")
+        parts.append(f"  - Ver evidências e detalhes de {link}")
+    if len(groups) > 5:
+        parts.append(f"\nOutros grupos de achados estão nos detalhes técnicos: {len(groups) - 5}.")
+    return "\n".join(parts)
+
+
+def _heading_anchor(title: str) -> str:
+    """Match Pandoc's GFM auto identifiers for the plain report section titles."""
+    return "".join(
+        "-" if char.isspace() else char
+        for char in title.lower()
+        if char.isspace() or char in "-_" or unicodedata.category(char)[0] in "LN"
+    )
+
+
+def _section_link(label: str, title: str) -> str:
+    return f"[{label}](#{quote(_heading_anchor(title))})"
+
+
+def _nest_headings(content: str) -> str:
+    lines = content.splitlines()
+    fenced = False
+    for index, line in enumerate(lines):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and re.match(r"^#{3,5} ", line):
+            lines[index] = "#" + line
+    return "\n".join(lines)
 
 
 def _executive_narrative(
@@ -2075,16 +2123,33 @@ class MarkdownReportGenerator:
         )
         ns = report.namespace
         generated = bundle.generated_at.strftime("%d/%m/%Y %H:%M UTC")
+        inventory_title = "2. Inventário do namespace / aplicações"
+        architecture_title = "3. Arquitetura reversa"
+        resources_title = "4. Recursos de CPU e memória"
+        observability_title = "5. Observabilidade (métricas, logs, monitoramento)"
+        security_title = "6. ConfigMaps e dados sensíveis (secrets, chaves, certificados)"
+        appendices: dict[str, list[str]] = {
+            inventory_title: [
+                f"**Fonte dos dados:** `{bundle.config.workloads_base / ns}`",
+                f"**Worknodes:** `{bundle.config.worknodes_path}`",
+            ],
+            architecture_title: [_architecture_legend()],
+            resources_title: [],
+            observability_title: [],
+            security_title: [],
+        }
+        appendix_ids = {title: str(index) for index, title in enumerate(appendices)}
+
+        def technical_link(title: str) -> str:
+            return f"{{{{TECHNICAL:{appendix_ids[title]}}}}}"
 
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
             f"# Relatório de Assessment — Namespace `{ns}`",
             "",
-            f"**Namespace analisado:** `{ns}`",
-            f"**Fonte dos dados:** `{bundle.config.workloads_base / ns}`",
-            f"**Worknodes:** `{bundle.config.worknodes_path}`",
-            f"**Data de geração:** {generated}",
-            f"**Gerado por:** kubeoptix-core-ai",
+            f"- **Namespace analisado:** `{ns}`",
+            f"- **Data de geração:** {generated}",
+            "- **Gerado por:** kubeoptix-core-ai",
             "",
             "> Este relatório foi produzido exclusivamente a partir dos artefatos "
             "YAML ingeridos pelo agente. Nenhum dado foi inventado; onde a evidência "
@@ -2100,10 +2165,11 @@ class MarkdownReportGenerator:
 
         for line in _executive_narrative(report, bundle):
             sections.append(line)
+        sections.extend(["", "{REPORT_NAVIGATION}"])
         sections.append("")
         sections.append(_workloads_summary_table(ctx.workloads))
 
-        sections.extend(["", "---", "", "## 2. Inventário do namespace / aplicações", ""])
+        sections.extend(["", "---", "", f"## {inventory_title}", ""])
         sections.append(
             f"- **Workloads analisados:** {report.workloads_analyzed}\n"
             f"- **Worknodes considerados:** {report.worknodes_considered}\n"
@@ -2113,8 +2179,9 @@ class MarkdownReportGenerator:
             f"- **Erros de parsing:** {len(diag.parse_errors)}\n"
             f"- **Camada ML local:** {'ativada' if report.ml_enabled else 'desativada'}"
         )
-        sections.extend(["", "---", "", "### Fontes de dados", ""])
-        sections.append(
+        inventory_details = appendices[inventory_title]
+        inventory_details.extend(["", "#### Fontes de dados", ""])
+        inventory_details.append(
             "Tipos de artefato considerados nesta execução:\n\n"
             "- Workloads: Deployment, StatefulSet, DaemonSet, DeploymentConfig, "
             "Job, CronJob, ReplicationController (`apps/{app}/` e `resources/`)\n"
@@ -2140,50 +2207,54 @@ class MarkdownReportGenerator:
             "por nome), NetworkPolicies, séries temporais."
         )
         if diag.processed_files:
-            sections.append("\nArquivos processados (amostra):\n")
+            inventory_details.append("\nArquivos processados (amostra):\n")
             base = bundle.config.workloads_base
             for path in diag.processed_files[:20]:
-                sections.append(f"- `{_relative_path(path, base)}`")
+                inventory_details.append(f"- `{_relative_path(path, base)}`")
             if len(diag.processed_files) > 20:
-                sections.append(f"- _… e mais {len(diag.processed_files) - 20} arquivo(s)_")
+                inventory_details.append(f"- _… e mais {len(diag.processed_files) - 20} arquivo(s)_")
 
         if ctx.services:
-            sections.append("\n### Services\n")
-            sections.append(_services_table(ctx.services))
+            inventory_details.append("\n#### Services\n")
+            inventory_details.append(_services_table(ctx.services))
         if ctx.routes:
-            sections.append("\n### Routes (exposição externa)\n")
-            sections.append(_routes_table(ctx.routes))
+            inventory_details.append("\n#### Routes (exposição externa)\n")
+            inventory_details.append(_routes_table(ctx.routes))
         if ctx.configmaps:
-            sections.append("\n### ConfigMaps\n")
-            sections.append(
+            appendices[security_title].append("\n#### ConfigMaps\n")
+            appendices[security_title].append(
                 _configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads))
             )
-        sections.append("\n### Secrets referenciados\n")
-        sections.append(_secrets_table(ctx.secret_references))
+        appendices[security_title].append("\n#### Secrets referenciados\n")
+        appendices[security_title].append(_secrets_table(ctx.secret_references))
         if ctx.pod_logs:
-            sections.append("\n### Logs de pods (amostra)\n")
-            sections.append(_pod_logs_table(ctx.pod_logs))
+            inventory_details.append("\n#### Logs de pods (amostra)\n")
+            inventory_details.append(_pod_logs_table(ctx.pod_logs))
 
         inventory_findings = _findings_by_categories(
             report.findings, _SECTION_CATEGORIES["inventory"]
         )
         if inventory_findings:
-            sections.append(
-                _section_findings(inventory_findings, "Findings de inventário / observabilidade:")
+            sections.append(_findings_overview(inventory_findings, section_ids))
+            inventory_details.append(
+                _nest_headings(_section_findings(inventory_findings, "Findings de inventário / observabilidade:"))
             )
 
         sections.append("\n### Workloads consolidados\n")
         sections.append(_workload_kinds_summary(ctx.workloads))
-        sections.append("\n### Detalhamento por workload\n")
-        sections.append(_workloads_table(ctx.workloads))
-        sections.append("\n### Placement observado\n")
-        sections.append(_placement_table(ctx.workloads, ctx.nodes))
+        inventory_details.append("\n#### Detalhamento por workload\n")
+        inventory_details.append(_workloads_table(ctx.workloads))
+        inventory_details.append("\n#### Placement observado\n")
+        inventory_details.append(_placement_table(ctx.workloads, ctx.nodes))
+        sections.append("\n" + technical_link(inventory_title))
 
-        sections.extend(["", "---", "", "## 3. Arquitetura reversa", ""])
+        sections.extend(["", "---", "", f"## {architecture_title}", ""])
         sections.append(
             _namespace_architecture_section(
                 bundle,
                 renderers.diagram if renderers is not None else None,
+                locale=self._locale,
+                include_legend=False,
             )
         )
         redistribution = _proposed_namespaces_section(
@@ -2197,19 +2268,21 @@ class MarkdownReportGenerator:
             report.findings, _SECTION_CATEGORIES["architecture"]
         )
         if arch_findings:
-            sections.append(
-                _section_findings(
+            sections.append(_findings_overview(arch_findings, section_ids))
+            appendices[architecture_title].append(
+                _nest_headings(_section_findings(
                     arch_findings,
                     "Finding de arquitetura / redistribuição de namespace:",
-                )
+                ))
             )
+        sections.append("\n" + technical_link(architecture_title))
 
-        sections.extend(["", "---", "", "## 4. Recursos de CPU e memória", ""])
+        sections.extend(["", "---", "", f"## {resources_title}", ""])
         sections.append(_namespace_totals_table(bundle))
         sections.append("\n### Comparativo request / limit / uso (snapshot)\n")
         sections.append(_resource_balance_table(bundle))
-        sections.append(_resource_configuration_suggestions(bundle))
-        sections.append(_hpa_configuration_suggestions(bundle))
+        appendices[resources_title].append(_nest_headings(_resource_configuration_suggestions(bundle)))
+        appendices[resources_title].append(_nest_headings(_hpa_configuration_suggestions(bundle)))
         sections.append("\n### Visualizações\n")
         sections.append(render_section_visualizations(visualizations.by_section("namespace_overview")))
         resource_findings = tuple(
@@ -2222,54 +2295,90 @@ class MarkdownReportGenerator:
             )
         )
         if resource_findings:
-            sections.append(
-                _section_findings(
+            sections.append(_findings_overview(resource_findings, section_ids))
+            appendices[resources_title].append(
+                _nest_headings(_section_findings(
                     resource_findings,
                     "Principais achados",
-                )
+                ))
             )
+        sections.append("\n" + technical_link(resources_title))
 
-        sections.extend(["", "---", "", "## 5. Observabilidade (métricas, logs, monitoramento)", ""])
-        sections.append(_events_summary_table(ctx.events))
-        sections.append(
-            _section_findings(
-                _findings_by_categories(report.findings, _SECTION_CATEGORIES["events"]),
-                "Findings de Events:",
-            )
+        sections.extend(["", "---", "", f"## {observability_title}", ""])
+        event_findings = _findings_by_categories(report.findings, _SECTION_CATEGORIES["events"])
+        sections.append(_findings_overview(event_findings, section_ids))
+        appendices[observability_title].append(_events_summary_table(ctx.events))
+        appendices[observability_title].append(
+            _nest_headings(_section_findings(
+                event_findings, "Findings de Events:",
+            ))
         )
-        sections.append(
-            _section_findings(
-                _findings_by_categories(report.findings, _SECTION_CATEGORIES["inventory"]),
-                "Findings de observabilidade e logs:",
-            )
-        )
+        sections.append("\n" + technical_link(observability_title))
 
-        sections.extend(["", "---", "", "## 6. ConfigMaps e dados sensíveis (secrets, chaves, certificados)", ""])
-        if ctx.configmaps:
-            sections.append(_configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)))
-        sections.append(_secrets_table(ctx.secret_references))
+        sections.extend(["", "---", "", f"## {security_title}", ""])
+        sections.append(technical_link(security_title))
 
-        sections.extend(["", "---", "", "{KUBEOPTIX_CERTIFICATE_SECTION}", ""])
+        sections.extend(["", "{KUBEOPTIX_CERTIFICATE_SECTION}", ""])
 
         sections.extend(["", "---", "", "## 7. Plano de ação", ""])
         sections.append("### Plano de ação\n")
         sections.append(_action_plan_table(report.findings, section_ids))
-        sections.append("\n### Lista consolidada\n")
-        sections.append(_recommendations_list(report.findings, section_ids))
 
         sections.extend(["", "---", "", "## 8. Referências utilizadas", ""])
         sections.append(_references_section())
 
-        return _prepare_report_content(
-            translate_report("\n".join(sections) + "\n", self._locale)
-            .replace(
-                "{KUBEOPTIX_CERTIFICATE_SECTION}",
-                _certificate_assessment_section(
-                    ctx, self._locale, bundle.generated_at,
-                    assets_dir=assets_dir, assets_prefix=assets_prefix,
+        certificate = _certificate_assessment_section(
+            ctx, self._locale, bundle.generated_at,
+            assets_dir=assets_dir, assets_prefix=assets_prefix,
+        )
+        inventory_heading = f"#### {certificate_message('Certificate Inventory', self._locale)}"
+        limitations_heading = f"#### {certificate_message('Assessment limitations', self._locale)}"
+        if inventory_heading in certificate:
+            summary, details = certificate.split(inventory_heading, 1)
+            inventory, limitations = details.split(limitations_heading, 1)
+            certificate = summary + limitations_heading + limitations
+            appendices[security_title].append(inventory_heading + inventory)
+
+        sections.extend(["", "---", "", "## 9. Apêndices", ""])
+        for title, details in appendices.items():
+            if not details:
+                continue
+            sections.extend([
+                f"### Detalhes técnicos — {title}", "",
+                f"{{{{BACK:{appendix_ids[title]}}}}}", "", *details, "",
+            ])
+
+        content = translate_report("\n".join(sections) + "\n", self._locale)
+        content = content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
+        for title, details in appendices.items():
+            if not details:
+                continue
+            localized_title = translate_report(title, self._locale)
+            appendix_title = translate_report(f"Detalhes técnicos — {title}", self._locale)
+            content = content.replace(
+                technical_link(title),
+                _section_link(
+                    f"{translate_report('Ver detalhes técnicos de', self._locale)} {localized_title}",
+                    appendix_title,
+                ),
+            ).replace(
+                f"{{{{BACK:{appendix_ids[title]}}}}}",
+                _section_link(
+                    f"{translate_report('Voltar para', self._locale)} {localized_title}",
+                    localized_title,
                 ),
             )
-        )
+
+        major_titles = re.findall(r"^## (.+)$", content, re.MULTILINE)
+        navigation = [f"### {translate_report('Navegação do relatório', self._locale)}", ""]
+        navigation.extend(f"- {_section_link(title, title)}" for title in major_titles)
+        for title, details in appendices.items():
+            if details:
+                localized_title = translate_report(title, self._locale)
+                appendix_title = translate_report(f"Detalhes técnicos — {title}", self._locale)
+                navigation.append(f"  - {_section_link(appendix_title, appendix_title)}")
+        content = content.replace("{REPORT_NAVIGATION}", "\n".join(navigation))
+        return _prepare_report_content(content)
 
 
 def write_assessment_report(
