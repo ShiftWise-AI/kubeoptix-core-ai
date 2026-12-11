@@ -54,6 +54,9 @@ replaces fields in an existing settings record. Once configured, retry the analy
 
 ### Certificate metadata
 
+For the Harvester collection contract, see
+[Harvester certificate collection instructions](./harvester-certificados.md).
+
 The assessment recursively reads the harvester's OpenSSL metadata files from
 `<KUBEOPTIX_METADATA_DIR>/<namespace>/resources/certificates/**/*.txt`, including
 `run-*/<kind>/<name>/<key>-<index>.txt`. Existing Secret YAML inputs remain
