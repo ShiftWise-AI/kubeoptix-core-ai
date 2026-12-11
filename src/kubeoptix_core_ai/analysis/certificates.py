@@ -326,7 +326,8 @@ def calculate_certificate_scores(
         confidence = "MEDIUM"
     else:
         confidence = "HIGH"
-    return conventional, quantum, lifecycle_score, hygiene, overall, round(data_completeness, 2), confidence, tuple(rules)
+    data_completeness = min(1.0, round(data_completeness, 2))
+    return conventional, quantum, lifecycle_score, hygiene, overall, data_completeness, confidence, tuple(rules)
 
 
 def assess_certificate(certificate: CertificateSpec, now: datetime | None = None) -> CertificateAssessment:

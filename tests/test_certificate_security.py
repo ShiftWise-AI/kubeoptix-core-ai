@@ -289,6 +289,7 @@ def test_risk_scores_are_explainable_and_normalized() -> None:
     assert 0 <= weak.quantum_risk_score <= 100
     assert 0 <= weak.lifecycle_risk_score <= 100
     assert 0 <= weak.overall_certificate_risk_score <= 100
+    assert 0 <= weak.data_completeness <= 1
     assert weak.scoring_rules
     assert weak.risk == CertificateRisk.CRITICAL
 
