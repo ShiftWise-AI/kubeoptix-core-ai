@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import base64
+import re
+import shutil
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 
 import yaml
 import pytest
+from PIL import Image, ImageColor
 
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
@@ -34,6 +39,7 @@ from kubeoptix_core_ai.parsers.certificate import (
 from kubeoptix_core_ai.report.markdown import (
     MarkdownReportGenerator,
     _certificate_assessment_section,
+    write_assessment_pdf,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard
@@ -104,6 +110,64 @@ def test_recursive_certificate_ingestion_and_progress(collected_certificates) ->
     assert any(c.source.resource_kind == "ConfigMap" for c in bundle.certificates)
 
 
+def test_platform_ca_metadata_is_retained_but_not_assessed(
+    collected_certificates: AnalyzerConfig,
+) -> None:
+    root = collected_certificates.namespace_path("test-ns")
+    for name in ("openshift-service-ca.crt", "kube-root-ca.crt"):
+        path = root / "resources" / "certificates" / "run-a" / "configmaps" / name / "ca.crt-1.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"namespace=test-ns\nresource=configmaps/{name}\nkey=ca.crt\n"
+            "certificate_index=1\nsubject=CN=platform\n"
+            "notAfter=Jan  1 00:00:00 2020 GMT\n",
+            encoding="utf-8",
+        )
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    assert len(bundle.context.certificates) == 6
+    assert len(bundle.context.assessment_certificates) == 4
+    findings = [finding for finding in bundle.analysis.findings if finding.category == "CERT"]
+    assert len(findings) == 4
+    assert all(finding.sources[0].resource_name not in {
+        "openshift-service-ca.crt", "kube-root-ca.crt",
+    } for finding in findings)
+    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    assert "**Certificates identified:** 4" in section
+    assert "excluded from this assessment" in section
+    assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
+    assert "configmaps/kube-root-ca.crt/ca.crt#1" not in section
+    assert "configmaps/openshift-service-ca.crt" in markdown.split("## 9.", 1)[1]
+
+
+@pytest.mark.parametrize(
+    ("locale", "message"),
+    [
+        ("pt-BR", "Nenhum certificado permanece no escopo"),
+        ("en-US", "No certificates remain in scope"),
+        ("es-ES", "No quedan certificados en el alcance"),
+        ("it-IT", "Nessun certificato rimane nell'ambito"),
+    ],
+)
+def test_only_platform_certificates_report_exclusion(
+    collected_certificates: AnalyzerConfig, locale: str, message: str,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    source = DataSourceRef(
+        file_path="platform.yaml", resource_kind="ConfigMap",
+        resource_name="openshift-service-ca.crt", namespace="test-ns",
+    )
+    platform = bundle.context.certificates[0].model_copy(update={"source": source})
+    context = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"certificates": (platform,)}),
+        nodes=bundle.context.nodes,
+    )
+    section = _certificate_assessment_section(context, locale, bundle.generated_at)
+    assert message in section
+    assert "openshift-service-ca.crt" in section
+    assert "| Certificate |" not in section
+
+
 @pytest.mark.parametrize(
     ("locale", "title", "inventory_title", "unknown", "expired"),
     [
@@ -119,7 +183,6 @@ def test_collected_certificate_report_is_localized(
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator(locale).generate(bundle)
     section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
-
     assert section.startswith(title)
     assert f"#### {inventory_title}" in section
     assert unknown in section
@@ -129,11 +192,11 @@ def test_collected_certificate_report_is_localized(
     assert "routes/api/certificate#1" in section
     assert "configmaps/ca/ca.crt#1" in section
     assert "Certificates (secrets/Certificates/tls.crt#1)" in section
-    assert "AA:BB:CC" not in section
-    assert "ABC123" not in section
+    assert "AA:BB:CC" not in markdown
+    assert "ABC123" not in markdown
     assert "2020-01-01T00:00:00+00:00" in section
-    assert "QUANTUM_NOT_APPLICABLE" not in section
-    assert "QUANTUM_RESISTANT_COMPONENT" not in section
+    assert "QUANTUM_NOT_APPLICABLE" not in markdown
+    assert "QUANTUM_RESISTANT_COMPONENT" not in markdown
     assert "PRIVATE_DATA_MUST_NOT_BE_REPORTED" not in markdown
     if locale != "en-US":
         assert "The certificate is expired." not in section
@@ -149,6 +212,55 @@ def test_collected_certificate_report_is_localized(
     assert "resources/certificates/" in empty
     if locale != "en-US":
         assert "No digital certificate metadata" not in empty
+
+
+@pytest.mark.parametrize(
+    ("status", "color", "label"),
+    [
+        (QuantumResistance.QUANTUM_SAFE, "#20a15a", "Quantum safe"),
+        (QuantumResistance.QUANTUM_HYBRID, "#2775cf", "Hybrid"),
+        (QuantumResistance.QUANTUM_VULNERABLE, "#d62727", "Quantum vulnerable"),
+        (QuantumResistance.QUANTUM_LEGACY, "#c07116", "Legacy"),
+        (QuantumResistance.QUANTUM_UNKNOWN, "#818181", "Unknown"),
+        (QuantumResistance.QUANTUM_NOT_APPLICABLE, "#818181", "Unknown"),
+    ],
+)
+def test_certificate_table_status_uses_dashboard_color(
+    collected_certificates: AnalyzerConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    status: QuantumResistance,
+    color: str,
+    label: str,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    certificate = bundle.context.certificates[0]
+    assessment = assess_certificate(certificate, now=bundle.generated_at).model_copy(
+        update={"quantum_resistance": status},
+    )
+    monkeypatch.setattr(
+        "kubeoptix_core_ai.report.markdown.assess_certificate",
+        lambda certificate, *, now: assessment,
+    )
+    section = _certificate_assessment_section(bundle.context, "en-US", bundle.generated_at)
+    match = re.search(
+        rf"!\[{re.escape(label)}\]\(data:image/png;base64,([A-Za-z0-9+/=]+)\) {re.escape(label)}",
+        section,
+    )
+    assert match
+    with Image.open(BytesIO(base64.b64decode(match.group(1)))) as icon:
+        assert icon.size == (16, 9)
+        assert icon.getpixel((0, 0)) == (255, 255, 255)
+        assert icon.getpixel((8, 4)) == ImageColor.getrgb(color)
+
+
+def test_certificate_status_icons_export_to_pdf(
+    collected_certificates: AnalyzerConfig, tmp_path: Path,
+) -> None:
+    if not shutil.which("pandoc") or not shutil.which("xelatex"):
+        pytest.skip("Pandoc and XeLaTeX are required for PDF export")
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    pdf = write_assessment_pdf(bundle, tmp_path / "report", locale="en-US")
+    assert pdf.read_bytes().startswith(b"%PDF-")
 
 
 def test_collector_sha256_fingerprint_key_is_case_insensitive(tmp_path: Path) -> None:
@@ -295,10 +407,28 @@ def test_certificate_dashboard_image_and_inventory(
     assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
     assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
-    assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até | Dias restantes |" in section
+    assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até |" in section
+    assert "| Certificado | Dias restantes | Estado do ciclo de vida | Classificação quântica |" in section
     assert "Chave pública: Desconhecido; Assinatura: Desconhecido" in section
     assert "Impressão digital" not in section
     assert "Número de série" not in section
+
+
+def test_certificate_icons_use_footer_references_in_generated_report(
+    collected_certificates: AnalyzerConfig, tmp_path: Path,
+) -> None:
+    from tests.test_report_markdown import _validate_with_pandoc
+
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    definitions = re.findall(r"(?m)^\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+$", markdown)
+    assert definitions
+    body = markdown.split(definitions[0], 1)[0]
+    assert "data:image/png;base64," not in body
+    assert re.search(r"!\[[^]]+\]\[fig-image", body)
+    assert all(not line or line in definitions for line in markdown[len(body):].splitlines())
+    if shutil.which("pandoc"):
+        _validate_with_pandoc(markdown, tmp_path)
 
 
 def test_certificate_inventory_distinguishes_algorithm_components(

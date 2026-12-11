@@ -8,13 +8,14 @@ from pathlib import Path
 
 EXPECTED_SECTIONS: tuple[tuple[str, str], ...] = (
     ("## 1. Sumário executivo", "sumário executivo"),
-    ("## 2. Inventário do namespace / aplicações", "inventário do namespace"),
-    ("## 3. Arquitetura reversa", "arquitetura reversa"),
-    ("## 4. Recursos de CPU e memória", "recursos de CPU e memória"),
-    ("## 5. Observabilidade (métricas, logs, monitoramento)", "observabilidade"),
+    ("## 2. Plano de ação", "plano de ação"),
+    ("## 3. Arquitetura reversa e redistribuição", "arquitetura reversa"),
+    ("## 4. Inventário de namespaces e workloads", "inventário do namespace"),
+    ("## 5. Recursos de CPU e memória", "recursos de CPU e memória"),
     ("## 6. ConfigMaps e dados sensíveis (secrets, chaves, certificados)", "configmaps e dados sensíveis"),
-    ("## 7. Plano de ação", "plano de ação"),
+    ("## 7. Observabilidade (métricas, logs, monitoramento)", "observabilidade"),
     ("## 8. Referências utilizadas", "referências utilizadas"),
+    ("## 9. Apêndices", "apêndices"),
 )
 
 
@@ -39,7 +40,7 @@ def benchmark_report_structure(generated_path: Path, reference_path: Path) -> di
             missing.append(label)
 
     architecture_ok = (
-        "## 3. Arquitetura reversa" in generated
+        "## 3. Arquitetura reversa e redistribuição" in generated
         and (
             "Arquitetura reversa (fallback textual)" in generated
             or "Fluxo de entrada, Service e dependências internas" in generated

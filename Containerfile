@@ -16,7 +16,7 @@ ENV KUBEOPTIX_UID=1001 \
     KUBEOPTIX_API_PORT=8000 \
     KUBEOPTIX_METADATA_DIR=/app/data/assessment \
     KUBEOPTIX_OUTPUT_DIR=/app/data/reports \
-    MPLCONFIGDIR=/tmp/matplotlib
+    RESVG_SKIP_SYSTEM_FONTS=false
 
 ENV PATH=/app/.venv/bin:$PATH
 
@@ -25,6 +25,8 @@ RUN dnf update -y \
     python3 \
     python3-pip \
     graphviz \
+    dejavu-sans-fonts \
+    dejavu-sans-mono-fonts \
     && dnf clean all \
     && groupadd -g "$KUBEOPTIX_UID" kubeoptix \
     && useradd -u "$KUBEOPTIX_UID" -g kubeoptix -m -s /bin/bash kubeoptix \

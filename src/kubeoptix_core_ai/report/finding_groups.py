@@ -88,10 +88,10 @@ def _group_unit(findings: Sequence[Finding]) -> str:
 def _group_title(findings: Sequence[Finding]) -> str:
     primary = findings[0]
     if len(findings) == 1:
-        return f"### {primary.id} — [{primary.category}]"
+        return f"### {primary.id}"
     label = _group_id_label(findings)
     return (
-        f"### {primary.id} — [{primary.category}] "
+        f"### {primary.id}\n\n[{primary.category}] "
         f"({len(findings)} {_group_unit(findings)}; {label})"
     )
 
@@ -135,7 +135,7 @@ def _format_grouped_evidence(findings: Sequence[Finding]) -> str:
         )
         for finding in findings
     ]
-    header = "| Workload | Container | Evidência |\n| --- | --- | --- |"
+    header = "| Workload | Container | Evidência |\n| :--- | :--- | :--- |"
     body = "\n".join(
         f"| {workload} | {container} | {evidence} |"
         for workload, container, evidence in rows
@@ -169,7 +169,7 @@ def _format_grouped_ml_table(findings: Sequence[Finding]) -> str:
         )
         for finding in findings
     ]
-    header = "| ID | Workload | Evidência |\n| --- | --- | --- |"
+    header = "| ID | Workload | Evidência |\n| :--- | :--- | :--- |"
     body = "\n".join(f"| `{fid}` | {workload} | {evidence} |" for fid, workload, evidence in rows)
     return f"{header}\n{body}"
 

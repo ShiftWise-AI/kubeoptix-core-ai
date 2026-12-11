@@ -327,11 +327,11 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
         return None
 
     request_points = tuple(
-        ChartPoint(label=label, value=val, unit="", provenance=(prov,))
+        ChartPoint(label=label, value=val, unit="m" if label == "CPU" else "Mi", provenance=(prov,))
         for label, val, prov in zip(labels, request_vals, provenance)
     )
     capacity_points = tuple(
-        ChartPoint(label=label, value=val, unit="", provenance=(prov,))
+        ChartPoint(label=label, value=val, unit="m" if label == "CPU" else "Mi", provenance=(prov,))
         for label, val, prov in zip(labels, capacity_vals, provenance)
     )
 

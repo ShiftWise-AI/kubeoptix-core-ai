@@ -19,6 +19,37 @@ _HTML_IMG_RE = re.compile(
 )
 
 
+class ImageReferenceCollector:
+    """Collect PNG data URIs for Markdown reference definitions at EOF."""
+
+    def __init__(self) -> None:
+        self._images: dict[str, str] = {}
+
+    def add(self, figure_id: str, alt: str, png: bytes) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", figure_id):
+            raise ValueError(f"Invalid image reference identifier: {figure_id!r}")
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Image must be PNG data")
+        if "\n" in alt or "\r" in alt:
+            raise ValueError("Image alt text must be a single line")
+        key = figure_id.lower()
+        uri = "data:image/png;base64," + base64.standard_b64encode(png).decode("ascii")
+        if key in self._images and self._images[key] != uri:
+            raise ValueError(f"Image reference already used: {figure_id!r}")
+        self._images[key] = uri
+        escaped_alt = alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+        return f"![{escaped_alt}][{key}]"
+
+    def append_to(self, content: str) -> str:
+        if not self._images:
+            return content
+        for key in self._images:
+            if re.search(rf"(?im)^ {{0,3}}\[{re.escape(key)}\]:", content):
+                raise ValueError(f"Markdown reference already defined: {key!r}")
+        definitions = "\n".join(f"[{key}]: {uri}" for key, uri in self._images.items())
+        return f"{content.rstrip()}\n\n{definitions}\n"
+
+
 def _normalize_image_path(image_relpath: str) -> str:
     path = image_relpath
     if not path.startswith(("./", "../", "http://", "https://", "data:")):
@@ -38,35 +69,53 @@ def _markdown_architecture_image(title: str, image_relpath: str) -> str:
     return f"![{alt}]({path}){{ width=100% }}"
 
 
-def embed_markdown_images(content: str, *, markdown_dir: Path) -> str:
-    """Substitui referências PNG locais por data URIs embutidas no Markdown."""
+def embed_markdown_images(content: str, *, markdown_dir: Path | None) -> str:
+    """Collect inline and local PNG images as reference definitions at EOF."""
+    collector = ImageReferenceCollector()
+    existing = {
+        match.lower() for match in re.findall(r"(?m)^ {0,3}\[([^\]]+)\]:", content)
+    }
+    references: dict[str, str] = {}
+    aliases = {
+        "namespace_architecture": "fig-arch",
+        "ns_requests_allocatable": "fig-capacity",
+        "qos_distribution": "fig-qos",
+    }
 
-    def _encode(ref: str) -> str | None:
-        if ref.startswith(("http://", "https://", "data:")):
+    def replace(ref: str, alt: str) -> str | None:
+        if ref.startswith("data:image/png;base64,"):
+            png = base64.b64decode(ref.removeprefix("data:image/png;base64,"), validate=True)
+            candidate = "fig-image"
+        elif ref.startswith(("http://", "https://", "data:")) or markdown_dir is None:
             return None
-        normalized = ref.removeprefix("./")
-        image_path = (markdown_dir / normalized).resolve()
-        if not image_path.is_file():
-            return None
-        encoded = base64.standard_b64encode(image_path.read_bytes()).decode("ascii")
-        return f"data:image/png;base64,{encoded}"
+        else:
+            image_path = (markdown_dir / ref.removeprefix("./")).resolve()
+            if not image_path.is_file():
+                return None
+            png = image_path.read_bytes()
+            candidate = aliases.get(image_path.stem, "fig-" + re.sub(r"[^a-z0-9.-]+", "-", image_path.stem.lower()).strip("-"))
+        if ref not in references:
+            figure_id = candidate
+            suffix = 2
+            while figure_id in existing:
+                figure_id = f"{candidate}-{suffix}"
+                suffix += 1
+            references[ref] = figure_id
+            existing.add(figure_id)
+        return collector.add(references[ref], alt, png)
 
-    def _replace_md(match: re.Match[str]) -> str:
-        alt, ref = match.group(1), match.group(2).strip()
-        data_uri = _encode(ref)
-        if data_uri is None:
-            return match.group(0)
-        return f"![{alt}]({data_uri})"
+    def replace_md(match: re.Match[str]) -> str:
+        return replace(match.group(2).strip(), match.group(1)) or match.group(0)
 
-    def _replace_html(match: re.Match[str]) -> str:
-        prefix, ref, suffix = match.group(1), match.group(2).strip(), match.group(3)
-        data_uri = _encode(ref)
-        if data_uri is None:
-            return match.group(0)
-        return f"{prefix}{data_uri}{suffix}"
+    def replace_html(match: re.Match[str]) -> str:
+        alt_match = re.search(r'\balt="([^"]*)"', match.group(0), re.IGNORECASE)
+        alt = alt_match.group(1) if alt_match else ""
+        return replace(match.group(2).strip(), alt) or match.group(0)
 
-    embedded = _MD_IMAGE_RE.sub(_replace_md, content)
-    return _HTML_IMG_RE.sub(_replace_html, embedded)
+    parts = re.split(r"(```[^\n]*\n[\s\S]*?```|`[^`\n]*`)", content)
+    for index in range(0, len(parts), 2):
+        parts[index] = _HTML_IMG_RE.sub(replace_html, _MD_IMAGE_RE.sub(replace_md, parts[index]))
+    return collector.append_to("".join(parts))
 
 
 def render_visualization_block(viz: VisualizationSpec) -> str:

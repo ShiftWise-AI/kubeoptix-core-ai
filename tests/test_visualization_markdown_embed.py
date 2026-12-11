@@ -4,12 +4,46 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from kubeoptix_core_ai.visualization.chart_theme import build_chart_id, chart_container_open
 from kubeoptix_core_ai.visualization.markdown import (
+    ImageReferenceCollector,
     _markdown_architecture_image,
     _markdown_image,
     embed_markdown_images,
 )
+
+
+def test_image_reference_collector_writes_definitions_at_eof() -> None:
+    collector = ImageReferenceCollector()
+    png = b"\x89PNG\r\n\x1a\nimage"
+    image = collector.add("fig-arch", "Architecture [view]", png)
+    assert collector.add("fig-arch", "Other view", png) == "![Other view][fig-arch]"
+    result = collector.append_to(f"# Report\n\n{image}\n\nConclusion\n")
+
+    body, definitions = result.split("\n\n[fig-arch]: ")
+    assert image == r"![Architecture \[view\]][fig-arch]"
+    assert "data:image/png;base64," not in body
+    assert definitions.startswith("data:image/png;base64,")
+    assert result.count("[fig-arch]:") == 1
+
+
+def test_image_reference_collector_rejects_conflicts_without_mutating() -> None:
+    collector = ImageReferenceCollector()
+    png = b"\x89PNG\r\n\x1a\nimage"
+    with pytest.raises(ValueError):
+        collector.add("fig-arch", "invalid\nalt", png)
+    assert collector.append_to("body") == "body"
+    collector.add("fig-arch", "view", png)
+    with pytest.raises(ValueError):
+        collector.add("FIG-ARCH", "view", png + b"different")
+    with pytest.raises(ValueError):
+        collector.append_to("[FIG-ARCH]: existing")
+    with pytest.raises(ValueError):
+        collector.add("bad id", "view", png)
+    with pytest.raises(ValueError):
+        collector.add("fig-other", "view", b"not a PNG")
 
 
 def test_markdown_image_uses_relative_prefix() -> None:
@@ -68,7 +102,8 @@ def test_embed_markdown_images_inlines_html_full_width(tmp_path: Path) -> None:
     embedded = embed_markdown_images(content, markdown_dir=tmp_path)
 
     assert "data:image/png;base64," in embedded
-    assert "width:100%" in embedded
+    assert "![Arquitetura][fig-arch]" in embedded
+    assert "<img" not in embedded
     assert "./ns_assets/" not in embedded
 
 
@@ -83,3 +118,21 @@ def test_embed_markdown_images_inlines_local_png(tmp_path: Path) -> None:
 
     assert "data:image/png;base64," in embedded
     assert "./ns_assets/" not in embedded
+
+
+def test_embed_images_collects_inline_and_local_without_touching_code(tmp_path: Path) -> None:
+    png = b"\x89PNG\r\n\x1a\n"
+    (tmp_path / "namespace_architecture.png").write_bytes(png)
+    content = (
+        "![Architecture](./namespace_architecture.png)\n\n"
+        "![Status](data:image/png;base64,iVBORw0KGgo=)\n\n"
+        "```text\n![Example](./namespace_architecture.png)\n```\n"
+    )
+    embedded = embed_markdown_images(content, markdown_dir=tmp_path)
+    assert "![Architecture][fig-arch]" in embedded
+    assert "![Status][fig-image]" in embedded
+    assert "```text\n![Example](./namespace_architecture.png)\n```" in embedded
+    body, definitions = embedded.split("\n\n[fig-arch]:", 1)
+    assert "data:image/png;base64," not in body
+    assert "[fig-image]: data:image/png;base64," in definitions
+    assert embed_markdown_images(embedded, markdown_dir=tmp_path) == embedded

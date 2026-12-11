@@ -10,6 +10,7 @@ from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
+from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS
 
 _DNS_FAILURE_HOST_RE = re.compile(
     r"(?:getaddrinfo\s+ENOTFOUND|ENOTFOUND)\s+([A-Za-z0-9.-]+)|hostname:\s*['\"]?([A-Za-z0-9.-]+)['\"]?",
@@ -367,7 +368,7 @@ def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         if cm.name in referenced_cm:
             continue
         # ConfigMaps de plataforma injetados automaticamente
-        if cm.name in ("kube-root-ca.crt", "openshift-service-ca.crt"):
+        if cm.name in PLATFORM_CA_CONFIGMAPS:
             continue
         builder.add(
             category="CONFIG",

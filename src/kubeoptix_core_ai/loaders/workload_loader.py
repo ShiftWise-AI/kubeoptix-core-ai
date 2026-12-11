@@ -219,7 +219,12 @@ class WorkloadLoader:
             paths, parse_errors, processed_files,
         )
         if quantum_evidence is not None:
-            certificates = snapshot_certificates
+            certificates = tuple(
+                certificate.model_copy(update={
+                    "workloads": _certificate_workloads(certificate, secret_references),
+                })
+                for certificate in snapshot_certificates
+            )
         elif quantum_error:
             certificates = ()
 
@@ -600,6 +605,19 @@ def _load_quantum_evidence(
     return selected[0][0], selected[0][1], None
 
 
+def _certificate_workloads(
+    certificate: CertificateSpec,
+    secret_references: tuple[SecretReference, ...],
+) -> tuple[str, ...]:
+    if certificate.source.resource_kind != "Secret":
+        return ()
+    return tuple(sorted({
+        reference.workload
+        for reference in secret_references
+        if reference.name == certificate.secret_name
+    }))
+
+
 def _load_certificates(
     paths,
     secret_references: tuple[SecretReference, ...],
@@ -621,14 +639,8 @@ def _load_certificates(
             processed_files.append(str(secret_file))
             if certificate is None:
                 continue
-            refs = tuple(
-                ref for ref in secret_references
-                if certificate.source.resource_kind == "Secret"
-                and ref.name == certificate.secret_name
-            )
-            workloads = tuple(sorted({ref.workload for ref in refs}))
             certificates.append(certificate.model_copy(update={
-                "workloads": workloads,
+                "workloads": _certificate_workloads(certificate, secret_references),
             }))
         except ParseError as exc:
             msg = f"Failed to parse certificate metadata from {secret_file}: {exc}"

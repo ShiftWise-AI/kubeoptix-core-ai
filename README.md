@@ -14,8 +14,10 @@ visualizations, recommendations, and explicit confidence levels for each item.
 
 - Python 3.12+
 - CPU only — no GPU, no external LLM, no paid APIs, no network at runtime
-- **matplotlib** — numeric and composition charts (included in dependencies)
-- **KubeDiagrams + Graphviz** — architecture diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
+- **drawsvg** — SVG-based CPU, memory, QoS, architecture and certificate charts
+- **resvg-py** — high-resolution PNG rasterization with a solid white background
+- **Pillow** — PNG post-processing and dimension/layout validation
+- **KubeDiagrams + Graphviz** — additional architecture and communication diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
 
 ## License
 
@@ -23,8 +25,12 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 ### Architecture diagrams
 
-The report invokes the [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`).
-It requires Graphviz `dot` in PATH.
+The main namespace, capacity and QoS diagrams use `drawsvg` vectors rasterized by
+`resvg-py`. They use a white 16:9 canvas and DejaVu Sans/DejaVu Sans Mono fonts.
+Dense architecture diagrams grow vertically rather than shrinking labels.
+Additional diagrams invoke the
+[KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`),
+which requires Graphviz `dot` in PATH.
 
 ```bash
 # Fedora/RHEL
@@ -89,6 +95,11 @@ support `--json` for machine-readable output. Use `--metadata-dir
 `--workloads-base` and `--worknodes-path` separately. The `run` command requires
 `--metadata-dir` and `--output`; `run.sh` is a convenience wrapper for that
 command.
+
+The Markdown report places the action plan immediately after the executive
+summary. Inventory tables separate compute from placement, and identical declared
+container resources share a single profile. Embedded PNGs are referenced in the
+body and stored as Base64 definitions at the end of the report.
 
 ### Operational log benchmark
 

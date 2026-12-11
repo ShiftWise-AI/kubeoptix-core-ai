@@ -572,7 +572,7 @@ def build_certificate_readiness(
 
 
 def analyze_certificates(ctx: AnalysisContext, builder: FindingBuilder) -> None:
-    assessments = tuple(assess_certificate(c) for c in ctx.certificates)
+    assessments = tuple(assess_certificate(c) for c in ctx.assessment_certificates)
     detected_at = datetime.now(timezone.utc).isoformat()
     for assessment in assessments:
         certificate = assessment.certificate

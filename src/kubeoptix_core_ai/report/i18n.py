@@ -6,6 +6,8 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from datetime import datetime, timezone
+from decimal import Decimal
 
 import httpx
 
@@ -24,6 +26,16 @@ _BABEL_LANGUAGES = {
     "en-US": "american",
     "es-ES": "spanish",
     "it-IT": "italian",
+}
+
+SEMANTIC_TOKENS: dict[str, tuple[str, dict[str, str]]] = {
+    "critical": ("🔴", {"en-US": "CRITICAL", "pt-BR": "CRÍTICO", "es-ES": "CRÍTICO", "it-IT": "CRITICO"}),
+    "high": ("🟠", {"en-US": "HIGH", "pt-BR": "ALTO", "es-ES": "ALTO", "it-IT": "ALTO"}),
+    "medium": ("🟡", {"en-US": "MEDIUM", "pt-BR": "MÉDIO", "es-ES": "MEDIO", "it-IT": "MEDIO"}),
+    "low": ("🔵", {"en-US": "LOW", "pt-BR": "BAIXO", "es-ES": "BAJO", "it-IT": "BASSO"}),
+    "enabled": ("🟢", {"en-US": "Enabled", "pt-BR": "Ativo", "es-ES": "Activo", "it-IT": "Attivo"}),
+    "ready": ("🟢", {"en-US": "Ready", "pt-BR": "Pronto", "es-ES": "Listo", "it-IT": "Pronto"}),
+    "unavailable": ("⚪", {"en-US": "Unavailable", "pt-BR": "Indisponível", "es-ES": "No disponible", "it-IT": "Non disponibile"}),
 }
 
 # Certificate messages are translated before metadata is interpolated, so names,
@@ -153,6 +165,16 @@ _CERTIFICATE_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Nenhum metadado de certificado digital foi encontrado em resources/certificates/ ou nos Secrets coletados.",
         "No se encontraron metadatos de certificados digitales en resources/certificates/ ni en los Secrets recopilados.",
         "Nessun metadato di certificato digitale trovato in resources/certificates/ o nei Secret raccolti.",
+    ),
+    "Certificates from the platform ConfigMaps `openshift-service-ca.crt` and `kube-root-ca.crt` are excluded from this assessment.": (
+        "Os certificados dos ConfigMaps de plataforma `openshift-service-ca.crt` e `kube-root-ca.crt` estão excluídos desta avaliação.",
+        "Los certificados de los ConfigMaps de plataforma `openshift-service-ca.crt` y `kube-root-ca.crt` están excluidos de esta evaluación.",
+        "I certificati dei ConfigMap di piattaforma `openshift-service-ca.crt` e `kube-root-ca.crt` sono esclusi da questa valutazione.",
+    ),
+    "No certificates remain in scope after excluding platform certificates.": (
+        "Nenhum certificado permanece no escopo após a exclusão dos certificados de plataforma.",
+        "No quedan certificados en el alcance tras excluir los certificados de plataforma.",
+        "Nessun certificato rimane nell'ambito dopo l'esclusione dei certificati di piattaforma.",
     ),
     "Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm.": (
         "Somente os metadados coletados são avaliados. Algoritmos ausentes, validação de confiança e negociação TLS permanecem desconhecidos; o hash da impressão digital não identifica o algoritmo de assinatura.",
@@ -741,7 +763,28 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
 }
 
 _PATTERN_TRANSLATIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "pt-BR": (),
+    "pt-BR": (
+        (
+            r"\*\*Events Warning\*\*: (\d+) grupo\(s\) de eventos de alta severidade \(HPA, volume, crash/OOM\)\.",
+            r"**Eventos Warning**: total de grupos de eventos de alta severidade: \1 (HPA, volume, crash/OOM).",
+        ),
+        (
+            r"O namespace (`[^`]+`) concentra \*\*(\d+) workloads\*\* em \*\*(\d+) grupo\(s\) de aplicação\*\*\.",
+            r"O namespace \1 concentra **\2 workloads**. Grupos de aplicação: **\3**.",
+        ),
+        (
+            r"(\d+) workload\(s\) com papel de ([^;.\n]+); acoplados por ([^.]+)\.",
+            r"Workloads: \1; papel: \2; acoplados por \3.",
+        ),
+        (
+            r"(\d+) workload\(s\) com papel de ([^.\n]+)\.",
+            r"Workloads: \1; papel: \2.",
+        ),
+        (
+            r"(\d+) workload\(s\) do grupo (`[^`]+`) sem chamadas de Service evidenciadas entre si\.",
+            r"Workloads: \1; grupo: \2; sem chamadas de Service evidenciadas entre eles.",
+        ),
+    ),
     "en-US": (
         (
             r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) workload\(s\)\*\* "
@@ -883,6 +926,39 @@ def babel_language(locale: str) -> str:
     return _BABEL_LANGUAGES[validate_locale(locale)]
 
 
+def format_locale_number(value: int | float | Decimal, locale: str, *, decimals: int = 2) -> str:
+    """Format a number without changing process-global locale settings."""
+    validate_locale(locale)
+    if decimals < 0:
+        raise ValueError("decimals must be non-negative")
+    formatted = f"{value:,.{decimals}f}"
+    if locale != "en-US":
+        formatted = formatted.translate(str.maketrans({",": ".", ".": ","}))
+    return formatted
+
+
+def format_locale_percent(value: int | float | Decimal, locale: str, *, decimals: int = 2) -> str:
+    return f"{format_locale_number(value, locale, decimals=decimals)}%"
+
+
+def format_locale_datetime(value: datetime, locale: str) -> str:
+    validate_locale(locale)
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("datetime must include a timezone")
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def semantic_label(semantic: str, locale: str) -> str:
+    key = semantic.lower()
+    aliases = {
+        "info": "low", "ml": "low", "on": "enabled",
+        "missing": "unavailable", "na": "unavailable",
+    }
+    key = aliases.get(key, key)
+    token, labels = SEMANTIC_TOKENS[key]
+    return f"{token} {labels[validate_locale(locale)]}"
+
+
 def _sub_report_text(
     pattern: str,
     replacement: str,
@@ -941,6 +1017,15 @@ def translate_report(content: str, locale: str) -> str:
         content = _sub_report_text(
             r"`selector=todos os nós coletados, nós=(\d+)`",
             pool_descriptions[index],
+            content,
+        )
+        content = _sub_report_text(
+            r"`(selector=[^`\n]+), nós=(\d+)`",
+            (
+                r"`\1, nodes=\2`",
+                r"`\1, nodos=\2`",
+                r"`\1, nodi=\2`",
+            )[index],
             content,
         )
     if locale != "en-US":

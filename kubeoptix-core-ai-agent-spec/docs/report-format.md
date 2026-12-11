@@ -2,7 +2,8 @@
 
 ## Objective
 
-Generate a Markdown report in American English for the analyzed namespace.
+Generate a Markdown report for the analyzed namespace in the selected supported
+locale: `pt-BR`, `en-US`, `es-ES`, or `it-IT`.
 
 The reference report should be inspected by the agent to reproduce its organization, tone, tables, and depth.
 
@@ -60,9 +61,27 @@ It is a structural and methodological reference, not a source of data for other 
 
 The structure may be adapted after inspection of the reference report.
 
+## Navigation and technical details
+
+The executive summary links to the generated major sections and their technical
+appendices. Keep findings, inventories, configuration tables and certificate
+inventories in their main sections. Place data sources, file paths and field
+references in domain-specific appendix subsections. Link each subsection to its
+associated main section in both directions. Never include Secret values.
+
+Certificates from the platform ConfigMaps `openshift-service-ca.crt` and
+`kube-root-ca.crt` are retained as collected data but excluded from certificate
+findings, risk indicators, and the certificate inventory. Other ConfigMaps and
+Secrets remain in scope, even when their names are similar.
+
+The PDF export uses Pandoc's GFM reader. The report tests validate localized
+heading identifiers, internal links, and local assets using that reader when
+Pandoc is installed. External documentation destinations are checked for
+preservation, not network availability.
+
 ## Writing rules
 
-- Write in English (US).
+- Write in the selected locale.
 - Be technical and objective.
 - Do not use alarmist language.
 - Do not present inferences as facts.

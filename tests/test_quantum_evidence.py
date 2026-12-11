@@ -85,6 +85,34 @@ def test_latest_snapshot_not_random_id_and_no_cross_run_mixing(tmp_path: Path) -
     assert not is_legacy_algorithm(cert)
 
 
+def test_snapshot_excludes_known_platform_configmaps_only(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    certificates = data["certificate_evidence"]["certificates"]
+    original = certificates[0]
+    for resource in (
+        "configmaps/openshift-service-ca.crt",
+        "configmaps/kube-root-ca.crt",
+        "configmaps/app-openshift-service-ca.crt",
+        "secrets/openshift-service-ca.crt",
+    ):
+        certificates.append({**original, "resource": resource, "key": "ca.crt"})
+    write_run(tmp_path, "run-a", data)
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    assert len(bundle.context.certificates) == 5
+    assert {cert.source.resource_name for cert in bundle.context.assessment_certificates} == {
+        "web", "app-openshift-service-ca.crt", "openshift-service-ca.crt",
+    }
+    findings = [finding for finding in bundle.analysis.findings if finding.category == "CERT"]
+    assert len(findings) == 3
+    assert {finding.sources[0].resource_kind for finding in findings} == {"ConfigMap", "Secret"}
+    report = MarkdownReportGenerator("en-US").generate(bundle)
+    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    assert "**Certificates identified:** 3" in section
+    assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
+    assert "configmaps/app-openshift-service-ca.crt/ca.crt#1" in section
+    assert "secrets/openshift-service-ca.crt/ca.crt#1" in section
+
+
 @pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
 def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: Path, locale: str) -> None:
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))
@@ -154,6 +182,57 @@ def test_harvester_schema_v3_nested_certificate_metadata_is_ingested(tmp_path: P
     assert certificate.signature_algorithm_oid == "1.2.840.10045.4.3.2"
 
 
+def test_snapshot_secret_certificates_keep_workload_references(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    certificate = data["certificate_evidence"]["certificates"][0]
+    data["certificate_evidence"]["certificates"].extend((
+        {**certificate, "resource": "secrets/unreferenced"},
+        {**certificate, "resource": "routes/web", "key": "certificate"},
+    ))
+    write_run(tmp_path, "run-a", data)
+
+    workload_path = tmp_path / "sample/apps/web/deployments/web.yaml"
+    workload_path.parent.mkdir(parents=True)
+    workload_path.write_text(
+        """\
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: sample
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: example/web:v1
+      volumes:
+        - name: tls
+          secret:
+            secretName: web
+""",
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+
+    by_resource = {
+        f"{certificate.source.resource_kind}/{certificate.secret_name}": certificate
+        for certificate in bundle.certificates
+    }
+    assert bundle.secret_references[0].name == "web"
+    assert bundle.secret_references[0].workload == "web"
+    assert by_resource["Secret/web"].workloads == ("web",)
+    assert by_resource["Secret/unreferenced"].workloads == ()
+    assert by_resource["Route/web"].workloads == ()
+
+
 @pytest.mark.parametrize("invalid", ["invalid", "tie", "wrong-namespace"])
 def test_ambiguous_or_invalid_snapshot_never_falls_back_to_older(tmp_path: Path, invalid: str) -> None:
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z"))
@@ -209,3 +288,18 @@ def test_snapshot_mixed_classical_key_and_pq_signature_is_not_pq_ready(tmp_path:
     write_run(tmp_path, "run-a", data)
     cert, = WorkloadLoader(config_for(tmp_path)).load_namespace("sample").certificates
     assert assess_certificate(cert).quantum_resistance == QuantumResistance.QUANTUM_VULNERABLE
+
+
+@pytest.mark.parametrize("algorithm", ["ML-DSA-65", "SLH-DSA-SHA2-128s"])
+def test_post_quantum_certificate_snapshot_is_classified_safe(
+    tmp_path: Path, algorithm: str,
+) -> None:
+    data = snapshot("2026-01-01T00:00:00Z", algorithm=algorithm)
+    record = data["certificate_evidence"]["certificates"][0]
+    record["public_key_algorithm"] = algorithm
+    record["signature_algorithm"] = algorithm
+    write_run(tmp_path, "run-a", data)
+
+    cert, = WorkloadLoader(config_for(tmp_path)).load_namespace("sample").certificates
+
+    assert assess_certificate(cert).quantum_resistance == QuantumResistance.QUANTUM_SAFE
