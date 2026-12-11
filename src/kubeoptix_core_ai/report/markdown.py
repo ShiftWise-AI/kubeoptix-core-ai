@@ -1751,6 +1751,8 @@ def _certificate_assessment_section(
             c.namespace,
             resource,
             ", ".join(workloads) or unknown,
+            f"{t('Public key')}: {c.public_key_algorithm or unknown}; "
+            f"{t('Signature')}: {c.signature_algorithm or unknown}",
             not_after.isoformat() if not_after else unknown,
             days,
             statuses.get(assessment.lifecycle_status.value, unknown),
@@ -1759,7 +1761,7 @@ def _certificate_assessment_section(
     sections.extend([
         _md_table(
             (t("Certificate"), "Namespace", t("Resource"), t("Workloads"),
-             t("Not After"), t("Days remaining"), t("Lifecycle status"), t("Quantum status")),
+             t("Algorithm"), t("Not After"), t("Days remaining"), t("Lifecycle status"), t("Quantum status")),
             inventory_rows,
         ),
         f"#### {t('Assessment limitations')}", "",

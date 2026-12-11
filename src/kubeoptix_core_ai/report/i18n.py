@@ -76,6 +76,7 @@ _CERTIFICATE_MESSAGES: dict[str, tuple[str, str, str]] = {
     "Recommended Actions": ("Ações recomendadas", "Acciones recomendadas", "Azioni consigliate"),
     "Migration Roadmap": ("Roteiro de migração", "Hoja de ruta de migración", "Piano di migrazione"),
     "Certificate": ("Certificado", "Certificado", "Certificato"),
+    "Algorithm": ("Algoritmo", "Algoritmo", "Algoritmo"),
     "Resource": ("Recurso", "Recurso", "Risorsa"),
     "Key / Index": ("Chave / Índice", "Clave / Índice", "Chiave / Indice"),
     "Subject / CN": ("Subject / CN", "Subject / CN", "Subject / CN"),

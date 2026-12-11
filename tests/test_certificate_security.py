@@ -295,9 +295,29 @@ def test_certificate_dashboard_image_and_inventory(
     assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
     assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
     assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
-    assert "| Certificado | Namespace | Recurso | Workloads | Válido até | Dias restantes |" in section
+    assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até | Dias restantes |" in section
+    assert "Chave pública: Desconhecido; Assinatura: Desconhecido" in section
     assert "Impressão digital" not in section
     assert "Número de série" not in section
+
+
+def test_certificate_inventory_distinguishes_algorithm_components(
+    collected_certificates: AnalyzerConfig,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    certificates = (
+        certificate(name="both", public_key_algorithm="RSA", signature_algorithm="sha256WithRSAEncryption"),
+        certificate(name="key-only", public_key_algorithm="ML-DSA-65"),
+        certificate(name="signature-only", signature_algorithm="ecdsa-with-SHA256"),
+    )
+    context = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"certificates": certificates}),
+        nodes=bundle.context.nodes,
+    )
+    section = _certificate_assessment_section(context, "pt-BR", bundle.generated_at)
+    assert "Chave pública: RSA; Assinatura: sha256WithRSAEncryption" in section
+    assert "Chave pública: ML-DSA-65; Assinatura: Desconhecido" in section
+    assert "Chave pública: Desconhecido; Assinatura: ecdsa-with-SHA256" in section
 
 
 def test_certificate_inventory_uses_evidenced_secret_workloads(

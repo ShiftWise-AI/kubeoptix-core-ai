@@ -70,8 +70,8 @@ silently substituted. When no quantum snapshot exists, legacy certificate files
 and Secret YAMLs remain available as before, and readiness remains insufficient.
 
 The certificate section presents a compact dashboard and an inventory showing
-each resource, associated workloads where known, validity and quantum
-classification. Counts represent collected resource entries, not necessarily
+each resource, associated workloads where known, public-key and signature
+algorithms, validity and quantum classification. Counts represent collected resource entries, not necessarily
 unique certificates. Missing or partial collection and the limitations of
 certificate-only classifications are stated in the report. Certificate
 metadata does not establish TLS, PKI or end-to-end post-quantum readiness;
