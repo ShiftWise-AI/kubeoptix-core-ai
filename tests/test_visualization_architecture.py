@@ -4,23 +4,35 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
 from PIL import Image
 
-from kubeoptix_core_ai.analysis.namespace_partition import propose_namespace_partition_from_context
+from kubeoptix_core_ai.analysis.namespace_partition import (
+    propose_namespace_partition_from_context,
+)
 from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_namespace_architecture_diagram,
-    build_report_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
+    build_report_architecture_diagram,
+)
+from kubeoptix_core_ai.visualization.models import (
+    DiagramEdge,
+    DiagramNode,
+    FlowchartDataset,
+)
+from kubeoptix_core_ai.visualization.png.architecture import (
+    _architecture_lanes,
+    render_architecture_png,
 )
 from kubeoptix_core_ai.visualization.png.export_config import layout_profile_for_viz
-from kubeoptix_core_ai.visualization.png.architecture import _architecture_lanes, render_architecture_png
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
 from tests.conftest import EXAMPLE_NAMESPACE
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -99,6 +111,10 @@ def test_report_architecture_uses_observed_relationships_and_theme(
     assert (deployment, "Secret/app-secret") in pairs
     assert any(edge.edge_type == "routes_to" for edge in diagram.edges)
     assert any(edge.edge_type == "selects" for edge in diagram.edges)
+    assert any("example-backend.apps.cluster.local" in node.details for node in diagram.nodes if node.node_type == "route")
+    assert any("8081 → 8081" in detail for node in diagram.nodes if node.node_type == "service" for detail in node.details)
+    assert any("registry.example.com:4567/example/backend:v2026.06.12" in node.details for node in diagram.nodes if node.node_type == "workload")
+    assert diagram.subgraphs[0].title.endswith("osc3dv0117")
     lanes = _architecture_lanes(diagram)
     assert any(lane.route and lane.service and lane.workload and len(lane.configs) == 2 for lane in lanes)
     path = tmp_path / "architecture.png"
@@ -108,6 +124,55 @@ def test_report_architecture_uses_observed_relationships_and_theme(
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
         colors = {color for _, color in image.convert("RGB").getcolors(1600 * 900)}
         assert {(245, 243, 255), (240, 253, 250), (239, 246, 255)} <= colors
+
+
+def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: Path) -> None:
+    client = DiagramNode(id="client", node_type="external", label="External client")
+    route = DiagramNode(id="route", node_type="route", label="Route/shared")
+    service = DiagramNode(id="service", node_type="service", label="Service/shared")
+    workloads = tuple(
+        DiagramNode(id=f"workload-{i}", node_type="workload", label=f"Deployment/app-{i}")
+        for i in range(9)
+    )
+    config = DiagramNode(
+        id="config", node_type="config", label="ConfigMap/configuration-with-a-name-longer-than-a-card",
+    )
+    diagram = FlowchartDataset(
+        title="Namespace architecture", question="Ingress and dependencies",
+        nodes=(client, route, service, *workloads, config),
+        edges=(
+            DiagramEdge(source_id=client.id, target_id=route.id, edge_type="ingress"),
+            DiagramEdge(source_id=route.id, target_id=service.id, edge_type="routes_to"),
+            *(DiagramEdge(source_id=service.id, target_id=node.id, edge_type="selects") for node in workloads[:-1]),
+            DiagramEdge(source_id=workloads[-1].id, target_id=config.id, edge_type="references"),
+        ),
+    )
+    path = tmp_path / "fanout.png"
+    render_architecture_png(diagram, path, "en-US")
+
+    svg = ET.parse(path.with_suffix(".svg"))
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    text = [part.text for part in svg.findall(".//s:text", ns)]
+    assert text.count("External client") == text.count("Route:") == text.count("Service:") == 1
+    assert text.count("Deployment:") == len(workloads)
+    assert "app-8" in text
+    assert "".join(line for line in text if line and (line.startswith("configuration-") or line.endswith("-a-card"))) == (
+        "configuration-with-a-name-longer-than-a-card"
+    )
+    workload_cards = [
+        rect for rect in svg.findall(".//s:rect", ns)
+        if rect.get("fill") == "#EFF6FF" and float(rect.attrib["width"]) > 100
+    ]
+    bounds = [(float(rect.attrib["y"]), float(rect.attrib["height"])) for rect in workload_cards]
+    assert len(bounds) == len(workloads)
+    assert all(top + height < next_top for (top, height), (next_top, _) in pairwise(bounds))
+    with Image.open(path) as image:
+        assert image.width == 1600 and image.height > 900
+        top, height = bounds[-2]
+        assert image.getpixel((922, round(top + height / 2))) == (100, 116, 139)
+        top, height = bounds[-1]
+        # The orphan workload only has an outbound ConfigMap reference.
+        assert image.getpixel((922, round(top + height / 2))) == (248, 250, 252)
 
 
 def test_architecture_section_in_namespace_overview(

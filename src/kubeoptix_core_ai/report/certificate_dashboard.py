@@ -74,21 +74,21 @@ def render_certificate_dashboard(
     data: CertificateDashboard, path: Path, locale: str,
 ) -> None:
     import drawsvg
-    from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_HEIGHT, REPORT_WIDTH, WHITE, save_drawing
+
+    from kubeoptix_core_ai.visualization.png._drawsvg import report_canvas, save_drawing
 
     t = lambda text: certificate_message(text, locale)
-    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
-    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
-    drawing.append(drawsvg.Text(t("Digital Certificate Security"), 50, 65, 36, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Certificate assessment overview"), 50, 110, 22, fill="#64748B"))
+    drawing = report_canvas()
+    drawing.append(drawsvg.Text(t("Digital Certificate Security"), x=50, y=65, font_size=36, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Certificate assessment overview"), x=50, y=110, font_size=22, fill="#64748B"))
     for x, label, value, color in (
         (50, "Certificates identified", data.total, "#0F172A"),
         (550, "Quantum vulnerable", data.quantum["QUANTUM_VULNERABLE"], "#DC2626"),
         (1050, "Expired", data.expiration["Expired"], "#EA580C"),
     ):
-        drawing.append(drawsvg.Text(t(label), x, 170, 22, fill="#64748B"))
-        drawing.append(drawsvg.Text(str(value), x, 230, 44, fill=color, font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Quantum readiness distribution"), 50, 320, 28, fill="#0F172A", font_weight="bold"))
+        drawing.append(drawsvg.Text(t(label), x=x, y=170, font_size=22, fill="#64748B"))
+        drawing.append(drawsvg.Text(str(value), x=x, y=230, font_size=44, fill=color, font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Quantum readiness distribution"), x=50, y=320, font_size=28, fill="#0F172A", font_weight="bold"))
     labels = ("Quantum safe", "Hybrid", "Quantum vulnerable", "Legacy", "Unknown")
     left = 50
     for count, color in zip(data.quantum.values(), (QUANTUM_COLORS[key] for key in data.quantum), strict=True):
@@ -100,19 +100,19 @@ def render_certificate_dashboard(
         x = 50 + (index % 3) * 500
         y = 450 + (index // 3) * 60
         drawing.append(drawsvg.Rectangle(x, y - 15, 20, 20, fill=color))
-        drawing.append(drawsvg.Text(f"{t(label)} · {count}", x + 30, y, 20, fill="#0F172A"))
-    drawing.append(drawsvg.Text(t("Namespace risk"), 50, 600, 28, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Text("Namespace", 50, 650, 20, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Quantum vulnerable"), 650, 650, 20, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Expired"), 1050, 650, 20, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Risk"), 1300, 650, 20, fill="#0F172A", font_weight="bold"))
+        drawing.append(drawsvg.Text(f"{t(label)} · {count}", x=x + 30, y=y, font_size=20, fill="#0F172A"))
+    drawing.append(drawsvg.Text(t("Namespace risk"), x=50, y=600, font_size=28, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text("Namespace", x=50, y=650, font_size=20, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Quantum vulnerable"), x=650, y=650, font_size=20, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Expired"), x=1050, y=650, font_size=20, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Risk"), x=1300, y=650, font_size=20, fill="#0F172A", font_weight="bold"))
     for index, (name, vulnerable, expired, risk) in enumerate(data.namespaces[:4]):
         y = 700 + index * 45
         display_name = name if len(name) <= 34 else name[:31] + "..."
-        drawing.append(drawsvg.Text(display_name, 50, y, 18, fill="#0F172A"))
-        drawing.append(drawsvg.Text(str(vulnerable), 650, y, 18, fill="#0F172A"))
-        drawing.append(drawsvg.Text(str(expired), 1050, y, 18, fill="#0F172A"))
-        drawing.append(drawsvg.Text(t(risk.title()), 1300, y, 18, fill="#DC2626" if risk in ("HIGH", "CRITICAL") else "#0F172A"))
-    drawing.append(drawsvg.Text(t("Risk is the highest certificate risk in this namespace."), 50, 870, 16, fill="#64748B"))
+        drawing.append(drawsvg.Text(display_name, x=50, y=y, font_size=18, fill="#0F172A"))
+        drawing.append(drawsvg.Text(str(vulnerable), x=650, y=y, font_size=18, fill="#0F172A"))
+        drawing.append(drawsvg.Text(str(expired), x=1050, y=y, font_size=18, fill="#0F172A"))
+        drawing.append(drawsvg.Text(t(risk.title()), x=1300, y=y, font_size=18, fill="#DC2626" if risk in ("HIGH", "CRITICAL") else "#0F172A"))
+    drawing.append(drawsvg.Text(t("Risk is the highest certificate risk in this namespace."), x=50, y=870, font_size=16, fill="#64748B"))
     path.parent.mkdir(parents=True, exist_ok=True)
     save_drawing(drawing, path)

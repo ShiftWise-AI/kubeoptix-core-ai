@@ -26,8 +26,9 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 ### Architecture diagrams
 
 The main namespace, capacity and QoS diagrams use `drawsvg` vectors rasterized by
-`resvg-py`. They use a 16:9 canvas, white background and DejaVu Sans/DejaVu Sans Mono
-fonts. Additional diagrams invoke the
+`resvg-py`. They use a white 16:9 canvas and DejaVu Sans/DejaVu Sans Mono fonts.
+Dense architecture diagrams grow vertically rather than shrinking labels.
+Additional diagrams invoke the
 [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`),
 which requires Graphviz `dot` in PATH.
 

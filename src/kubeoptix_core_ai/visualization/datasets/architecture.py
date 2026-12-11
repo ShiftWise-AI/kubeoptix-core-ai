@@ -12,8 +12,8 @@ from kubeoptix_core_ai.analysis.workload_refs import (
 )
 from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
 from kubeoptix_core_ai.models.workload import Workload
-from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.report.i18n import translate_report
+from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.datasets.communication import _tls_edge_label
 from kubeoptix_core_ai.visualization.models import (
     DiagramEdge,
@@ -44,12 +44,16 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
     edges: list[DiagramEdge] = []
     for workload in ctx.workloads:
         workload_id = f"workload:{workload.kind}:{workload.name}"
+        details = []
+        if workload.replicas_ready is not None and workload.replicas_desired is not None:
+            details.append(f"{translate_report('Réplicas prontas', locale)}: {workload.replicas_ready}/{workload.replicas_desired}")
+        details.extend(dict.fromkeys(container.image for container in workload.containers if container.image))
         nodes[workload_id] = DiagramNode(
             id=workload_id, node_type="workload", label=f"{workload.kind}/{workload.name}",
-            subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),),
+            subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),), details=tuple(details),
         )
         for kind, names in (("ConfigMap", workload.referenced_configmaps), ("Secret", workload.referenced_secrets)):
-            for name in names:
+            for name in dict.fromkeys(names):
                 config_id = f"{kind}:{name}"
                 nodes.setdefault(config_id, DiagramNode(
                     id=config_id, node_type="config", label=f"{kind}/{name}",
@@ -61,9 +65,15 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
                 ))
     for service in ctx.services:
         service_id = f"service:{service.name}"
+        ports = tuple(
+            f"{port.port}"
+            + (f" → {port.target_port}" if port.target_port is not None else "")
+            + (f" / {port.protocol}" if port.protocol else "")
+            for port in service.ports if port.port is not None
+        )
         nodes[service_id] = DiagramNode(
             id=service_id, node_type="service", label=f"Service/{service.name}",
-            provenance=(from_source(service.source),),
+            provenance=(from_source(service.source),), details=ports,
         )
         for workload in workloads_for_service(service, ctx.workloads):
             edges.append(DiagramEdge(
@@ -76,9 +86,15 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
         )
     for route in ctx.routes:
         route_id = f"route:{route.name}"
+        details = [route.host] if route.host else []
+        if route.tls_termination:
+            tls = f"TLS: {route.tls_termination}"
+            if route.tls_insecure_policy:
+                tls += f" / {route.tls_insecure_policy}"
+            details.append(tls)
         nodes[route_id] = DiagramNode(
             id=route_id, node_type="route", label=f"Route/{route.name}",
-            provenance=(from_source(route.source),),
+            provenance=(from_source(route.source),), details=tuple(details),
         )
         edges.append(DiagramEdge(source_id="client", target_id=route_id, edge_type="ingress", evidence=(from_source(route.source),)))
         if route.target_service:
@@ -91,11 +107,15 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
                 source_id=route_id, target_id=service_id, edge_type="routes_to",
                 evidence=(from_source(route.source, field_path="spec.to.name"),),
             ))
+    namespace = f"Namespace: {ctx.namespace}"
+    worker_nodes = {pod.node_name for wl in ctx.workloads for pod in wl.placements if pod.node_name}
+    if len(worker_nodes) == 1:
+        namespace += f"\n{translate_report('Nó observado', locale)}: {next(iter(worker_nodes))}"
     return FlowchartDataset(
         title=translate_report("Arquitetura do namespace", locale),
         question=translate_report("Fluxo de entrada, Service e dependências internas", locale),
         direction="LR", nodes=tuple(nodes.values()), edges=tuple(edges),
-        subgraphs=(FlowchartSubgraph(id=_SUBGRAPH_CURRENT, title=f"Namespace: {ctx.namespace}"),),
+        subgraphs=(FlowchartSubgraph(id=_SUBGRAPH_CURRENT, title=namespace),),
     )
 
 

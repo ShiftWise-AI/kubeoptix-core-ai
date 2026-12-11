@@ -12,7 +12,7 @@ KUBEOPTIX_THEME = {
     "text_primary": "#0F172A", "text_secondary": "#475569", "text_muted": "#64748B",
     "cpu_fill": "#2563EB", "mem_fill": "#0D9488",
     "critical": "#DC2626", "best_effort": "#EA580C",
-    "burstable": "#F59E0B", "guaranteed": "#16A34A",
+    "burstable": "#F6B746", "guaranteed": "#16A34A",
     "route_fill": "#F5F3FF", "route_border": "#7C3AED",
     "svc_fill": "#F0FDFA", "svc_border": "#0D9488",
     "deploy_fill": "#EFF6FF", "deploy_border": "#2563EB",

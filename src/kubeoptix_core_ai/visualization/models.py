@@ -88,6 +88,7 @@ class DiagramNode(BaseModel):
     label: str
     subgraph: str | None = None
     provenance: tuple[ProvenanceRef, ...] = ()
+    details: tuple[str, ...] = ()
 
 
 class DiagramEdge(BaseModel):

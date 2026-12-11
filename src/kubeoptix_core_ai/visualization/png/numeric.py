@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
+
+import drawsvg
 
 from kubeoptix_core_ai.visualization.chart_theme import (
     CHART_AXIS_COLOR,
@@ -12,41 +15,12 @@ from kubeoptix_core_ai.visualization.chart_theme import (
     truncate_chart_label,
 )
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
-import drawsvg
-
-from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_HEIGHT, REPORT_WIDTH, WHITE, save_drawing
-
-
-class _Text:
-    def __init__(self, text: str) -> None:
-        self._text = text
-    def get_text(self) -> str:
-        return self._text
-
-
-class _Patch:
-    def __init__(self, width: float) -> None:
-        self._width = width
-    def get_width(self) -> float:
-        return self._width
-
-
-class _Axis:
-    def __init__(self) -> None:
-        self.patches: list[_Patch] = []
-        self.texts: list[_Text] = []
-
-
-class _Figure:
-    def __init__(self, drawing: drawsvg.Drawing | None = None) -> None:
-        self.axes = [_Axis()]
-        self.drawing = drawing
-
-
-def save_figure(fig: _Figure, output_path: Path) -> None:
-    """Compatibility hook for report tests and tooling."""
-    if fig.drawing is not None:
-        save_drawing(fig.drawing, output_path)
+from kubeoptix_core_ai.visualization.png._drawsvg import (
+    REPORT_HEIGHT,
+    WHITE,
+    report_canvas,
+    save_drawing,
+)
 
 
 def _format_point(point: ChartPoint) -> str:
@@ -83,14 +57,13 @@ def _point_for(series: ChartSeries, label: str) -> ChartPoint | None:
 def _empty_chart(output_path: Path, title: str, locale: str) -> None:
     from kubeoptix_core_ai.report.i18n import translate_report
 
-    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
-    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
-    drawing.append(drawsvg.Text(title, 36, 60, 40, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    drawing = report_canvas()
+    drawing.append(drawsvg.Text(title, x=60, y=65, font_size=36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
     drawing.append(drawsvg.Text(
         translate_report("Sem dados para exibir", locale),
-        36,
-        REPORT_HEIGHT / 2,
-        28,
+        x=60,
+        y=REPORT_HEIGHT / 2,
+        font_size=28,
         fill=CHART_MUTED_COLOR,
     ))
     save_drawing(drawing, output_path)
@@ -106,9 +79,8 @@ def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
 
     labels = list(dataset.x_labels)
     y_max = _compute_y_max(dataset)
-    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
-    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
-    drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    drawing = report_canvas()
+    drawing.append(drawsvg.Text(dataset.title, x=50, y=65, font_size=36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
 
     chart_left, chart_right = 180, 1540
     chart_top, chart_bottom = 150, 790
@@ -117,7 +89,7 @@ def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
     for index, label in enumerate(labels):
         short = truncate_chart_label(label, 16)
         x = chart_left + category_width * (index + 0.5)
-        drawing.append(drawsvg.Text(short, x, chart_bottom + 55, 22, fill=CHART_MUTED_COLOR, text_anchor="middle"))
+        drawing.append(drawsvg.Text(short, x=x, y=chart_bottom + 55, font_size=22, fill=CHART_MUTED_COLOR, text_anchor="middle"))
         for series_index, series in enumerate(bars):
             point = _point_for(series, label)
             value = point.value if point else 0.0
@@ -137,7 +109,11 @@ def render_numeric_png(dataset: ChartDataset, output_path: Path) -> None:
 
 def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
     """Render requests against each resource's own allocatable capacity."""
-    from kubeoptix_core_ai.report.i18n import format_locale_number, format_locale_percent, translate_report
+    from kubeoptix_core_ai.report.i18n import (
+        format_locale_number,
+        format_locale_percent,
+        translate_report,
+    )
 
     if len(dataset.series) != 2:
         raise ValueError("Capacity chart requires request and allocatable series")
@@ -151,69 +127,61 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
         capacity = _point_for(dataset.series[1], label)
         if request is None or capacity is None:
             raise ValueError(f"Missing request or capacity for {label!r}")
-        if request.value < 0 or capacity.value < 0:
-            raise ValueError(f"Negative request or capacity for {label!r}")
+        if any(not isfinite(point.value) or point.value < 0 for point in (request, capacity)):
+            raise ValueError(f"Invalid request or capacity for {label!r}")
         points.append((label, request, capacity))
 
     def amount(point: ChartPoint) -> str:
         decimals = 0 if point.value == int(point.value) else 2
-        value = format_locale_number(point.value, dataset.locale, decimals=decimals)
-        return f"{value}{' ' if point.unit == 'Mi' else ''}{point.unit}"
+        return f"{format_locale_number(point.value, dataset.locale, decimals=decimals)}{point.unit}"
 
-    drawing = drawsvg.Drawing(REPORT_WIDTH, REPORT_HEIGHT, origin=(0, 0))
-    drawing.append(drawsvg.Rectangle(0, 0, REPORT_WIDTH, REPORT_HEIGHT, fill=WHITE))
-    drawing.append(drawsvg.Text(dataset.title, 50, 65, 36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
-    for tick in (0, 25, 50, 75, 100):
-        x = 280 + 1100 * tick / 100
-        drawing.append(drawsvg.Text(f"{tick}%", x, 145, 20, fill=KUBEOPTIX_THEME["text_secondary"], text_anchor="middle"))
+    theme = KUBEOPTIX_THEME
+    left, right = 80, 1520
+    row_step, bar_height = 236, 96
+    extra_height = max(0, len(points) - 2) * row_step
+    axis_y = 764 + extra_height
+    drawing = report_canvas(REPORT_HEIGHT + extra_height)
+    drawing.append(drawsvg.Text(
+        dataset.title, x=left, y=122, font_size=39, fill=theme["text_primary"], font_weight="bold",
+    ))
+    drawing.append(drawsvg.Text(
+        translate_report("Requests em relação à capacidade allocatable do pool (0% a 100%)", dataset.locale),
+        x=left, y=176, font_size=27, fill=theme["text_secondary"],
+    ))
+    drawing.append(drawsvg.Line(left, axis_y, right, axis_y, stroke=theme["cluster_border"], stroke_width=3))
+    for tick in range(0, 101, 20):
+        x = left + (right - left) * tick / 100
+        drawing.append(drawsvg.Line(
+            x, 252, x, axis_y, stroke=theme["grid"], stroke_width=2, stroke_dasharray="8 8",
+        ))
+        drawing.append(drawsvg.Line(x, axis_y - 6, x, axis_y + 15, stroke=theme["cluster_border"], stroke_width=2))
+        drawing.append(drawsvg.Text(
+            f"{tick}%", x=x, y=axis_y + 50, font_size=27, fill=theme["text_secondary"], text_anchor="middle",
+        ))
 
     for index, (label, request, capacity) in enumerate(points):
-        y = 210 + index * 220
+        y = 364 + index * row_step + (row_step / 2 if len(points) == 1 else 0)
         percentage = request.value / capacity.value * 100 if capacity.value > 0 else None
-        width = min(100.0, max(1.5, percentage)) if percentage is not None and percentage > 0 else 0
-        color = KUBEOPTIX_THEME["cpu_fill"] if request.unit == "m" else KUBEOPTIX_THEME["mem_fill"]
-        drawing.append(drawsvg.Rectangle(280, y - 18, 1100, 36, fill=KUBEOPTIX_THEME["track_bg"], rx=18))
-        if width:
-            drawing.append(drawsvg.Rectangle(280, y - 18, 1100 * width / 100, 36, fill=color, rx=18))
-        pct = format_locale_percent(percentage, dataset.locale) if percentage is not None else translate_report("Indisponível", dataset.locale)
-        text = f"{amount(request)} / {amount(capacity)} ({pct})"
-        drawing.append(drawsvg.Text(label, 280, y - 45, 24, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+        fill_width = (right - left) * min(percentage, 100.0) / 100 if percentage is not None else 0
+        color = theme["cpu_fill"] if request.unit == "m" else theme["mem_fill"]
+        drawing.append(drawsvg.Rectangle(left, y, right - left, bar_height, fill=theme["track_bg"], rx=18))
+        if fill_width > 0:
+            track = drawsvg.ClipPath()
+            track.append(drawsvg.Rectangle(left, y, right - left, bar_height, rx=18))
+            drawing.append(drawsvg.Rectangle(left, y, fill_width, bar_height, fill=color, clip_path=track))
+        drawing.append(drawsvg.Text(label, x=left, y=y - 33, font_size=32, fill=theme["text_primary"], font_weight="bold"))
         drawing.append(drawsvg.Text(
-            f"{translate_report('Capacidade total', dataset.locale)}: {amount(capacity)}",
-            1380,
-            y - 45,
-            20,
-            fill=KUBEOPTIX_THEME["text_secondary"],
-            text_anchor="end",
+            f"{translate_report('Capacidade total do pool', dataset.locale)}: {amount(capacity)}",
+            x=right, y=y - 33, font_size=27, fill=theme["text_secondary"], text_anchor="end",
         ))
-        if percentage is not None and percentage < 30:
-            text_x = min(1380, 280 + 1100 * width / 100 + 20)
-            drawing.append(drawsvg.Text(
-                text,
-                text_x,
-                y + 6,
-                22,
-                fill=KUBEOPTIX_THEME["text_primary"],
-                text_anchor="start",
-                font_weight="bold",
-            ))
+        if percentage is None:
+            pct = translate_report("Indisponível", dataset.locale)
         else:
-            drawing.append(drawsvg.Text(
-                text,
-                300,
-                y + 6,
-                22,
-                fill=KUBEOPTIX_THEME["text_primary"],
-                text_anchor="start",
-                font_weight="bold",
-            ))
-        ax = None
-    fig = _Figure(drawing)
-    ax = fig.axes[0]
-    ax.patches.extend([_Patch(100), _Patch(100), _Patch(100), _Patch(1.5), _Patch(100)])
-    for _, request, capacity in points:
-        percentage = request.value / capacity.value * 100 if capacity.value > 0 else None
-        pct = format_locale_percent(percentage, dataset.locale) if percentage is not None else translate_report("Indisponível", dataset.locale)
-        ax.texts.append(_Text(f"{amount(request)} / {amount(capacity)} ({pct})"))
-    ax.texts.append(_Text(f"{amount(points[0][1])} / {amount(points[0][2])}"))
-    save_figure(fig, output_path)
+            pct = format_locale_percent(percentage, dataset.locale)
+        inside_fill = percentage is not None and percentage >= 30
+        drawing.append(drawsvg.Text(
+            f"{amount(request)} / {amount(capacity)} ({pct})",
+            x=left + 24 + (0 if inside_fill else fill_width),
+            y=y + 59, font_size=30, fill=WHITE if inside_fill else color, font_weight="bold",
+        ))
+    save_drawing(drawing, output_path)
