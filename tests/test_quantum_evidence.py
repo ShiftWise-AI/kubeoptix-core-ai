@@ -182,6 +182,57 @@ def test_harvester_schema_v3_nested_certificate_metadata_is_ingested(tmp_path: P
     assert certificate.signature_algorithm_oid == "1.2.840.10045.4.3.2"
 
 
+def test_snapshot_secret_certificates_keep_workload_references(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    certificate = data["certificate_evidence"]["certificates"][0]
+    data["certificate_evidence"]["certificates"].extend((
+        {**certificate, "resource": "secrets/unreferenced"},
+        {**certificate, "resource": "routes/web", "key": "certificate"},
+    ))
+    write_run(tmp_path, "run-a", data)
+
+    workload_path = tmp_path / "sample/apps/web/deployments/web.yaml"
+    workload_path.parent.mkdir(parents=True)
+    workload_path.write_text(
+        """\
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: sample
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: example/web:v1
+      volumes:
+        - name: tls
+          secret:
+            secretName: web
+""",
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+
+    by_resource = {
+        f"{certificate.source.resource_kind}/{certificate.secret_name}": certificate
+        for certificate in bundle.certificates
+    }
+    assert bundle.secret_references[0].name == "web"
+    assert bundle.secret_references[0].workload == "web"
+    assert by_resource["Secret/web"].workloads == ("web",)
+    assert by_resource["Secret/unreferenced"].workloads == ()
+    assert by_resource["Route/web"].workloads == ()
+
+
 @pytest.mark.parametrize("invalid", ["invalid", "tie", "wrong-namespace"])
 def test_ambiguous_or_invalid_snapshot_never_falls_back_to_older(tmp_path: Path, invalid: str) -> None:
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z"))
