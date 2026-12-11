@@ -260,6 +260,8 @@ def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:
     assert readiness.rsa_percent == 50.0
     assert readiness.post_quantum_percent == 50.0
     assert readiness.quantum_vulnerable_count == 1
+    assert readiness.quantum_readiness_score == 60
+    assert readiness.quantum_readiness_classification == "PARTIALLY_READY"
     assert readiness.risk_by_namespace["test-ns"]["HIGH"] == 1
 
 

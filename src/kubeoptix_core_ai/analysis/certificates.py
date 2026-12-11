@@ -358,10 +358,18 @@ def assess_certificate(certificate: CertificateSpec, now: datetime | None = None
     )
 
 
-def build_certificate_readiness(assessments: tuple[CertificateAssessment, ...]) -> CertificateReadiness:
+def build_certificate_readiness(
+    assessments: tuple[CertificateAssessment, ...],
+    *,
+    now: datetime | None = None,
+) -> CertificateReadiness:
     total = len(assessments)
     if not total:
         return CertificateReadiness()
+
+    assessment_now = now or datetime.now(timezone.utc)
+    if assessment_now.tzinfo is None:
+        assessment_now = assessment_now.replace(tzinfo=timezone.utc)
 
     def pct(count: int) -> float:
         return round(count * 100.0 / total, 1)
@@ -416,13 +424,12 @@ def build_certificate_readiness(assessments: tuple[CertificateAssessment, ...]) 
         a for a in assessments if a.certificate.not_after is not None
     )
     def days_until(a: CertificateAssessment) -> float:
-        now = datetime.now(timezone.utc)
         not_after = a.certificate.not_after
         if not_after is None:
             return float("inf")
         if not_after.tzinfo is None:
             not_after = not_after.replace(tzinfo=timezone.utc)
-        return (not_after - now).total_seconds() / 86400
+        return (not_after - assessment_now).total_seconds() / 86400
     expiring_7 = sum(
         1 for a in known_expiration
         if 0 <= days_until(a) <= 7
@@ -477,6 +484,40 @@ def build_certificate_readiness(assessments: tuple[CertificateAssessment, ...]) 
         key = assessment.risk.value
         distribution[key] = distribution.get(key, 0) + 1
 
+    weighted_readiness = (
+        safe_count * 100
+        + hybrid_count * 75
+        + legacy_count * 35
+        + vulnerable_count * 20
+        + unknown_count * 0
+    )
+    quantum_readiness_score = round(weighted_readiness / total)
+    if classified_count == 0:
+        quantum_readiness_classification = "UNKNOWN"
+    elif quantum_readiness_score >= 80:
+        quantum_readiness_classification = "READY"
+    elif quantum_readiness_score >= 60:
+        quantum_readiness_classification = "PARTIALLY_READY"
+    elif quantum_readiness_score >= 40:
+        quantum_readiness_classification = "AT_RISK"
+    else:
+        quantum_readiness_classification = "NOT_READY"
+    quantum_readiness_factors = tuple(
+        factor for factor in (
+            f"{safe_count} quantum-safe certificates"
+            if safe_count else "",
+            f"{hybrid_count} hybrid certificates"
+            if hybrid_count else "",
+            f"{vulnerable_count} quantum-vulnerable certificates"
+            if vulnerable_count else "",
+            f"{legacy_count} legacy certificates"
+            if legacy_count else "",
+            f"{unknown_count} unknown certificates"
+            if unknown_count else "",
+        )
+        if factor
+    )
+
     return CertificateReadiness(
         total=total,
         unique_certificates=unique,
@@ -523,6 +564,9 @@ def build_certificate_readiness(assessments: tuple[CertificateAssessment, ...]) 
         quantum_vulnerable_count=quantum_vulnerable,
         lifecycle_attention_count=lifecycle_attention,
         hndl_count=sum(1 for a in assessments if a.hndl_sensitive),
+        quantum_readiness_score=quantum_readiness_score,
+        quantum_readiness_classification=quantum_readiness_classification,
+        quantum_readiness_factors=quantum_readiness_factors,
         risk_by_namespace=risk_by_namespace,
     )
 

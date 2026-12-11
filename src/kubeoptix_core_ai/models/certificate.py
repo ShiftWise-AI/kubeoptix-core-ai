@@ -138,6 +138,9 @@ class CertificateReadiness(BaseModel):
     quantum_vulnerable_count: int = 0
     lifecycle_attention_count: int = 0
     hndl_count: int = 0
+    quantum_readiness_score: int = Field(ge=0, le=100, default=0)
+    quantum_readiness_classification: str = "UNKNOWN"
+    quantum_readiness_factors: tuple[str, ...] = ()
     risk_by_namespace: dict[str, dict[str, int]] = Field(default_factory=dict)
 
 
