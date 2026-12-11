@@ -237,3 +237,18 @@ def test_snapshot_mixed_classical_key_and_pq_signature_is_not_pq_ready(tmp_path:
     write_run(tmp_path, "run-a", data)
     cert, = WorkloadLoader(config_for(tmp_path)).load_namespace("sample").certificates
     assert assess_certificate(cert).quantum_resistance == QuantumResistance.QUANTUM_VULNERABLE
+
+
+@pytest.mark.parametrize("algorithm", ["ML-DSA-65", "SLH-DSA-SHA2-128s"])
+def test_post_quantum_certificate_snapshot_is_classified_safe(
+    tmp_path: Path, algorithm: str,
+) -> None:
+    data = snapshot("2026-01-01T00:00:00Z", algorithm=algorithm)
+    record = data["certificate_evidence"]["certificates"][0]
+    record["public_key_algorithm"] = algorithm
+    record["signature_algorithm"] = algorithm
+    write_run(tmp_path, "run-a", data)
+
+    cert, = WorkloadLoader(config_for(tmp_path)).load_namespace("sample").certificates
+
+    assert assess_certificate(cert).quantum_resistance == QuantumResistance.QUANTUM_SAFE
