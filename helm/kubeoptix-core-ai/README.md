@@ -50,7 +50,15 @@ The project uses a **Containerfile** (UBI 10). With `build.enabled=true`, the ch
 ./install.sh -f ./my-values.yaml
 ```
 
-After `oc start-build --wait`, the script waits for the `ImageStreamTag` from the BuildConfig before restarting the StatefulSet, which reduces pull failures such as `manifest unknown`. When `image.useBuildOutput=true`, the pod template also watches that `ImageStreamTag`, so later successful builds trigger a rollout automatically.
+Installation runs in two phases. First, `helm template` with `buildOnly=true` renders only build resources (and the namespace when requested), without the StatefulSet or Services, and applies them with `oc apply`. This preserves existing workloads during a rebuild. The build resources include Helm ownership annotations so the final release can adopt them. After `oc start-build --wait`, the script confirms that the BuildConfig output `ImageStreamTag` is available. Only then does Helm with `buildOnly=false` deploy the StatefulSet and Services and validate readiness. Build failures or a missing output image stop installation before workload deployment. With `build.enabled=false`, no build is triggered and the configured prebuilt image is used.
+
+`buildOnly` defaults to false when omitted, preserving direct Helm installations. When `image.useBuildOutput=true`, the pod template also watches the `ImageStreamTag`, so later successful builds trigger a rollout automatically.
+
+When Helm supports `--force-conflicts`, the installer uses it in the final upgrade
+to take ownership of chart fields previously managed by `oc apply` (for example,
+BuildConfig `.spec.triggers`). This resolves Helm 4 server-side apply conflicts
+without deleting or replacing the BuildConfig. Older Helm versions that do not
+provide this flag keep their existing upgrade behavior.
 
 Manual rebuild:
 

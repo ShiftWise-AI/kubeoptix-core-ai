@@ -44,6 +44,50 @@ reports accept only the exact BCP 47 locales `pt-BR`, `en-US`, `es-ES`, and `it-
 Missing, empty, unsupported, or unavailable settings stop report generation with an
 explicit configuration error; no language fallback is applied.
 
+If the endpoint returns HTTP 404, verify that `SYSTEM_SETTINGS_URL` addresses the
+correct service and that a system-settings record exists. The configurations API
+also returns 404 when no settings have been created yet. Create the settings
+through the configuration UI or API, choosing one of the supported locales above.
+The configurations API's default `en` is not accepted by this service; specify
+`en-US` explicitly for English reports. Do not send a `PUT` blindly: it also
+replaces fields in an existing settings record. Once configured, retry the analysis.
+
+### Certificate metadata
+
+The assessment recursively reads the harvester's OpenSSL metadata files from
+`<KUBEOPTIX_METADATA_DIR>/<namespace>/resources/certificates/**/*.txt`, including
+`run-*/<kind>/<name>/<key>-<index>.txt`. Existing Secret YAML inputs remain
+supported; no additional cluster collection is performed.
+
+When schema-version-2 or schema-version-3 files exist at
+`<KUBEOPTIX_METADATA_DIR>/<namespace>/resources/quantum-metadata/run-*/evidence.json`,
+the assessment selects the unique latest valid `collected_at` timestamp and uses
+only that snapshot's `certificate_evidence` for the certificate section. It does
+not mix certificates from other runs or fall back when the selected snapshot
+reports `not_collected`. A malformed snapshot or a tie for the latest timestamp
+prevents selection and is reported as an ingestion error; older snapshots are not
+silently substituted. When no quantum snapshot exists, legacy certificate files
+and Secret YAMLs remain available as before, and readiness remains insufficient.
+
+The certificate section presents a compact dashboard and an inventory showing
+each resource, associated workloads where known, public-key and signature
+algorithms, validity and quantum classification. Counts represent collected resource entries, not necessarily
+unique certificates. Missing or partial collection and the limitations of
+certificate-only classifications are stated in the report. Certificate
+metadata does not establish TLS, PKI or end-to-end post-quantum readiness;
+consult the selected evidence JSON securely for detailed observations and
+operator declarations, which are not independent verification.
+
+Each collected certificate entry, including chain members, is reported.
+Without a quantum snapshot, certificate files from separate runs are listed
+separately. Malformed files are recorded as ingestion errors
+without interrupting other certificates.
+
+Headings, tables, evidence and recommendations follow the selected system locale
+(`pt-BR`, `en-US`, `es-ES`, `it-IT`). Collected names and technical identifiers are
+preserved. Missing algorithm metadata remains unknown: a SHA-256 fingerprint does
+not identify the certificate's signature algorithm or prove quantum resistance.
+
 ### `POST /analysis`
 
 Runs analysis for one or more namespaces provided in the request. For each valid namespace, it writes a Markdown report to `KUBEOPTIX_OUTPUT_DIR`. The output directory is created automatically if it does not exist.

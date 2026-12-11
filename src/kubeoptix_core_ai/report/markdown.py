@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
+from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.helpers import (
     aggregate_runtime_usage,
     derive_scheduling_pool_selector,
@@ -37,6 +38,9 @@ from kubeoptix_core_ai.models.inventory import (
     SecretReference,
     ServiceSpec,
 )
+from kubeoptix_core_ai.analysis.certificates import (
+    assess_certificate,
+)
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.finding_groups import (
@@ -46,11 +50,16 @@ from kubeoptix_core_ai.report.finding_groups import (
 )
 from kubeoptix_core_ai.report.i18n import (
     babel_language,
+    certificate_message,
     resolve_system_locale,
     translate_report,
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
+from kubeoptix_core_ai.report.certificate_dashboard import (
+    build_certificate_dashboard,
+    render_certificate_dashboard,
+)
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_namespace_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
@@ -1662,6 +1671,106 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
     return intro + _md_table(("Secret (nome)", "Forma de uso", "Workload"), rows)
 
 
+def _certificate_assessment_section(
+    ctx: AnalysisContext, locale: str, now: datetime, *,
+    assets_dir: Path | None = None, assets_prefix: str = "",
+) -> str:
+    def t(message: str) -> str:
+        return certificate_message(message, locale)
+
+    unknown = t("Unknown")
+    statuses = {
+        "EXPIRED": t("Expired"), "EXPIRING_SOON": t("Expiring soon"),
+        "NOT_YET_VALID": t("Not yet valid"), "VALID": t("Valid"), "UNKNOWN": unknown,
+        "QUANTUM_SAFE": t("Quantum safe"), "QUANTUM_HYBRID": t("Hybrid"),
+        "QUANTUM_VULNERABLE": t("Quantum vulnerable"), "QUANTUM_LEGACY": t("Legacy"),
+        "QUANTUM_UNKNOWN": unknown,
+    }
+    assessments = tuple(assess_certificate(c, now=now) for c in ctx.certificates)
+    sections = [f"### 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
+    evidence = ctx.quantum_evidence
+    collection = (
+        t("Collected") if evidence and evidence.certificate_status == "collected" else
+        t("Not collected") if evidence and evidence.certificate_status == "not_collected" else
+        t("Quantum evidence unavailable or ambiguous")
+    )
+    sections.extend([f"**{t('Collection status')}:** {collection}", ""])
+    if ctx.bundle.quantum_evidence_error:
+        sections.extend([f"> {ctx.bundle.quantum_evidence_error}", ""])
+    if not assessments:
+        sections.append(t("No digital certificate metadata was found under resources/certificates/ or in collected Secrets."))
+        sections.extend(["", f"> {t('Certificate classifications do not establish end-to-end quantum readiness, TLS compatibility or trust; independent validation is required.')}"])
+        return "\n".join(sections)
+
+    dashboard = build_certificate_dashboard(assessments, now)
+    if assets_dir is not None:
+        filename = "certificate-dashboard.png"
+        render_certificate_dashboard(dashboard, assets_dir / filename, locale)
+        image_path = f"{assets_prefix}/{filename}" if assets_prefix else filename
+        sections.extend([_markdown_image(t("Digital Certificate Security"), image_path), ""])
+    sections.extend([
+        f"**{t('Certificates identified')}:** {dashboard.total} · "
+        f"**{t('Quantum vulnerable')}:** {dashboard.quantum['QUANTUM_VULNERABLE']} · "
+        f"**{t('Expired')}:** {dashboard.expiration['Expired']}",
+        "",
+        f"**{t('Quantum readiness distribution')}:** " + " · ".join(
+            f"{statuses[key]}: {count}" for key, count in dashboard.quantum.items()
+        ),
+        "",
+        f"**{t('Certificate expiration')}:** " + " · ".join(
+            f"{t(key)}: {count}" for key, count in dashboard.expiration.items()
+        ),
+        "",
+        f"**{t('Namespace risk')}:** " + " · ".join(
+            f"{name}: {t(risk.title())}" for name, _, _, risk in dashboard.namespaces
+        ),
+        "",
+        f"_{t('Risk is the highest certificate risk in this namespace.')}_",
+        "",
+        f"#### {t('Certificate Inventory')}",
+        "",
+    ])
+    inventory_rows = []
+    for assessment in assessments:
+        c = assessment.certificate
+        resource = f"{c.source.resource_kind}/{c.source.resource_name}"
+        workloads = c.workloads
+        if not workloads and c.source.resource_kind == "Secret":
+            workloads = tuple(sorted({
+                ref.workload for ref in ctx.secret_references
+                if ref.name == c.source.resource_name
+            }))
+        not_after = c.not_after
+        reference_time = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        days = (
+            str(((not_after if not_after.tzinfo else not_after.replace(tzinfo=timezone.utc)) - reference_time).days)
+            if not_after else unknown
+        )
+        inventory_rows.append((
+            f"{c.common_name or c.subject} ({c.name})" if c.common_name or c.subject else c.name,
+            c.namespace,
+            resource,
+            ", ".join(workloads) or unknown,
+            f"{t('Public key')}: {c.public_key_algorithm or unknown}; "
+            f"{t('Signature')}: {c.signature_algorithm or unknown}",
+            not_after.isoformat() if not_after else unknown,
+            days,
+            statuses.get(assessment.lifecycle_status.value, unknown),
+            statuses.get(assessment.quantum_resistance.value, unknown),
+        ))
+    sections.extend([
+        _md_table(
+            (t("Certificate"), "Namespace", t("Resource"), t("Workloads"),
+             t("Algorithm"), t("Not After"), t("Days remaining"), t("Lifecycle status"), t("Quantum status")),
+            inventory_rows,
+        ),
+        f"#### {t('Assessment limitations')}", "",
+        f"- {t('Certificate records are counted per resource; the same certificate may appear more than once.')}",
+        f"- {t('Certificate classifications do not establish end-to-end quantum readiness, TLS compatibility or trust; independent validation is required.')}",
+    ])
+    return "\n".join(sections)
+
+
 def _unique_operators(operators: tuple[OperatorCSVSpec, ...]) -> tuple[OperatorCSVSpec, ...]:
     seen: dict[str, OperatorCSVSpec] = {}
     for op in operators:
@@ -2140,6 +2249,8 @@ class MarkdownReportGenerator:
             sections.append(_configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)))
         sections.append(_secrets_table(ctx.secret_references))
 
+        sections.extend(["", "---", "", "{KUBEOPTIX_CERTIFICATE_SECTION}", ""])
+
         sections.extend(["", "---", "", "## 7. Plano de ação", ""])
         sections.append("### Plano de ação\n")
         sections.append(_action_plan_table(report.findings, section_ids))
@@ -2151,6 +2262,13 @@ class MarkdownReportGenerator:
 
         return _prepare_report_content(
             translate_report("\n".join(sections) + "\n", self._locale)
+            .replace(
+                "{KUBEOPTIX_CERTIFICATE_SECTION}",
+                _certificate_assessment_section(
+                    ctx, self._locale, bundle.generated_at,
+                    assets_dir=assets_dir, assets_prefix=assets_prefix,
+                ),
+            )
         )
 
 
@@ -2172,3 +2290,55 @@ def write_assessment_report(
         content = embed_markdown_images(content, markdown_dir=output_dir)
     path.write_bytes(content.encode(REPORT_FILE_ENCODING))
     return path
+
+
+def write_assessment_pdf(
+    bundle: AssessmentBundle,
+    output_dir: Path,
+    *,
+    locale: str | None = None,
+) -> Path:
+    """Export the assessment Markdown as PDF when Pandoc is available.
+
+    PDF conversion is optional; Markdown remains the canonical report artifact.
+    """
+    import shutil
+    import subprocess
+
+    if shutil.which("pandoc") is None:
+        raise RuntimeError(
+            "PDF export requires Pandoc. Generate the Markdown report instead "
+            "or install Pandoc with a PDF engine."
+        )
+    markdown_path = write_assessment_report(
+        bundle,
+        output_dir,
+        inline_images=True,
+        locale=locale,
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    clean_namespace = bundle.analysis.namespace.removeprefix("ml-")
+    pdf_path = output_dir / f"ml-{clean_namespace}.pdf"
+    pdf_source = output_dir / f".{pdf_path.stem}.pdf-source.md"
+    pdf_content = markdown_path.read_text(encoding=REPORT_FILE_ENCODING)
+    pdf_content = pdf_content.replace("babel-lang: brazil\n", "")
+    pdf_content = pdf_content.replace("lang: pt-BR\n", "lang: en-US\n")
+    pdf_source.write_text(pdf_content, encoding=REPORT_FILE_ENCODING)
+    try:
+        subprocess.run(
+            [
+                "pandoc",
+                str(pdf_source),
+                "--from=gfm",
+                "--standalone",
+                "--pdf-engine=xelatex",
+                "-V",
+                "lang=en-US",
+                "-o",
+                str(pdf_path),
+            ],
+            check=True,
+        )
+    finally:
+        pdf_source.unlink(missing_ok=True)
+    return pdf_path

@@ -1,0 +1,378 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+import pytest
+
+from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
+from kubeoptix_core_ai.discovery.scanner import discover_namespace
+from kubeoptix_core_ai.errors import ParseError
+from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
+from kubeoptix_core_ai.analysis.certificates import (
+    assess_certificate,
+    build_certificate_readiness,
+    detailed_lifecycle_status,
+    is_legacy_algorithm,
+    lifecycle_status,
+    quantum_resistance,
+)
+from kubeoptix_core_ai.models.certificate import (
+    CertificateLifecycleStatus,
+    CertificateRisk,
+    CertificateSpec,
+    QuantumResistance,
+)
+from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.models.inventory import SecretReference
+from kubeoptix_core_ai.parsers.certificate import (
+    parse_certificate_metadata,
+    parse_certificate_secret,
+)
+from kubeoptix_core_ai.report.markdown import (
+    MarkdownReportGenerator,
+    _certificate_assessment_section,
+)
+from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard
+from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
+
+
+@pytest.fixture
+def collected_certificates(tmp_path: Path) -> AnalyzerConfig:
+    root = tmp_path / "assessment" / "test-ns"
+    for kind, name, key, index, expiry in (
+        ("secrets", "Certificates", "tls.crt", 1, "Jan  1 00:00:00 2020 GMT"),
+        ("secrets", "Certificates", "tls.crt", 2, "Jan  1 00:00:00 2099 GMT"),
+        ("routes", "api", "certificate", 1, "Jan  1 00:00:00 2099 GMT"),
+        ("configmaps", "ca", "ca.crt", 1, "Jan  1 00:00:00 2099 GMT"),
+    ):
+        run = "run-b" if kind == "routes" else "run-a"
+        path = root / "resources" / "certificates" / run / kind / name / f"{key}-{index}.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"namespace=test-ns\nresource={kind}/{name}\nkey={key}\ncertificate_index={index}\n"
+            "subject=CN=Certificates,O=Example\nissuer=CN=Example CA\nserial=ABC123\n"
+            f"notBefore=Jan  1 00:00:00 2019 GMT\nnotAfter={expiry}\n"
+            "sha256 Fingerprint=AA:BB:CC\nX509v3 Subject Alternative Name:\n"
+            "    DNS:Certificates.example, DNS:other.example, IP Address:10.0.0.1\n"
+            "private_key=PRIVATE_DATA_MUST_NOT_BE_REPORTED\n",
+            encoding="utf-8",
+        )
+    (root / "resources" / "certificates" / "broken.txt").write_text(
+        "invalid metadata", encoding="utf-8"
+    )
+    nodes = tmp_path / "nodes"
+    nodes.mkdir()
+    return AnalyzerConfig(workloads_base=root.parent, worknodes_path=nodes)
+
+
+def test_recursive_certificate_ingestion_and_progress(collected_certificates) -> None:
+    root = collected_certificates.namespace_path("test-ns")
+    paths = discover_namespace(root)
+    inventory = scan_namespace_files(root)
+    progress: list[tuple[int, int]] = []
+    bundle = WorkloadLoader(collected_certificates).load_namespace(
+        "test-ns", on_file_processed=lambda done, total: progress.append((done, total))
+    )
+
+    assert len(paths.certificate_files) == 5
+    assert inventory.files_to_process_count == 5
+    assert paths.processable_file_count == 5
+    assert progress == [(i, 5) for i in range(1, 6)]
+    assert len(bundle.certificates) == 4
+    assert len(bundle.parse_errors) == 1
+    assert len(bundle.processed_files) == 4
+    secrets = [c for c in bundle.certificates if c.source.resource_kind == "Secret"]
+    assert {c.certificate_index for c in secrets} == {1, 2}
+    assert len({c.name for c in secrets}) == 2
+    leaf = next(c for c in secrets if c.certificate_index == 1)
+    assert leaf.common_name == "Certificates"
+    assert leaf.serial == "ABC123"
+    assert leaf.fingerprint == "AA:BB:CC"
+    assert leaf.sans == ("DNS:Certificates.example", "DNS:other.example", "IP Address:10.0.0.1")
+    assert leaf.not_after == datetime(2020, 1, 1, tzinfo=timezone.utc)
+    assert leaf.public_key_algorithm is None
+    assert leaf.signature_algorithm is None
+    assert leaf.is_self_signed is None
+    assert not leaf.usages
+    route = next(c for c in bundle.certificates if c.source.resource_kind == "Route")
+    assert route.usages == ("Ingress / Route",)
+    assert route.usage_confidence == "HIGH"
+    assert any(c.source.resource_kind == "ConfigMap" for c in bundle.certificates)
+
+
+@pytest.mark.parametrize(
+    ("locale", "title", "inventory_title", "unknown", "expired"),
+    [
+        ("pt-BR", "Segurança de certificados digitais e prontidão quântica", "Inventário de certificados", "Desconhecido", "Expirado"),
+        ("en-US", "Digital Certificate Security & Quantum Readiness", "Certificate Inventory", "Unknown", "Expired"),
+        ("es-ES", "Seguridad de certificados digitales y preparación cuántica", "Inventario de certificados", "Desconocido", "Caducado"),
+        ("it-IT", "Sicurezza dei certificati digitali e preparazione quantistica", "Inventario dei certificati", "Sconosciuto", "Scaduto"),
+    ],
+)
+def test_collected_certificate_report_is_localized(
+    collected_certificates, locale, title, inventory_title, unknown, expired,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    markdown = MarkdownReportGenerator(locale).generate(bundle)
+    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+
+    assert section.startswith(title)
+    assert f"#### {inventory_title}" in section
+    assert unknown in section
+    assert expired in section
+    assert "secrets/Certificates/tls.crt#1" in section
+    assert "secrets/Certificates/tls.crt#2" in section
+    assert "routes/api/certificate#1" in section
+    assert "configmaps/ca/ca.crt#1" in section
+    assert "Certificates (secrets/Certificates/tls.crt#1)" in section
+    assert "AA:BB:CC" not in section
+    assert "ABC123" not in section
+    assert "2020-01-01T00:00:00+00:00" in section
+    assert "QUANTUM_NOT_APPLICABLE" not in section
+    assert "QUANTUM_RESISTANT_COMPONENT" not in section
+    assert "PRIVATE_DATA_MUST_NOT_BE_REPORTED" not in markdown
+    if locale != "en-US":
+        assert "The certificate is expired." not in section
+        assert "Certificate Inventory" not in section
+        assert "Unknown" not in section
+
+    empty_ctx = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"certificates": ()}),
+        nodes=bundle.context.nodes,
+    )
+    empty = _certificate_assessment_section(empty_ctx, locale, bundle.generated_at)
+    assert title in empty
+    assert "resources/certificates/" in empty
+    if locale != "en-US":
+        assert "No digital certificate metadata" not in empty
+
+
+def test_collector_sha256_fingerprint_key_is_case_insensitive(tmp_path: Path) -> None:
+    path = tmp_path / "cert.txt"
+    path.write_text(
+        "namespace=test-ns\nresource=secrets/tls\nkey=tls.crt\ncertificate_index=1\n"
+        "subject=CN=example\nissuer=CN=issuer\n"
+        "SHA256 Fingerprint=AA:BB:CC\n",
+        encoding="utf-8",
+    )
+    certificate = parse_certificate_metadata(path, "test-ns")
+    assert certificate.fingerprint == "AA:BB:CC"
+
+
+@pytest.mark.parametrize("bad_value", ["invalid date", "Feb 30 00:00:00 2026 GMT"])
+def test_malformed_collector_dates_are_reported(tmp_path: Path, bad_value: str) -> None:
+    path = tmp_path / "cert.txt"
+    path.write_text(f"resource=secrets/tls\nnotAfter={bad_value}\n", encoding="utf-8")
+    with pytest.raises(ParseError, match="Invalid certificate validity date"):
+        parse_certificate_metadata(path, "test-ns")
+
+
+def certificate(**updates):
+    values = {
+        "name": "example",
+        "namespace": "test-ns",
+        "secret_name": "example",
+        "source": DataSourceRef(
+            file_path="/tmp/secret.yaml",
+            resource_kind="Secret",
+            resource_name="example",
+            namespace="test-ns",
+        ),
+    }
+    values.update(updates)
+    return CertificateSpec(**values)
+
+
+def test_certificate_metadata_is_parsed_without_private_key(tmp_path: Path) -> None:
+    path = tmp_path / "resources" / "secrets" / "tls-secret.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        yaml.safe_dump({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {
+                "name": "tls-secret",
+                "namespace": "test-ns",
+                "annotations": {
+                    "kubeoptix.io/certificate-issuer": "Test CA",
+                    "kubeoptix.io/certificate-common-name": "api.example",
+                    "kubeoptix.io/certificate-public-key-algorithm": "RSA",
+                    "kubeoptix.io/certificate-key-size": "2048",
+                },
+            },
+            "type": "kubernetes.io/tls",
+            "data": {"tls.key": "SECRET_MUST_NOT_BE_REPORTED"},
+        }),
+        encoding="utf-8",
+    )
+
+    parsed = parse_certificate_secret(path)
+
+    assert parsed is not None
+    assert parsed.secret_name == "tls-secret"
+    assert parsed.issuer == "Test CA"
+    assert parsed.common_name == "api.example"
+    assert parsed.public_key_algorithm == "RSA"
+    assert parsed.key_size == 2048
+
+
+def test_expiration_and_expiring_soon_classification() -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    expired = certificate(not_after=now - timedelta(days=1))
+    soon = certificate(not_after=now + timedelta(days=10))
+
+    assert lifecycle_status(expired, now) == CertificateLifecycleStatus.EXPIRED
+    assert lifecycle_status(soon, now) == CertificateLifecycleStatus.EXPIRING_SOON
+
+
+def test_legacy_sha1_and_weak_rsa_are_classified() -> None:
+    weak = certificate(public_key_algorithm="RSA", key_size=1024, signature_algorithm="SHA1WithRSA")
+
+    assert is_legacy_algorithm(weak)
+    assert quantum_resistance(weak) == QuantumResistance.QUANTUM_VULNERABLE
+    assessment = assess_certificate(weak)
+    assert assessment.risk == CertificateRisk.CRITICAL
+
+
+def test_post_quantum_component_and_unknown_metadata() -> None:
+    pq = certificate(public_key_algorithm="ML-DSA-65", signature_algorithm="ML-DSA")
+    unknown = certificate()
+
+    assert quantum_resistance(pq) == QuantumResistance.QUANTUM_SAFE
+    assert assess_certificate(pq).risk == CertificateRisk.LOW
+    assert quantum_resistance(unknown) == QuantumResistance.QUANTUM_UNKNOWN
+    assert assess_certificate(unknown).risk == CertificateRisk.UNKNOWN
+
+
+def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:
+    rsa = assess_certificate(certificate(public_key_algorithm="RSA", key_size=2048))
+    pq = assess_certificate(certificate(
+        public_key_algorithm="ML-DSA-65",
+        signature_algorithm="ML-DSA-65",
+    ))
+
+    readiness = build_certificate_readiness((rsa, pq))
+
+    assert readiness.total == 2
+    assert readiness.rsa_percent == 50.0
+    assert readiness.post_quantum_percent == 50.0
+    assert readiness.quantum_vulnerable_count == 1
+    assert readiness.quantum_readiness_score == 60
+    assert readiness.quantum_readiness_classification == "PARTIALLY_READY"
+    assert readiness.risk_by_namespace["test-ns"]["HIGH"] == 1
+
+
+def test_certificate_dashboard_expiration_windows_and_unknowns() -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    offsets = (-1, 0, 7, 7.5, 30, 60, 90, 91)
+    assessments = tuple(
+        assess_certificate(
+            certificate(not_after=now + timedelta(days=offset), public_key_algorithm="RSA"),
+            now=now,
+        )
+        for offset in offsets
+    ) + (assess_certificate(certificate(), now=now),)
+    dashboard = build_certificate_dashboard(assessments, now)
+
+    assert list(dashboard.expiration.values()) == [1, 2, 2, 1, 1, 1, 1]
+    assert dashboard.quantum["QUANTUM_VULNERABLE"] == 8
+    assert dashboard.quantum["QUANTUM_UNKNOWN"] == 1
+    assert dashboard.namespaces == (("test-ns", 8, 1, "CRITICAL"),)
+
+
+def test_certificate_dashboard_image_and_inventory(
+    collected_certificates: AnalyzerConfig, tmp_path: Path,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    section = _certificate_assessment_section(
+        bundle.context, "pt-BR", bundle.generated_at,
+        assets_dir=tmp_path / "assets", assets_prefix="assets",
+    )
+    assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
+    assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
+    assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até | Dias restantes |" in section
+    assert "Chave pública: Desconhecido; Assinatura: Desconhecido" in section
+    assert "Impressão digital" not in section
+    assert "Número de série" not in section
+
+
+def test_certificate_inventory_distinguishes_algorithm_components(
+    collected_certificates: AnalyzerConfig,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    certificates = (
+        certificate(name="both", public_key_algorithm="RSA", signature_algorithm="sha256WithRSAEncryption"),
+        certificate(name="key-only", public_key_algorithm="ML-DSA-65"),
+        certificate(name="signature-only", signature_algorithm="ecdsa-with-SHA256"),
+    )
+    context = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"certificates": certificates}),
+        nodes=bundle.context.nodes,
+    )
+    section = _certificate_assessment_section(context, "pt-BR", bundle.generated_at)
+    assert "Chave pública: RSA; Assinatura: sha256WithRSAEncryption" in section
+    assert "Chave pública: ML-DSA-65; Assinatura: Desconhecido" in section
+    assert "Chave pública: Desconhecido; Assinatura: ecdsa-with-SHA256" in section
+
+
+def test_certificate_inventory_uses_evidenced_secret_workloads(
+    collected_certificates: AnalyzerConfig,
+) -> None:
+    bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
+    secret = next(c for c in bundle.context.certificates if c.source.resource_kind == "Secret")
+    ref = SecretReference(
+        name=secret.source.resource_name, usage="volume", workload="backend", source=secret.source,
+    )
+    context = type(bundle.context)(
+        bundle=bundle.context.bundle.model_copy(update={"secret_references": (ref,)}),
+        nodes=bundle.context.nodes,
+    )
+    section = _certificate_assessment_section(context, "pt-BR", bundle.generated_at)
+    secret_row = next(line for line in section.splitlines() if secret.name in line)
+    route_row = next(line for line in section.splitlines() if "routes/api/certificate#1" in line)
+    assert "| Secret/Certificates | backend |" in secret_row
+    assert "| Route/api | Desconhecido |" in route_row
+
+
+def test_detailed_expiration_bands_are_configurable_and_independent() -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cases = (
+        (5, CertificateLifecycleStatus.EXPIRING_CRITICAL),
+        (20, CertificateLifecycleStatus.EXPIRING_HIGH),
+        (45, CertificateLifecycleStatus.EXPIRING_MEDIUM),
+        (75, CertificateLifecycleStatus.EXPIRING_LOW),
+        (180, CertificateLifecycleStatus.VALID),
+    )
+    for days, expected in cases:
+        assessed = certificate(not_after=now + timedelta(days=days))
+        assert detailed_lifecycle_status(assessed, now) == expected
+
+
+def test_risk_scores_are_explainable_and_normalized() -> None:
+    weak = assess_certificate(certificate(
+        public_key_algorithm="RSA",
+        key_size=1024,
+        signature_algorithm="SHA1WithRSA",
+        chain_verified=False,
+    ), now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    assert 0 <= weak.conventional_security_score <= 100
+    assert 0 <= weak.quantum_risk_score <= 100
+    assert 0 <= weak.lifecycle_risk_score <= 100
+    assert 0 <= weak.overall_certificate_risk_score <= 100
+    assert 0 <= weak.data_completeness <= 1
+    assert weak.scoring_rules
+    assert weak.risk == CertificateRisk.CRITICAL
+
+
+def test_mlkem_is_not_treated_as_certificate_signature_safeness() -> None:
+    cert = certificate(
+        public_key_algorithm="RSA",
+        signature_algorithm="ML-KEM-768",
+    )
+    assert quantum_resistance(cert) == QuantumResistance.QUANTUM_VULNERABLE

@@ -16,7 +16,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -25,6 +25,19 @@ from kubeoptix_core_ai.api.assessment import (
     NamespaceNotFoundError,
     dedupe_namespaces,
 )
+from kubeoptix_core_ai.analysis.certificates import (
+    CERTIFICATE_RULE_VERSION,
+    assess_certificate,
+    build_certificate_readiness,
+    normalize_algorithm,
+)
+from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.models.certificate import (
+    CertificateAssessment,
+    CertificateReadiness,
+)
+from kubeoptix_core_ai.models.finding import Finding
+from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -150,6 +163,39 @@ class AnalysisResponse(BaseModel):
 
     status: str
     reports: list[NamespaceReportResponse]
+
+
+class CertificateAssessmentResponse(BaseModel):
+    """Contrato estruturado do domínio de segurança de certificados."""
+
+    namespace: str
+    assessment_version: str = "certificate-intelligence/v1"
+    rule_version: str = CERTIFICATE_RULE_VERSION
+    assessment_timestamp: datetime
+    certificates: list[CertificateAssessment]
+    indicators: CertificateReadiness
+
+
+class CertificateInventoryResponse(BaseModel):
+    namespace: str
+    assessment_timestamp: datetime
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+    certificates: list[CertificateAssessment]
+
+
+class CertificateDistributionResponse(BaseModel):
+    namespace: str
+    assessment_timestamp: datetime
+    distributions: dict[str, Any]
+
+
+class CertificateFindingsResponse(BaseModel):
+    namespace: str
+    assessment_timestamp: datetime
+    total: int = Field(ge=0)
+    findings: list[Finding]
 
 
 class ReportAcceptedResponse(BaseModel):
@@ -378,6 +424,330 @@ async def health() -> HealthResponse:
         version=APP_VERSION,
         uptime_seconds=_uptime_seconds(),
         mark_down_file=str(_resolve_mark_down_file()) if _resolve_mark_down_file() else None,
+    )
+
+
+def _load_certificate_assessments(namespace: str):
+    service = _get_assessment_service()
+    try:
+        service.validate_namespaces([namespace])
+        config = AnalyzerConfig.from_metadata_dir(service.assessment_dir)
+        bundle = AssessmentPipeline(config).run(namespace, enable_ml=False)
+    except NamespaceNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(exc),
+                "missing_namespaces": exc.missing,
+            },
+        ) from exc
+    except ConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(exc)},
+        ) from exc
+
+    assessments = tuple(
+        assess_certificate(certificate, now=bundle.generated_at)
+        for certificate in bundle.context.certificates
+    )
+    return bundle, assessments
+
+
+@app.get(
+    "/api/certificates/{namespace}/summary",
+    response_model=CertificateAssessmentResponse,
+)
+async def certificate_summary(namespace: str) -> CertificateAssessmentResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    return CertificateAssessmentResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        certificates=list(assessments),
+        indicators=build_certificate_readiness(assessments, now=bundle.generated_at),
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}/inventory",
+    response_model=CertificateInventoryResponse,
+)
+async def certificate_inventory(
+    namespace: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+    search: str | None = None,
+    quantum: str | None = None,
+    legacy: bool | None = None,
+    risk: str | None = None,
+    expiration: str | None = None,
+) -> CertificateInventoryResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    items = list(assessments)
+
+    if search:
+        needle = search.casefold()
+        items = [
+            item for item in items
+            if any(
+                needle in (value or "").casefold()
+                for value in (
+                    item.certificate.subject,
+                    item.certificate.common_name,
+                    item.certificate.issuer,
+                    item.certificate.resource_key,
+                    item.certificate.secret_name,
+                )
+            )
+        ]
+    if quantum:
+        items = [item for item in items if item.quantum_resistance.value == quantum.upper()]
+    if legacy is not None:
+        items = [item for item in items if item.legacy is legacy]
+    if risk:
+        items = [item for item in items if item.risk.value == risk.upper()]
+    if expiration:
+        items = [
+            item for item in items
+            if item.lifecycle_status.value == expiration.upper()
+            or item.lifecycle_band.value == expiration.upper()
+        ]
+
+    risk_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "UNKNOWN": 4}
+    lifecycle_order = {
+        "EXPIRED": 0,
+        "EXPIRING_CRITICAL": 1,
+        "EXPIRING_HIGH": 2,
+        "EXPIRING_SOON": 3,
+        "EXPIRING_MEDIUM": 4,
+        "EXPIRING_LOW": 5,
+    }
+    items.sort(
+        key=lambda item: (
+            risk_order[item.risk.value],
+            lifecycle_order.get(item.lifecycle_band.value, 6),
+            0 if item.quantum_resistance.value == "QUANTUM_VULNERABLE" else 1,
+            item.certificate.subject or item.certificate.name,
+        )
+    )
+
+    total = len(items)
+    start = (page - 1) * page_size
+    return CertificateInventoryResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        total=total,
+        page=page,
+        page_size=page_size,
+        certificates=items[start:start + page_size],
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}/quantum-readiness",
+)
+async def certificate_quantum_readiness(namespace: str) -> CertificateReadiness:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    return build_certificate_readiness(assessments, now=bundle.generated_at)
+
+
+@app.get(
+    "/api/certificates/{namespace}/expiration",
+    response_model=CertificateDistributionResponse,
+)
+async def certificate_expiration(namespace: str) -> CertificateDistributionResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    distribution = {
+        "EXPIRED": 0,
+        "0-7_DAYS": 0,
+        "8-30_DAYS": 0,
+        "31-60_DAYS": 0,
+        "61-90_DAYS": 0,
+        "MORE_THAN_90_DAYS": 0,
+        "UNKNOWN": 0,
+    }
+    for item in assessments:
+        not_after = item.certificate.not_after
+        if not_after is None:
+            distribution["UNKNOWN"] += 1
+            continue
+        if not_after.tzinfo is None:
+            not_after = not_after.replace(tzinfo=UTC)
+        days = (not_after - bundle.generated_at).total_seconds() / 86400
+        if days < 0:
+            distribution["EXPIRED"] += 1
+        elif days <= 7:
+            distribution["0-7_DAYS"] += 1
+        elif days <= 30:
+            distribution["8-30_DAYS"] += 1
+        elif days <= 60:
+            distribution["31-60_DAYS"] += 1
+        elif days <= 90:
+            distribution["61-90_DAYS"] += 1
+        else:
+            distribution["MORE_THAN_90_DAYS"] += 1
+    return CertificateDistributionResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        distributions={"expiration": distribution},
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}/algorithms",
+    response_model=CertificateDistributionResponse,
+)
+async def certificate_algorithms(namespace: str) -> CertificateDistributionResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    public_keys = {
+        "RSA": 0, "ECDSA_ECC": 0, "EDDSA": 0, "DSA": 0,
+        "ML_DSA": 0, "SLH_DSA": 0, "OTHER_UNKNOWN": 0,
+    }
+    signatures = {
+        "RSA": 0, "ECDSA_ECC": 0, "EDDSA": 0, "DSA": 0,
+        "ML_DSA": 0, "SLH_DSA": 0, "OTHER_UNKNOWN": 0,
+    }
+
+    def bucket(value: str | None) -> str:
+        normalized = normalize_algorithm(value)
+        if "MLDSA" in normalized:
+            return "ML_DSA"
+        if "SLHDSA" in normalized:
+            return "SLH_DSA"
+        if "RSA" in normalized:
+            return "RSA"
+        if any(token in normalized for token in ("ECDSA", "ECC", "ECDH", "ECPUBLICKEY")):
+            return "ECDSA_ECC"
+        if "ED25519" in normalized or "ED448" in normalized or "EDDSA" in normalized:
+            return "EDDSA"
+        if normalized.startswith("DSA") or "DSA" in normalized:
+            return "DSA"
+        return "OTHER_UNKNOWN"
+
+    for item in assessments:
+        public_keys[bucket(item.certificate.public_key_algorithm)] += 1
+        signatures[bucket(item.certificate.signature_algorithm)] += 1
+    return CertificateDistributionResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        distributions={"public_key": public_keys, "signature": signatures},
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}/findings",
+    response_model=CertificateFindingsResponse,
+)
+async def certificate_findings(
+    namespace: str,
+    severity: str | None = None,
+    category: str | None = None,
+) -> CertificateFindingsResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    del assessments
+    findings = [finding for finding in bundle.analysis.findings if finding.category == "CERT"]
+    if severity:
+        findings = [finding for finding in findings if finding.severity.value == severity.upper()]
+    if category:
+        findings = [finding for finding in findings if finding.category == category.upper()]
+    return CertificateFindingsResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        total=len(findings),
+        findings=findings,
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}/namespaces",
+    response_model=CertificateDistributionResponse,
+)
+async def certificate_namespaces(namespace: str) -> CertificateDistributionResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    indicators = build_certificate_readiness(assessments, now=bundle.generated_at)
+    return CertificateDistributionResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        distributions={"namespace": indicators.risk_by_namespace},
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}/roadmap",
+)
+async def certificate_roadmap(namespace: str) -> dict[str, object]:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    del assessments
+    grouped: dict[str, dict[str, object]] = {}
+    findings = [finding for finding in bundle.analysis.findings if finding.category == "CERT"]
+    for finding in findings:
+        priority = finding.remediation_priority or "MEDIUM_TERM"
+        group = grouped.setdefault(priority, {
+            "priority": priority,
+            "finding_count": 0,
+            "affected_namespaces": set(),
+            "affected_certificates": set(),
+            "recommendations": set(),
+        })
+        group["finding_count"] = int(group["finding_count"]) + 1
+        group["affected_namespaces"] = set(group["affected_namespaces"]) | {finding.namespace}
+        if finding.certificate_id:
+            group["affected_certificates"] = set(group["affected_certificates"]) | {finding.certificate_id}
+        if finding.recommendation:
+            group["recommendations"] = set(group["recommendations"]) | {finding.recommendation}
+
+    roadmap = []
+    for priority in ("IMMEDIATE", "SHORT_TERM", "MEDIUM_TERM", "LONG_TERM"):
+        if priority not in grouped:
+            continue
+        group = grouped[priority]
+        roadmap.append({
+            "priority": priority,
+            "finding_count": group["finding_count"],
+            "affected_certificates": len(group["affected_certificates"]),
+            "affected_namespaces": sorted(group["affected_namespaces"]),
+            "recommendations": sorted(group["recommendations"]),
+        })
+    return {
+        "namespace": namespace,
+        "assessment_timestamp": bundle.generated_at,
+        "items": roadmap,
+    }
+
+
+@app.get(
+    "/api/certificates/{namespace}/{certificate_id}",
+)
+async def certificate_detail(namespace: str, certificate_id: str) -> CertificateAssessment:
+    _, assessments = _load_certificate_assessments(namespace)
+    for item in assessments:
+        certificate = item.certificate
+        candidates = (
+            certificate.fingerprint,
+            certificate.certificate_id,
+            certificate.name,
+            certificate.resource_key,
+        )
+        if certificate_id in candidates:
+            return item
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail={"message": "Certificado não encontrado", "certificate_id": certificate_id},
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}",
+    response_model=CertificateAssessmentResponse,
+    summary="Consultar segurança e prontidão quântica de certificados",
+)
+async def certificate_assessment(namespace: str) -> CertificateAssessmentResponse:
+    bundle, assessments = _load_certificate_assessments(namespace)
+    return CertificateAssessmentResponse(
+        namespace=namespace,
+        assessment_timestamp=bundle.generated_at,
+        certificates=list(assessments),
+        indicators=build_certificate_readiness(assessments, now=bundle.generated_at),
     )
 
 

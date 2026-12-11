@@ -257,6 +257,60 @@ def test_analysis_returns_400_for_invalid_namespace_name(
     assert "inválido" in response.json()["detail"]["message"].lower()
 
 
+def test_certificate_summary_returns_structured_assessment(
+    assessment_client: TestClient,
+) -> None:
+    response = assessment_client.get(
+        f"/api/certificates/{EXAMPLE_NAMESPACE}/summary",
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["namespace"] == EXAMPLE_NAMESPACE
+    assert "assessment_timestamp" in body
+    assert isinstance(body["certificates"], list)
+    assert "indicators" in body
+
+
+def test_certificate_inventory_supports_pagination(
+    assessment_client: TestClient,
+) -> None:
+    response = assessment_client.get(
+        f"/api/certificates/{EXAMPLE_NAMESPACE}/inventory",
+        params={"page": 1, "page_size": 25},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["namespace"] == EXAMPLE_NAMESPACE
+    assert body["page"] == 1
+    assert body["page_size"] == 25
+    assert body["total"] >= 0
+    assert isinstance(body["certificates"], list)
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "quantum-readiness",
+        "expiration",
+        "algorithms",
+        "findings",
+        "namespaces",
+        "roadmap",
+    ],
+)
+def test_certificate_dashboard_contracts_return_200(
+    assessment_client: TestClient,
+    suffix: str,
+) -> None:
+    response = assessment_client.get(
+        f"/api/certificates/{EXAMPLE_NAMESPACE}/{suffix}",
+    )
+
+    assert response.status_code == 200
+
+
 def test_analysis_returns_500_on_internal_failure(
     assessment_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
