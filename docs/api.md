@@ -59,7 +59,7 @@ The assessment recursively reads the harvester's OpenSSL metadata files from
 `run-*/<kind>/<name>/<key>-<index>.txt`. Existing Secret YAML inputs remain
 supported; no additional cluster collection is performed.
 
-When schema-version-2 files exist at
+When schema-version-2 or schema-version-3 files exist at
 `<KUBEOPTIX_METADATA_DIR>/<namespace>/resources/quantum-metadata/run-*/evidence.json`,
 the assessment selects the unique latest valid `collected_at` timestamp and uses
 only that snapshot's `certificate_evidence` for the certificate section. It does

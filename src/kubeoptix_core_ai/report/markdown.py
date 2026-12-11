@@ -1715,6 +1715,7 @@ def _certificate_assessment_section(
     detail_rows: list[tuple[str, ...]] = []
     finding_rows: list[tuple[str, ...]] = []
     critical_rows: list[tuple[str, ...]] = []
+    score_rows: list[tuple[str, ...]] = []
     algorithm_counts: Counter[str] = Counter()
     risk_counts: Counter[str] = Counter()
     quantum_counts: Counter[str] = Counter()
@@ -1766,6 +1767,17 @@ def _certificate_assessment_section(
             if assessment.risk.value == "UNKNOWN" else t("Renew expired certificates; replace unsafe algorithms and weak keys."),
         )
         finding_rows.append(row)
+        score_rows.append((
+            identifier,
+            str(assessment.overall_certificate_risk_score),
+            str(assessment.conventional_security_score),
+            str(assessment.quantum_risk_score),
+            str(assessment.lifecycle_risk_score),
+            str(assessment.certificate_hygiene_score),
+            f"{assessment.data_completeness:.0%}",
+            assessment.confidence,
+            ", ".join(assessment.scoring_rules) or unknown,
+        ))
         if assessment.risk.value == "CRITICAL":
             critical_rows.append(row)
 
@@ -1774,6 +1786,10 @@ def _certificate_assessment_section(
         f"- {t('Certificates identified')}: **{readiness.total}**.",
         f"- {t('Identified quantum-vulnerable certificates')}: **{readiness.quantum_vulnerable_count}**.",
         f"- {t('Certificates requiring lifecycle attention')}: **{readiness.lifecycle_attention_count}**.",
+        f"- {t('Quantum-safe certificates')}: **{readiness.quantum_safe_certificates}**.",
+        f"- {t('Quantum-hybrid certificates')}: **{readiness.quantum_hybrid_certificates}**.",
+        f"- {t('Unknown/incomplete quantum certificates')}: **{readiness.quantum_unknown_certificates}**.",
+        f"- {t('Inventory coverage')}: **{readiness.quantum_inventory_coverage:.1f}%**.",
         "", t("Only collected metadata is assessed. Missing algorithms, trust validation and TLS negotiation remain unknown; a fingerprint hash does not identify the signature algorithm."),
         "", f"### 2. {t('Certificate Inventory')}", "",
         table(("Certificate", "Namespace", "Resource", "Key / Index", "Subject / CN", "Issuer", "SANs"), inventory_rows),
@@ -1781,6 +1797,8 @@ def _certificate_assessment_section(
         table(("Certificate", "Serial", "SHA-256 fingerprint", "Certificate chain", "Extensions", "Source"), detail_rows),
         "", f"### 3. {t('Certificate Lifecycle Analysis')}", "",
         table(("Certificate", "Not Before", "Not After", "Days remaining", "Lifecycle status", "Self-signed", "Chain verified", "Risk"), lifecycle_rows),
+        "", f"### 3.1. {t('Explainable Certificate Risk Scores')}", "",
+        table(("Certificate", "Overall", "Conventional", "Quantum", "Lifecycle", "Hygiene", "Data completeness", "Confidence", "Scoring rules"), score_rows),
         "", f"### 4. {t('Legacy Cryptography Detection')}", "",
         f"- {t('Certificates with identified legacy algorithms')}: **{readiness.legacy_percent:.1f}%**.",
         t("Rules check SHA-1, MD5, DSA, weak RSA keys and obsolete ECC curves when algorithm metadata is available."),

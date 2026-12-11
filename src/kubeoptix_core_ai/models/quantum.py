@@ -71,6 +71,9 @@ class QuantumEvidence(BaseModel):
     collected_at: datetime
     source_path: str
     certificate_status: str
+    tls_probe_enabled: bool | None = None
+    readiness_summary: dict[str, Any] = Field(default_factory=dict)
+    limitations: tuple[str, ...] = ()
     routes: tuple[RouteEvidence, ...] = ()
     pods: tuple[PodEvidence, ...] = ()
     tls_client: str | None = None

@@ -14,6 +14,7 @@ from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.analysis.certificates import (
     assess_certificate,
     build_certificate_readiness,
+    detailed_lifecycle_status,
     is_legacy_algorithm,
     lifecycle_status,
     quantum_resistance,
@@ -149,6 +150,18 @@ def test_collected_certificate_report_is_localized(
         assert "No digital certificate metadata" not in empty
 
 
+def test_collector_sha256_fingerprint_key_is_case_insensitive(tmp_path: Path) -> None:
+    path = tmp_path / "cert.txt"
+    path.write_text(
+        "namespace=test-ns\nresource=secrets/tls\nkey=tls.crt\ncertificate_index=1\n"
+        "subject=CN=example\nissuer=CN=issuer\n"
+        "SHA256 Fingerprint=AA:BB:CC\n",
+        encoding="utf-8",
+    )
+    certificate = parse_certificate_metadata(path, "test-ns")
+    assert certificate.fingerprint == "AA:BB:CC"
+
+
 @pytest.mark.parametrize("bad_value", ["invalid date", "Feb 30 00:00:00 2026 GMT"])
 def test_malformed_collector_dates_are_reported(tmp_path: Path, bad_value: str) -> None:
     path = tmp_path / "cert.txt"
@@ -228,15 +241,18 @@ def test_post_quantum_component_and_unknown_metadata() -> None:
     pq = certificate(public_key_algorithm="ML-DSA-65", signature_algorithm="ML-DSA")
     unknown = certificate()
 
-    assert quantum_resistance(pq) == QuantumResistance.QUANTUM_RESISTANT_COMPONENT
+    assert quantum_resistance(pq) == QuantumResistance.QUANTUM_SAFE
     assert assess_certificate(pq).risk == CertificateRisk.LOW
-    assert quantum_resistance(unknown) == QuantumResistance.QUANTUM_NOT_APPLICABLE
+    assert quantum_resistance(unknown) == QuantumResistance.QUANTUM_UNKNOWN
     assert assess_certificate(unknown).risk == CertificateRisk.UNKNOWN
 
 
 def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:
     rsa = assess_certificate(certificate(public_key_algorithm="RSA", key_size=2048))
-    pq = assess_certificate(certificate(public_key_algorithm="ML-DSA-65"))
+    pq = assess_certificate(certificate(
+        public_key_algorithm="ML-DSA-65",
+        signature_algorithm="ML-DSA-65",
+    ))
 
     readiness = build_certificate_readiness((rsa, pq))
 
@@ -245,3 +261,41 @@ def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:
     assert readiness.post_quantum_percent == 50.0
     assert readiness.quantum_vulnerable_count == 1
     assert readiness.risk_by_namespace["test-ns"]["HIGH"] == 1
+
+
+def test_detailed_expiration_bands_are_configurable_and_independent() -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cases = (
+        (5, CertificateLifecycleStatus.EXPIRING_CRITICAL),
+        (20, CertificateLifecycleStatus.EXPIRING_HIGH),
+        (45, CertificateLifecycleStatus.EXPIRING_MEDIUM),
+        (75, CertificateLifecycleStatus.EXPIRING_LOW),
+        (180, CertificateLifecycleStatus.VALID),
+    )
+    for days, expected in cases:
+        assessed = certificate(not_after=now + timedelta(days=days))
+        assert detailed_lifecycle_status(assessed, now) == expected
+
+
+def test_risk_scores_are_explainable_and_normalized() -> None:
+    weak = assess_certificate(certificate(
+        public_key_algorithm="RSA",
+        key_size=1024,
+        signature_algorithm="SHA1WithRSA",
+        chain_verified=False,
+    ), now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+    assert 0 <= weak.conventional_security_score <= 100
+    assert 0 <= weak.quantum_risk_score <= 100
+    assert 0 <= weak.lifecycle_risk_score <= 100
+    assert 0 <= weak.overall_certificate_risk_score <= 100
+    assert weak.scoring_rules
+    assert weak.risk == CertificateRisk.CRITICAL
+
+
+def test_mlkem_is_not_treated_as_certificate_signature_safeness() -> None:
+    cert = certificate(
+        public_key_algorithm="RSA",
+        signature_algorithm="ML-KEM-768",
+    )
+    assert quantum_resistance(cert) == QuantumResistance.QUANTUM_VULNERABLE

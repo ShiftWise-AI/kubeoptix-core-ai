@@ -115,7 +115,14 @@ def parse_certificate_metadata(file_path: Path, namespace: str) -> CertificateSp
         resource_key=key,
         certificate_index=certificate_index,
         serial=fields.get("serial"),
-        fingerprint=fields.get("sha256 Fingerprint"),
+        fingerprint=next(
+            (
+                value
+                for key, value in fields.items()
+                if key.lower() == "sha256 fingerprint"
+            ),
+            None,
+        ),
         signature_algorithm=fields.get("signature_algorithm"),
         public_key_algorithm=fields.get("public_key_algorithm"),
         key_size=int(bits.group(1)) if bits else None,

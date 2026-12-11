@@ -25,6 +25,17 @@ from kubeoptix_core_ai.api.assessment import (
     NamespaceNotFoundError,
     dedupe_namespaces,
 )
+from kubeoptix_core_ai.analysis.certificates import (
+    CERTIFICATE_RULE_VERSION,
+    assess_certificate,
+    build_certificate_readiness,
+)
+from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.models.certificate import (
+    CertificateAssessment,
+    CertificateReadiness,
+)
+from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -150,6 +161,16 @@ class AnalysisResponse(BaseModel):
 
     status: str
     reports: list[NamespaceReportResponse]
+
+
+class CertificateAssessmentResponse(BaseModel):
+    """Contrato estruturado do domínio de segurança de certificados."""
+
+    namespace: str
+    assessment_version: str = "certificate-intelligence/v1"
+    rule_version: str = CERTIFICATE_RULE_VERSION
+    certificates: list[CertificateAssessment]
+    indicators: CertificateReadiness
 
 
 class ReportAcceptedResponse(BaseModel):
@@ -378,6 +399,42 @@ async def health() -> HealthResponse:
         version=APP_VERSION,
         uptime_seconds=_uptime_seconds(),
         mark_down_file=str(_resolve_mark_down_file()) if _resolve_mark_down_file() else None,
+    )
+
+
+@app.get(
+    "/api/certificates/{namespace}",
+    response_model=CertificateAssessmentResponse,
+    summary="Consultar segurança e prontidão quântica de certificados",
+)
+async def certificate_assessment(namespace: str) -> CertificateAssessmentResponse:
+    service = _get_assessment_service()
+    try:
+        service.validate_namespaces([namespace])
+        config = AnalyzerConfig.from_metadata_dir(service.assessment_dir)
+        bundle = AssessmentPipeline(config).run(namespace, enable_ml=False)
+    except NamespaceNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(exc),
+                "missing_namespaces": exc.missing,
+            },
+        ) from exc
+    except ConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(exc)},
+        ) from exc
+
+    assessments = tuple(
+        assess_certificate(certificate, now=bundle.generated_at)
+        for certificate in bundle.context.certificates
+    )
+    return CertificateAssessmentResponse(
+        namespace=namespace,
+        certificates=list(assessments),
+        indicators=build_certificate_readiness(assessments),
     )
 
 

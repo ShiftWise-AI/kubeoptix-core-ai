@@ -103,6 +103,55 @@ def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: P
     }[locale] in report
 
 
+def test_harvester_schema_v3_nested_certificate_metadata_is_ingested(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z", algorithm="rsaEncryption")
+    data["schema_version"] = 3
+    data["tls_probe_enabled"] = True
+    data["readiness_summary"] = {
+        "status": "insufficient_metadata",
+        "required_validation_coverage_percent": 0.0,
+        "required_validations": ["clients", "servers", "tls_libraries", "pki"],
+        "readiness_assessed": False,
+    }
+    record = data["certificate_evidence"]["certificates"][0]
+    record["certificate_format"] = "PEM"
+    record["public_key_oid"] = "1.2.840.113549.1.1.1"
+    record["signature_algorithm_oid"] = "1.2.840.10045.4.3.2"
+    record["validity"] = {
+        "not_before": record["not_before"],
+        "not_after": record["not_after"],
+        "expiration_status": "VALID",
+    }
+    record["cryptographic_metadata"] = {
+        "public_key_algorithm": "RSA",
+        "public_key_size": 2048,
+        "signature_algorithm": "ECDSA",
+        "signature_hash_algorithm": "SHA-256",
+        "named_curve": None,
+        "public_key_oid": record["public_key_oid"],
+        "signature_algorithm_oid": record["signature_algorithm_oid"],
+    }
+    record["chain_metadata"] = {
+        "is_self_signed": False,
+        "chain_validation_status": "unknown",
+    }
+
+    write_run(tmp_path, "run-v3", data)
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+
+    assert bundle.quantum_evidence is not None
+    assert bundle.quantum_evidence.schema_version == 3
+    assert bundle.quantum_evidence.tls_probe_enabled is True
+    assert bundle.quantum_evidence.readiness_summary["readiness_assessed"] is False
+    assert len(bundle.certificates) == 1
+    certificate = bundle.certificates[0]
+    assert certificate.public_key_algorithm == "RSA"
+    assert certificate.signature_algorithm == "ECDSA"
+    assert certificate.key_size == 2048
+    assert certificate.public_key_oid == "1.2.840.113549.1.1.1"
+    assert certificate.signature_algorithm_oid == "1.2.840.10045.4.3.2"
+
+
 @pytest.mark.parametrize("invalid", ["invalid", "tie", "wrong-namespace"])
 def test_ambiguous_or_invalid_snapshot_never_falls_back_to_older(tmp_path: Path, invalid: str) -> None:
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z"))

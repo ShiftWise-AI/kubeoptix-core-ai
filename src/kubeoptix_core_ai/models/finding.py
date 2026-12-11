@@ -38,6 +38,11 @@ class Finding(BaseModel):
 
     id: str
     category: str
+    certificate_id: str | None = None
+    rule_id: str | None = None
+    rule_version: str | None = None
+    remediation_priority: str | None = None
+    detected_at: str | None = None
     severity: Severity
     confidence: Confidence
     namespace: str
