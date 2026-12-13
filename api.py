@@ -8,7 +8,9 @@ import os
 import signal
 import shutil
 import sys
+import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -17,8 +19,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+from starlette.background import BackgroundTask
 
 from kubeoptix_core_ai.api.assessment import (
     AssessmentService,
@@ -824,9 +828,9 @@ def _run_report_execution(
     enable_ml: bool | None,
 ) -> None:
     store = _get_execution_store()
-    service = _get_assessment_service()
     progress = RunProgress(store, execution_id, len(namespaces))
     try:
+        service = _get_assessment_service()
         service.run(namespaces, enable_ml=enable_ml, progress=progress)
     except Exception as exc:
         logger.exception(
@@ -843,7 +847,7 @@ def _run_report_execution(
     summary="Executar análise de namespaces",
     response_description="Análise concluída com relatórios Markdown gerados.",
 )
-async def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
+def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
     """
     Executa a análise de um ou mais namespaces e gera relatórios Markdown.
 
@@ -885,11 +889,15 @@ async def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
     ```
     """
     service = _get_assessment_service()
+    store = _get_execution_store()
+    execution = store.create(request.namespaces)
+    succeeded = False
     try:
         result = service.run(
             request.namespaces,
             enable_ml=request.enable_ml,
         )
+        succeeded = True
     except NamespaceNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -912,6 +920,11 @@ async def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": str(exc)},
         ) from exc
+    finally:
+        store.update(
+            execution.execution_id,
+            status=ExecutionStatus.COMPLETED if succeeded else ExecutionStatus.ERROR,
+        )
 
     return AnalysisResponse(
         status=result.status,
@@ -966,13 +979,17 @@ async def start_report(request: AnalysisRequest) -> ReportAcceptedResponse:
         ) from exc
 
     store = _get_execution_store()
-    snapshot = store.create(ordered)
-    _get_report_executor().submit(
-        _run_report_execution,
-        snapshot.execution_id,
-        ordered,
-        request.enable_ml,
-    )
+    snapshot = await run_in_threadpool(store.create, ordered)
+    try:
+        _get_report_executor().submit(
+            _run_report_execution,
+            snapshot.execution_id,
+            ordered,
+            request.enable_ml,
+        )
+    except Exception:
+        store.update(snapshot.execution_id, status=ExecutionStatus.ERROR)
+        raise
     return ReportAcceptedResponse(
         execution_id=snapshot.execution_id,
         status=str(snapshot.status),
@@ -984,6 +1001,67 @@ async def start_report(request: AnalysisRequest) -> ReportAcceptedResponse:
         files_processed=snapshot.processed,
         files_total=snapshot.total,
     )
+
+
+@app.get(
+    "/api/reports/download",
+    summary="Baixar todos os relatórios Markdown em ZIP",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "Arquivo ZIP contendo os relatórios Markdown.",
+            "content": {"application/zip": {}},
+        },
+        404: {"description": "Nenhum relatório Markdown encontrado."},
+        409: {"description": "Há geração de relatório em andamento."},
+    },
+)
+@app.get("/reports/download", include_in_schema=False)
+def download_reports() -> StreamingResponse:
+    with _get_execution_store().archive_guard() as active:
+        if active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "REPORTS_IN_PROGRESS",
+                    "message": "Há geração de relatório em andamento.",
+                },
+            )
+
+        reports_dir = _get_assessment_service().reports_dir
+        if not reports_dir.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
+            )
+
+        reports = sorted(
+            path
+            for path in reports_dir.iterdir()
+            if path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file()
+        )
+        if not reports:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
+            )
+
+        archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+        try:
+            with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
+                for report in reports:
+                    zipped.write(report, arcname=report.name)
+            archive.seek(0)
+        except Exception:
+            archive.close()
+            raise
+
+        return StreamingResponse(
+            archive,
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="reports.zip"'},
+            background=BackgroundTask(archive.close),
+        )
 
 
 @app.get(

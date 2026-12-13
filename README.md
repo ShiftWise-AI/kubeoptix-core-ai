@@ -146,6 +146,26 @@ The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR` instead of
 the CLI's relative defaults. In the container these default to
 `/app/data/assessment` and `/app/data/reports`.
 
+Download all Markdown reports in the configured output directory as a ZIP:
+
+```bash
+curl -OJ http://localhost:8000/api/reports/download
+```
+
+The archive contains top-level `.md` files (case-insensitive); other files and
+symbolic links are excluded. Generated reports already embed their images.
+
+The dashboard should download only on HTTP 200. Error responses are JSON:
+
+| HTTP | `detail.code` | Meaning |
+|------|---------------|---------|
+| 409 | `REPORTS_IN_PROGRESS` | A report is pending or being generated; retry after it finishes. |
+| 404 | `NO_REPORTS` | No Markdown reports are available. |
+
+Pending or running reports take precedence over an empty output directory.
+Execution tracking is in-memory and applies to the current API instance only;
+multiple workers or replicas require shared coordination.
+
 ## Architecture
 
 ```

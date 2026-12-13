@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import Iterator
 
 # Marcos locais (0-100) de um namespace, alinhados ao pipeline real.
 PCT_START = 0
@@ -111,6 +113,7 @@ class ExecutionStore:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._archive_lock = threading.Lock()
         self._executions: dict[str, _ExecutionRecord] = {}
 
     def create(self, namespaces: list[str]) -> ExecutionSnapshot:
@@ -122,9 +125,21 @@ class ExecutionStore:
             progress=PCT_START,
             message="Execução iniciada",
         )
-        with self._lock:
-            self._executions[execution_id] = record
+        with self._archive_lock:
+            with self._lock:
+                self._executions[execution_id] = record
         return record.snapshot()
+
+    @contextmanager
+    def archive_guard(self) -> Iterator[bool]:
+        """Impede novas execuções enquanto um arquivo de download é preparado."""
+        with self._archive_lock:
+            with self._lock:
+                active = any(
+                    record.status in {ExecutionStatus.PENDING, ExecutionStatus.RUNNING}
+                    for record in self._executions.values()
+                )
+            yield active
 
     def get(self, execution_id: str) -> ExecutionSnapshot | None:
         with self._lock:

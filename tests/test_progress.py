@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 from kubeoptix_core_ai.api.progress import (
     PCT_COMPLETE,
     ExecutionStatus,
@@ -25,6 +28,26 @@ def test_store_create_and_get() -> None:
     assert created.progress == 0
     assert store.get(created.execution_id) == created
     assert store.get("missing") is None
+
+
+def test_archive_guard_blocks_new_execution_until_archive_is_ready() -> None:
+    store = ExecutionStore()
+    started = threading.Event()
+
+    def create() -> None:
+        started.set()
+        store.create(["ns"])
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with store.archive_guard() as active:
+            assert not active
+            future = executor.submit(create)
+            assert started.wait(5)
+            assert not future.done()
+        future.result(timeout=5)
+
+    with store.archive_guard() as active:
+        assert active
 
 
 def test_store_ignores_updates_after_completed() -> None:
