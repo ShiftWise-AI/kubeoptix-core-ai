@@ -1,4 +1,4 @@
-"""Seleção de manifests YAML para diagramas KubeDiagrams."""
+"""Seleção de manifests YAML que documentam as fontes dos diagramas."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from kubeoptix_core_ai.discovery.apps import merge_file_lists
 from kubeoptix_core_ai.discovery.scanner import discover_namespace
 from kubeoptix_core_ai.normalize.ownership import infer_deployment_from_replicaset_name
-from kubeoptix_core_ai.visualization.kubediagrams.yamlutil import load_diagram_documents
+from kubeoptix_core_ai.visualization.manifest_sources.yamlutil import load_diagram_documents
 
 # Controllers de workload canônicos e correlatos presentes no inventário.
 _ARCHITECTURE_WORKLOAD_SUBDIRS = frozenset(

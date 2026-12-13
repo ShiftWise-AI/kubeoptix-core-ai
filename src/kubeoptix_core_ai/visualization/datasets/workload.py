@@ -23,7 +23,7 @@ def _workload_node(wl: Workload) -> DiagramNode:
     replicas = wl.replicas_desired
     rep_label = f" ({replicas} réplicas)" if replicas is not None else ""
     return DiagramNode(
-        id=f"wl_{wl.name}",
+        id=f"wl_{wl.kind}/{wl.name}",
         node_type="workload",
         label=f"{wl.kind}/{wl.name}{rep_label}",
         provenance=(from_source(wl.source),),
@@ -36,7 +36,7 @@ def _resource_nodes_for_workload(wl: Workload) -> tuple[DiagramNode, ...]:
         if vol.volume_type == "persistentVolumeClaim" and vol.claim_name:
             nodes.append(
                 DiagramNode(
-                    id=f"pvc_{wl.name}_{vol.claim_name}",
+                    id=f"pvc_{wl.kind}/{wl.name}/{vol.claim_name}",
                     node_type="storage",
                     label=f"PVC/{vol.claim_name}",
                     provenance=(from_source(wl.source, field_path=vol.source.field_path),),
@@ -45,7 +45,7 @@ def _resource_nodes_for_workload(wl: Workload) -> tuple[DiagramNode, ...]:
     for cm_name in wl.referenced_configmaps:
         nodes.append(
             DiagramNode(
-                id=f"cm_{wl.name}_{cm_name}",
+                id=f"cm_{wl.kind}/{wl.name}/{cm_name}",
                 node_type="config",
                 label=f"ConfigMap/{cm_name}",
                 provenance=(from_source(wl.source),),
@@ -54,7 +54,7 @@ def _resource_nodes_for_workload(wl: Workload) -> tuple[DiagramNode, ...]:
     for secret_name in wl.referenced_secrets:
         nodes.append(
             DiagramNode(
-                id=f"sec_{wl.name}_{secret_name}",
+                id=f"sec_{wl.kind}/{wl.name}/{secret_name}",
                 node_type="secret",
                 label=f"Secret/{secret_name}",
                 provenance=(from_source(wl.source),),
@@ -82,14 +82,14 @@ def build_workload_diagram(
     if not workloads:
         return None
 
-    nodes: list[DiagramNode] = []
+    nodes: dict[str, DiagramNode] = {}
     edges: list[DiagramEdge] = []
 
     for wl in workloads:
         wl_node = _workload_node(wl)
-        nodes.append(wl_node)
+        nodes[wl_node.id] = wl_node
         for res_node in _resource_nodes_for_workload(wl):
-            nodes.append(res_node)
+            nodes.setdefault(res_node.id, res_node)
             edges.append(
                 DiagramEdge(
                     source_id=wl_node.id,
@@ -109,8 +109,8 @@ def build_workload_diagram(
             )
         for svc in services_for_workload(wl, services):
             svc_id = f"svc_{svc.name}"
-            if not any(n.id == svc_id for n in nodes):
-                nodes.append(
+            if svc_id not in nodes:
+                nodes[svc_id] = (
                     DiagramNode(
                         id=svc_id,
                         node_type="service",
@@ -141,7 +141,7 @@ def build_workload_diagram(
         title=f"Diagrama de workloads{suffix}",
         question="Quais recursos Kubernetes cada workload utiliza ou expõe?",
         direction="LR",
-        nodes=tuple(nodes),
+        nodes=tuple(nodes.values()),
         edges=tuple(edges),
     )
 
@@ -149,7 +149,7 @@ def build_workload_diagram(
 def iter_workload_diagram_groups(
     bundle: AssessmentBundle,
 ) -> tuple[tuple[FlowchartDataset, tuple[Workload, ...]], ...]:
-    """Pares (diagrama, workloads) para renderização com KubeDiagrams."""
+    """Pares (diagrama, workloads) para renderização com fontes YAML."""
     workloads = bundle.context.workloads
     services = bundle.context.services
     if not workloads:

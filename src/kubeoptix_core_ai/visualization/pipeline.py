@@ -8,7 +8,7 @@ from pathlib import Path
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.builders import build_all_visualizations
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
-from kubeoptix_core_ai.visualization.kubediagrams import KubeDiagramsRenderer, manifest_index_for
+from kubeoptix_core_ai.visualization.manifest_sources.mapping import manifest_index_for
 from kubeoptix_core_ai.visualization.models import VisualizationBundle
 from kubeoptix_core_ai.visualization.png import PngRenderer
 
@@ -34,13 +34,7 @@ def create_renderers(
     """Cria renderizadores PNG vetoriais e diagramas."""
     png_renderer = PngRenderer(assets_dir, path_prefix=assets_prefix)
     index = manifest_index_for(bundle)
-    kubediagrams = KubeDiagramsRenderer(
-        assets_dir,
-        namespace=bundle.analysis.namespace,
-        path_prefix=assets_prefix,
-    )
     diagram_renderer = DiagramRenderer(
-        kubediagrams,
         png_renderer,
         manifest_index=index,
     )

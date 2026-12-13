@@ -17,7 +17,6 @@ visualizations, recommendations, and explicit confidence levels for each item.
 - **drawsvg** — SVG-based CPU, memory, QoS, architecture and certificate charts
 - **resvg-py** — high-resolution PNG rasterization with a solid white background
 - **Pillow** — PNG post-processing and dimension/layout validation
-- **KubeDiagrams + Graphviz** — additional architecture and communication diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
 
 ## License
 
@@ -25,24 +24,11 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 ### Architecture diagrams
 
-The main namespace, capacity and QoS diagrams use `drawsvg` vectors rasterized by
-`resvg-py`. They use a white 16:9 canvas and DejaVu Sans/DejaVu Sans Mono fonts.
-Dense architecture diagrams grow vertically rather than shrinking labels.
-Additional diagrams invoke the
-[KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`),
-which requires Graphviz `dot` in PATH.
-
-```bash
-# Fedora/RHEL
-sudo dnf install graphviz
-
-# KubeDiagrams CLI (pygraphviz 2.0.1 has a wheel; KubeDiagrams pins 1.14 in metadata)
-pip install pygraphviz==2.0.1
-pip install --no-deps KubeDiagrams==0.8.0
-pip install diagrams graphviz2drawio
-```
-
-In the **container** (Containerfile), the CLI is installed automatically with this workaround.
+The report uses `drawsvg` and `resvg-py` for the current namespace, proposed
+namespace redistribution, workload, communication, external dependency, and node
+placement diagrams. The renderer writes both SVG and PNG, with a white 16:9 canvas
+that grows vertically for dense diagrams. Report generation does not require
+KubeDiagrams or Graphviz.
 
 ## Installation
 

@@ -28,11 +28,10 @@ from kubeoptix_core_ai.visualization.datasets.communication import (
     build_internal_communication_diagrams,
 )
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
-from kubeoptix_core_ai.visualization.kubediagrams import (
-    KubeDiagramsRenderer,
+from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
     manifest_index_for,
+    manifests_for_external_route,
 )
-from kubeoptix_core_ai.visualization.kubediagrams.mapping import manifests_for_external_route
 from kubeoptix_core_ai.visualization.models import VisualizationStatus
 from kubeoptix_core_ai.visualization.png import PngRenderer
 
@@ -465,7 +464,6 @@ def test_no_frontend_to_backend_edge_in_diagrams(
     assets_dir = tmp_path / "comm_assets"
     png_renderer = PngRenderer(assets_dir, path_prefix="comm_assets")
     diagram_renderer = DiagramRenderer(
-        KubeDiagramsRenderer(assets_dir, namespace=EXAMPLE_NAMESPACE, path_prefix="comm_assets"),
         png_renderer,
         manifest_index=index,
     )

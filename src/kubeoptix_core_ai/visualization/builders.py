@@ -9,7 +9,7 @@ from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.datasets import communication, composition, numeric, workload
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
 from kubeoptix_core_ai.visualization.interpretation import interpret_visualization
-from kubeoptix_core_ai.visualization.kubediagrams.mapping import (
+from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
     manifest_index_for,
     manifests_for_external_route,
     manifests_for_internal_service,
@@ -74,7 +74,7 @@ def _localize_composition(
     )
 
 
-def _localize_flowchart(dataset: FlowchartDataset, locale: str) -> FlowchartDataset:
+def localize_flowchart(dataset: FlowchartDataset, locale: str) -> FlowchartDataset:
     return dataset.model_copy(
         update={
             "locale": locale,
@@ -188,58 +188,33 @@ def _spec_from_flowchart(
     diagram_renderer: DiagramRenderer | None,
     locale: str,
 ) -> VisualizationSpec:
-    dataset = _localize_flowchart(dataset, locale)
+    dataset = localize_flowchart(dataset, locale)
     provenance = _collect_provenance_flowchart(dataset)
     interpretation = interpret_visualization(dataset)
 
-    image_relpath: str | None = None
-    diagram_engine = None
-    yaml_sources: tuple[str, ...] = ()
-
-    if diagram_renderer is not None:
-        result = diagram_renderer.render_flowchart(viz_id, manifests, dataset)
-        image_relpath = result.image_relpath
-        diagram_engine = result.engine
-        yaml_sources = result.yaml_sources
-        failure_reason = result.failure_reason
-    else:
-        failure_reason = None
-
-    if image_relpath is None:
-        reason_text = (
-            f"renderização indisponível ({failure_reason})."
-            if failure_reason
-            else "renderização indisponível."
-        )
-        return VisualizationSpec(
-            id=viz_id,
-            title=dataset.title,
-            question=dataset.question,
-            section=section,
-            status=VisualizationStatus.UNAVAILABLE,
-            unavailable_reason=(
-                "Diagrama não gerado: "
-                f"{reason_text} "
-                "Não há manifests YAML suficientes para renderização."
-            ),
-            interpretation=(
-                "**Limitação:** "
-                f"{reason_text} "
-                "Não há manifests YAML suficientes para renderização."
-            ),
-            provenance=provenance,
-            dataset_kind="flowchart",
+    if diagram_renderer is None:
+        return _unavailable(
+            viz_id, dataset.title, dataset.question, section,
+            "Diretório de imagens não configurado.",
+            dataset_kind="flowchart", locale=locale,
+        ).model_copy(update={"provenance": provenance})
+    if not dataset.nodes:
+        return _unavailable(
+            viz_id, dataset.title, dataset.question, section,
+            "Sem dados para exibir",
+            dataset_kind="flowchart", locale=locale,
         )
 
+    result = diagram_renderer.render_flowchart(viz_id, manifests, dataset)
     return VisualizationSpec(
         id=viz_id,
         title=dataset.title,
         question=dataset.question,
         section=section,
         status=VisualizationStatus.AVAILABLE,
-        image_relpath=image_relpath,
-        diagram_engine=diagram_engine,
-        yaml_sources=yaml_sources,
+        image_relpath=result.image_relpath,
+        diagram_engine=result.engine,
+        yaml_sources=result.yaml_sources,
         interpretation=interpretation,
         provenance=provenance,
         dataset_kind="flowchart",

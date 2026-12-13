@@ -8,18 +8,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from kubeoptix_core_ai.visualization.png.export_config import (
-    REPORT_ARCHITECTURE_MAX_HEIGHT_PX,
-    REPORT_ARCHITECTURE_MAX_UPSCALE,
-    REPORT_ARCHITECTURE_MAX_WIDTH_PX,
-    REPORT_ARCHITECTURE_TARGET_WIDTH_PX,
-    REPORT_CHART_MAX_HEIGHT_PX,
-    REPORT_CHART_MAX_WIDTH_PX,
-    REPORT_DIAGRAM_MAX_HEIGHT_PX,
-    REPORT_DIAGRAM_MAX_WIDTH_PX,
-    LayoutProfile,
-)
-
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MARGIN_RATIO = 0.012
@@ -198,51 +186,3 @@ def expand_png_to_target_width(
     except (OSError, UnidentifiedImageError, ValueError) as exc:
         logger.debug("Ignorando expansão de PNG inválido %s: %s", path, exc)
         return False
-
-
-def finalize_report_png(
-    path: Path,
-    *,
-    profile: LayoutProfile = "chart",
-) -> None:
-    """Normaliza margens e aplica limites de dimensão para edição Markdown/PDF."""
-    if profile == "architecture":
-        optimize_png_canvas(
-            path,
-            margin_max_px=18,
-            min_fill_ratio_to_skip=0.90,
-        )
-        cap_png_dimensions(
-            path,
-            max_width=REPORT_ARCHITECTURE_MAX_WIDTH_PX,
-            max_height=REPORT_ARCHITECTURE_MAX_HEIGHT_PX,
-        )
-        expand_png_to_target_width(
-            path,
-            target_width=REPORT_ARCHITECTURE_TARGET_WIDTH_PX,
-            max_height=REPORT_ARCHITECTURE_MAX_HEIGHT_PX,
-            max_scale=REPORT_ARCHITECTURE_MAX_UPSCALE,
-        )
-    else:
-        optimize_png_canvas(path)
-    if profile == "diagram":
-        cap_png_dimensions(
-            path,
-            max_width=REPORT_DIAGRAM_MAX_WIDTH_PX,
-            max_height=REPORT_DIAGRAM_MAX_HEIGHT_PX,
-        )
-    elif profile == "chart":
-        cap_png_dimensions(
-            path,
-            max_width=REPORT_CHART_MAX_WIDTH_PX,
-            max_height=REPORT_CHART_MAX_HEIGHT_PX,
-        )
-    try:
-        with Image.open(path) as source:
-            image = source.convert("RGBA")
-            image.thumbnail((1560, 860), Image.Resampling.LANCZOS)
-            canvas = Image.new("RGB", (1600, 900), _DEFAULT_BACKGROUND)
-            canvas.paste(image, ((1600 - image.width) // 2, (900 - image.height) // 2), image)
-            canvas.save(path, format="PNG", optimize=True)
-    except (OSError, UnidentifiedImageError, ValueError) as exc:
-        logger.warning("Não foi possível normalizar o PNG %s: %s", path, exc)

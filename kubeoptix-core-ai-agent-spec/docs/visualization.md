@@ -27,9 +27,13 @@ The report should include, when supported by the available data:
   pool. Keep the 0–100% axis while displaying the true ratio for oversubscription.
 - Show workload counts and percentages for all three QoS classes, including
   zero counts. A class with 100% of workloads fills the entire ring.
-- Use KubeDiagrams with Graphviz for additional manifest-based architecture and communication diagrams.
-- Use a diagram that reflects actual selectors, `spec.to`, `envFrom`, `volumes`, and `scaleTargetRef` relationships.
-- If KubeDiagrams fails, fall back to a textual architecture summary in the markdown report.
+- Use the same SVG-to-PNG pipeline for proposed namespaces, workload resources,
+  communication, external dependencies and node placement. Adapt the layout to
+  the dataset and draw only its evidenced relationships.
+- Reflect actual selectors, `spec.to`, `envFrom`, `volumes`, and `scaleTargetRef`
+  relationships when present in the dataset.
+- Retain the textual architecture summary and redistribution table when no
+  diagram is available.
 - Do not invent relationships not present in the YAML corpus.
 
 ## Visualization constraints

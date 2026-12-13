@@ -69,12 +69,13 @@ from kubeoptix_core_ai.report.certificate_dashboard import (
     build_certificate_dashboard,
     render_certificate_dashboard,
 )
+from kubeoptix_core_ai.visualization.builders import localize_flowchart
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_report_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
 )
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
-from kubeoptix_core_ai.visualization.kubediagrams.mapping import (
+from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
     manifests_for_namespace_architecture,
     manifests_for_proposed_namespace,
 )
@@ -272,10 +273,9 @@ _SUPPLEMENTARY_BIBLIOGRAPHIC_REFERENCES: tuple[tuple[str, str], ...] = (
 
 _TOOLS_AND_ANALYTICS_REFERENCES: tuple[tuple[str, str], ...] = (
     (
-        "[KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) "
-        "(Merle, P.; ferramenta open source para diagramas Kubernetes).",
-        "Geração dos diagramas de arquitetura e comunicação a partir dos "
-        "manifests YAML ingeridos pelo agente.",
+        "[drawsvg](https://pypi.org/project/drawsvg/) e "
+        "[resvg-py](https://pypi.org/project/resvg-py/).",
+        "Desenho vetorial em SVG e conversão em PNG dos diagramas do relatório.",
     ),
     (
         "Pedregosa, F. et al. *Scikit-learn: Machine Learning in Python.* "
@@ -578,38 +578,12 @@ def _runtime_metrics_table(workloads: tuple[Workload, ...]) -> str:
 
 def _architecture_legend() -> str:
     return (
-        "**A legenda a seguir descreve os diagramas adicionais gerados pelo KubeDiagrams.**\n\n"
-        "**Diagrama gerado a partir dos manifests YAML do namespace.** "
-        "Relacionamentos são apenas os comprováveis no inventário (selector, "
-        "`spec.to`, volumes, envFrom, scaleTargetRef).\n\n"
-        "**Legenda de cores (agrupamentos):**\n"
-        "- **Workloads** — fundo azul (`Deployment`, `StatefulSet`, `DaemonSet`, "
-        "`DeploymentConfig`, `Job`, `CronJob`, HPA/VPA/PDB).\n"
-        "- **Pods** — fundo azul-claro; pods equivalentes aparecem **uma vez**, "
-        "com o rótulo `nome (N replicas)`.\n"
-        "- **Networking** — fundo verde (`Service`, `Route`, `Ingress`, `NetworkPolicy`); "
-        "Services exibem a porta (`nome:8000`).\n"
-        "- **Storage** — fundo âmbar (`PVC`, `PV`, `StorageClass`).\n"
-        "- **Configuration** — fundo cinza (`ConfigMap`, `Secret`, `ServiceAccount`).\n"
-        "- **Nodes** — fundo lilás (`Node`), no diagrama de placement.\n\n"
-        "**Leitura sugerida:** faixas horizontais em **largura de página** (paisagem). "
-        "Cada agrupamento ocupa uma faixa da esquerda para a direita; "
-        "as faixas seguem de cima para baixo — "
-        "Workloads, Configuration, Storage, Networking "
-        "(e Nodes, no diagrama de placement).\n\n"
-        "**Tipos de aresta:** `selector` (tracejada), referência direta (sólida), "
-        "`controller`/`owner` (pontilhada).\n\n"
-        "> Artefatos de Build (`BuildConfig`, `Build`, `ImageStream`, pods `*-build`), "
-        "artefatos padrão de plataforma (SA `default`/`builder`/`deployer`, "
-        "ConfigMaps `*-ca`, tokens de SA) e recursos derivados "
-        "(Endpoints, Leases, ReplicaSets intermediários) são omitidos para legibilidade.\n\n"
-        "> Ajustes por ambiente: `KUBEOPTIX_DIAGRAM_INCLUDE_COMMON_OCP`, "
-        "`KUBEOPTIX_DIAGRAM_INCLUDE_PATH_REGEX` e `KUBEOPTIX_DIAGRAM_EXCLUDE_PATH_REGEX`.\n"
+        "**Diagrama gerado a partir dos manifests YAML do namespace.**\n\n"
+        "No diagrama principal, Routes aparecem em lilás, Services em verde, "
+        "Workloads em azul e ConfigMaps e Secrets em cinza.\n\n"
+        "Na redistribuição sugerida, as setas mostram relações comprováveis no inventário. "
+        "Os números nas setas remetem às descrições no rodapé do diagrama.\n"
     )
-
-
-def _architecture_legend_custom() -> str:
-    return _architecture_legend()
 
 
 def _architecture_manifest_breakdown(manifests: tuple[Path, ...]) -> str:
@@ -676,20 +650,6 @@ def _architecture_manifest_breakdown(manifests: tuple[Path, ...]) -> str:
     )
 
 
-def _render_architecture_image(
-    viz_id: str,
-    manifests: tuple[Path, ...],
-    diagram,
-    diagram_renderer: DiagramRenderer | None,
-) -> tuple[str | None, tuple[str, ...]]:
-    if diagram_renderer is None:
-        return None, ()
-    result = diagram_renderer.render_flowchart(viz_id, manifests, diagram)
-    if result.image_relpath is None or result.engine != "kubediagrams":
-        return None, result.yaml_sources
-    return result.image_relpath, result.yaml_sources
-
-
 def _append_architecture_image_block(
     lines: list[str],
     *,
@@ -704,7 +664,7 @@ def _append_architecture_image_block(
             "visualização a partir dos manifests YAML do inventário.\n"
         )
         return
-    lines.append(f"**Conteúdo no diagrama:** {_architecture_manifest_breakdown(manifests)}")
+    lines.append(f"**Inventário YAML:** {_architecture_manifest_breakdown(manifests)}")
     lines.append("")
     if yaml_sources:
         lines.append("**Manifests YAML utilizados:**")
@@ -720,6 +680,8 @@ def _append_architecture_image_block(
 def _proposed_namespaces_section(
     bundle: AssessmentBundle,
     diagram_renderer: DiagramRenderer | None,
+    *,
+    locale: str,
 ) -> str:
     partition = propose_namespace_partition_from_context(bundle.context)
     if not partition.groups:
@@ -804,18 +766,21 @@ def _proposed_namespaces_section(
         lines.append("")
         diagram = build_proposed_namespace_architecture_diagram(bundle, group)
         manifests = manifests_for_proposed_namespace(selected, bundle)
-        image_path, yaml_sources = _render_architecture_image(
-            f"{PROPOSED_NAMESPACE_VIZ_PREFIX}{group.slug}",
-            manifests,
-            diagram,
-            diagram_renderer,
+        result = (
+            diagram_renderer.render_flowchart(
+                f"{PROPOSED_NAMESPACE_VIZ_PREFIX}{group.slug}",
+                manifests,
+                localize_flowchart(diagram, locale),
+            )
+            if diagram_renderer is not None and diagram is not None
+            else None
         )
         _append_architecture_image_block(
             lines,
             title=f"Arquitetura proposta — {group.suggested_name}",
-            image_path=image_path,
+            image_path=result.image_relpath if result else None,
             manifests=manifests,
-            yaml_sources=yaml_sources,
+            yaml_sources=result.yaml_sources if result else (),
         )
     return "\n".join(lines)
 
@@ -2278,6 +2243,7 @@ class MarkdownReportGenerator:
         ]
         redistribution = _proposed_namespaces_section(
             bundle, renderers.diagram if renderers is not None else None,
+            locale=self._locale,
         )
         if redistribution:
             sections.extend(["### Redistribuição sugerida do namespace", "", redistribution])
