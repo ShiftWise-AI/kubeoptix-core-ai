@@ -9,7 +9,7 @@ import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-from kubeoptix_core_ai.visualization.kubediagrams.mapping import (
+from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
     DIAGRAM_YAML_MAPPING,
     DiagramKind,
     manifest_index_for,

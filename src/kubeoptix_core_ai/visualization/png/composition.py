@@ -2,35 +2,74 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
 
-from kubeoptix_core_ai.visualization.chart_theme import CHART_COLORS, CHART_MUTED_COLOR, format_chart_percent, format_chart_value
+import drawsvg
+
+from kubeoptix_core_ai.visualization.chart_theme import (
+    CHART_COLORS,
+    CHART_MUTED_COLOR,
+    KUBEOPTIX_THEME,
+    format_chart_percent,
+    format_chart_value,
+)
 from kubeoptix_core_ai.visualization.models import CompositionDataset
-from kubeoptix_core_ai.visualization.png._mpl import matplotlib, save_figure  # noqa: F401
-from kubeoptix_core_ai.visualization.png.export_config import COMPOSITION_FIGSIZE, EMPTY_CHART_FIGSIZE
+from kubeoptix_core_ai.visualization.png._drawsvg import (
+    REPORT_HEIGHT,
+    report_canvas,
+    save_drawing,
+)
 
-import matplotlib.pyplot as plt
+
+def _empty_chart(output_path: Path, title: str, locale: str) -> None:
+    from kubeoptix_core_ai.report.i18n import translate_report
+
+    drawing = report_canvas()
+    drawing.append(drawsvg.Text(title, x=50, y=65, font_size=36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    drawing.append(drawsvg.Text(
+        translate_report("Sem dados para exibir", locale), x=50, y=450, font_size=28, fill=CHART_MUTED_COLOR,
+    ))
+    save_drawing(drawing, output_path)
 
 
-def _empty_chart(output_path: Path, title: str) -> None:
-    fig, ax = plt.subplots(figsize=EMPTY_CHART_FIGSIZE)
-    ax.axis("off")
-    ax.text(0.5, 0.5, "Sem dados para exibir", ha="center", va="center", fontsize=12, color=CHART_MUTED_COLOR)
-    ax.set_title(title, fontsize=12, fontweight="bold")
-    fig.tight_layout()
-    save_figure(fig, output_path)
-    plt.close(fig)
+def _draw_ring(
+    drawing: drawsvg.Drawing,
+    cx: int,
+    cy: int,
+    radius: int,
+    thickness: int,
+    values: list[float],
+    colors: list[str],
+) -> None:
+    drawing.append(drawsvg.Circle(cx, cy, radius, fill="none", stroke=KUBEOPTIX_THEME["track_bg"], stroke_width=thickness))
+    total = sum(values)
+    if not total:
+        return
+    angle = -90.0
+    for value, color in zip(values, colors, strict=True):
+        if not value:
+            continue
+        if value == total:
+            # An SVG arc with coincident endpoints does not draw a full turn.
+            drawing.append(drawsvg.Circle(cx, cy, radius, fill="none", stroke=color, stroke_width=thickness))
+            return
+        end = angle + 360 * value / total
+        drawing.append(drawsvg.Arc(
+            cx, cy, radius, angle, end, cw=True, stroke=color, stroke_width=thickness, fill="none",
+        ))
+        angle = end
 
 
 def render_composition_png(dataset: CompositionDataset, output_path: Path) -> None:
     """Gera PNG de rosca a partir de um :class:`CompositionDataset`."""
     if not dataset.slices:
-        _empty_chart(output_path, dataset.title)
+        _empty_chart(output_path, dataset.title, dataset.locale)
         return
 
     total = sum(slice_.value for slice_ in dataset.slices)
     if total <= 0:
-        _empty_chart(output_path, dataset.title)
+        _empty_chart(output_path, dataset.title, dataset.locale)
         return
 
     labels = [slice_.label for slice_ in dataset.slices]
@@ -41,24 +80,81 @@ def render_composition_png(dataset: CompositionDataset, output_path: Path) -> No
         for label, value in zip(labels, values, strict=True)
     ]
 
-    fig, ax = plt.subplots(figsize=COMPOSITION_FIGSIZE)
-    wedges, *_ = ax.pie(
-        values,
-        labels=None,
-        colors=colors,
-        startangle=90,
-        wedgeprops={"width": 0.42, "edgecolor": "white", "linewidth": 1},
+    drawing = report_canvas()
+    drawing.append(drawsvg.Text(dataset.title, x=50, y=65, font_size=36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    cx, cy, radius = 650, 470, 250
+    _draw_ring(drawing, cx, cy, radius, 80, values, colors)
+    drawing.append(drawsvg.Text(
+        format_chart_value(total), x=cx, y=cy + 12, font_size=42,
+        fill=KUBEOPTIX_THEME["text_primary"], text_anchor="middle", font_weight="bold",
+    ))
+    for index, legend_label in enumerate(legend_labels):
+        y = 220 + index * 100
+        drawing.append(drawsvg.Circle(1120, y - 10, 15, fill=colors[index]))
+        drawing.append(drawsvg.Text(legend_label, x=1150, y=y, font_size=24, fill=KUBEOPTIX_THEME["text_primary"]))
+    save_drawing(drawing, output_path)
+
+
+def render_qos_png(dataset: CompositionDataset, output_path: Path) -> None:
+    """Render the three QoS classes consistently, retaining unknown classes."""
+    from kubeoptix_core_ai.report.i18n import (
+        format_locale_number,
+        format_locale_percent,
+        translate_report,
     )
-    ax.legend(
-        wedges,
-        legend_labels,
-        loc="center left",
-        bbox_to_anchor=(1, 0.5),
-        fontsize=9,
-        frameon=False,
-    )
-    ax.text(0, 0, format_chart_value(total), ha="center", va="center", fontsize=14, fontweight="bold")
-    ax.set_title(dataset.title, fontsize=12, fontweight="bold", pad=12)
-    fig.tight_layout()
-    save_figure(fig, output_path)
-    plt.close(fig)
+
+    counts = {item.label: item.value for item in dataset.slices}
+    if len(counts) != len(dataset.slices) or any(not isfinite(value) or value < 0 for value in counts.values()):
+        raise ValueError("QoS slices must have unique labels and finite, non-negative values")
+    classes = ("Guaranteed", "Burstable", "BestEffort")
+    labels = (*classes, *(label for label in counts if label not in classes))
+    values = [counts.get(label, 0.0) for label in labels]
+    colors = [
+        KUBEOPTIX_THEME["guaranteed"], KUBEOPTIX_THEME["burstable"],
+        KUBEOPTIX_THEME["best_effort"],
+        *(KUBEOPTIX_THEME["text_muted"] for _ in labels[3:]),
+    ]
+    total = sum(values)
+    theme = KUBEOPTIX_THEME
+    locale = dataset.locale
+    cx, cy, radius = 490, 524, 246
+    legend_x, row_step = 932, 82
+    first_y = max(235, cy - row_step * (len(labels) // 2))
+    total_y = max(814, first_y + row_step * (len(labels) - 1) + 96)
+    drawing = report_canvas(max(REPORT_HEIGHT, total_y + 86))
+    drawing.append(drawsvg.Text(
+        dataset.title, x=82, y=113, font_size=48, fill=theme["text_primary"], font_weight="bold",
+    ))
+    drawing.append(drawsvg.Text(
+        translate_report("Classificação dos workloads por classe QoS", locale),
+        x=82, y=159, font_size=30, fill=theme["text_secondary"],
+    ))
+    _draw_ring(drawing, cx, cy, radius, 86, values, colors)
+    total_text = format_locale_number(total, locale, decimals=0)
+    workloads = translate_report("Workload" if total == 1 else "Workloads", locale)
+    drawing.append(drawsvg.Text(
+        total_text, x=cx, y=cy + 15, font_size=112,
+        fill=theme["text_primary"], text_anchor="middle", font_weight="bold",
+    ))
+    drawing.append(drawsvg.Text(
+        workloads, x=cx, y=cy + 70, font_size=36,
+        fill=theme["text_primary"], text_anchor="middle", font_weight="bold",
+    ))
+    largest = max(values)
+    for index, (label, value, color) in enumerate(zip(labels, values, colors, strict=True)):
+        y = first_y + index * row_step
+        count = format_locale_number(value, locale, decimals=0)
+        ratio = value / total * 100 if total else 0.0
+        pct = format_locale_percent(ratio, locale, decimals=0 if ratio.is_integer() else 1)
+        dominant = value > 0 and value == largest
+        drawing.append(drawsvg.Circle(legend_x + 20, y, 20, fill=color))
+        drawing.append(drawsvg.Text(
+            f"{label}: {count} ({pct})", x=legend_x + 60, y=y + 12, font_size=36,
+            fill=theme["text_primary"] if dominant else theme["text_secondary"],
+            font_weight="bold" if dominant else "normal",
+        ))
+    drawing.append(drawsvg.Text(
+        translate_report("Total: {count} {workloads}", locale).format(count=total_text, workloads=workloads),
+        x=legend_x, y=total_y, font_size=26, fill=theme["text_secondary"],
+    ))
+    save_drawing(drawing, output_path)

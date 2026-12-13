@@ -10,13 +10,13 @@ from kubeoptix_core_ai.models.workload import Workload
 
 if TYPE_CHECKING:
     from kubeoptix_core_ai.report.pipeline import AssessmentBundle
-from kubeoptix_core_ai.visualization.kubediagrams.manifest_index import (
+from kubeoptix_core_ai.visualization.manifest_sources.manifest_index import (
     ManifestIndex,
     build_manifest_index,
     collect_paths,
     merge_manifest_paths,
 )
-from kubeoptix_core_ai.visualization.kubediagrams.manifests import select_architecture_manifests
+from kubeoptix_core_ai.visualization.manifest_sources.manifests import select_architecture_manifests
 from kubeoptix_core_ai.visualization.topology.matcher import services_for_workload, workloads_for_service
 
 

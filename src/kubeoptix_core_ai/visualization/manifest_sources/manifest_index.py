@@ -7,7 +7,7 @@ from pathlib import Path
 
 from kubeoptix_core_ai.discovery.apps import merge_file_lists
 from kubeoptix_core_ai.discovery.scanner import discover_namespace
-from kubeoptix_core_ai.visualization.kubediagrams.manifests import (
+from kubeoptix_core_ai.visualization.manifest_sources.manifests import (
     _is_architecture_workload,
     _platform_route_files,
     select_architecture_manifests,

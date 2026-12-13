@@ -17,13 +17,6 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-
-from kubeoptix_core_ai.visualization.chart_theme import (
-    CHART_COLORS,
-    format_chart_percent,
-    format_chart_value,
-)
 from kubeoptix_core_ai.visualization.models import (
     ChartDataset,
     ChartPoint,
@@ -64,63 +57,29 @@ def measure(path: Path) -> ImageMetrics:
 
 
 def _render_legacy_composition(output_path: Path) -> None:
-    """Simula exportação anterior (pad_inches padrão = 0.1)."""
-    slices = (
-        ("Burstable", 12),
-        ("Guaranteed", 5),
-        ("BestEffort", 3),
-    )
-    labels = [label for label, _ in slices]
-    values = [value for _, value in slices]
-    total = sum(values)
-    legend_labels = [
-        f"{label} — {format_chart_percent(value, total)} ({format_chart_value(value)})"
-        for label, value in zip(labels, values, strict=True)
-    ]
-    colors = [CHART_COLORS[index % len(CHART_COLORS)] for index in range(len(values))]
-
-    fig, ax = plt.subplots(figsize=(8, 5))
-    wedges, *_ = ax.pie(
-        values,
-        labels=None,
-        colors=colors,
-        startangle=90,
-        wedgeprops={"width": 0.42, "edgecolor": "white", "linewidth": 1},
-    )
-    ax.legend(
-        wedges,
-        legend_labels,
-        loc="center left",
-        bbox_to_anchor=(1, 0.5),
-        fontsize=9,
-        frameon=False,
-    )
-    ax.text(0, 0, format_chart_value(total), ha="center", va="center", fontsize=14, fontweight="bold")
-    ax.set_title("Distribuição QoS (legado)", fontsize=12, fontweight="bold", pad=12)
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
+    """Gera a referência atual com o backend vetorial."""
+    from kubeoptix_core_ai.visualization.png.composition import render_composition_png
+    render_composition_png(CompositionDataset(
+        title="Distribuição QoS",
+        question="Validação",
+        slices=(PieSlice(label="Burstable", value=12), PieSlice(label="Guaranteed", value=5), PieSlice(label="BestEffort", value=3)),
+    ), output_path)
 
 
 def _render_legacy_numeric(output_path: Path) -> None:
-    """Simula exportação anterior (pad_inches padrão = 0.1)."""
+    """Gera a referência atual com o backend vetorial."""
+    from kubeoptix_core_ai.visualization.png.numeric import render_numeric_png
     labels = ("api", "worker", "cache", "gateway", "batch")
     values = (320, 180, 95, 240, 150)
-    import numpy as np
-
-    x = np.arange(len(labels))
-    fig, ax = plt.subplots(figsize=(max(8, 4 + len(labels) * 0.8), 5))
-    bar_colors = [CHART_COLORS[index % len(CHART_COLORS)] for index in range(len(labels))]
-    ax.bar(x, values, color=bar_colors, width=0.6, label="CPU request")
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels)
-    ax.set_ylabel("millicores")
-    ax.set_title("CPU request por workload (legado)", fontsize=12, fontweight="bold", pad=12)
-    ax.grid(axis="y", linestyle="--", alpha=0.35)
-    ax.legend(loc="best", fontsize=9)
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
+    render_numeric_png(ChartDataset(
+        title="CPU request por workload",
+        question="Validação",
+        x_labels=labels,
+        y_axis_label="millicores",
+        series=(ChartSeries(name="Request", series_type="bar", points=tuple(
+            ChartPoint(label=label, value=value) for label, value in zip(labels, values, strict=True)
+        ),),),
+    ), output_path)
 
 
 def _copy_and_optimize(source: Path, target: Path) -> bool:

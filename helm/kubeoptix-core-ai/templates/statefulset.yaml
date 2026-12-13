@@ -1,4 +1,4 @@
-{{- if .Values.enabled }}
+{{- if and .Values.enabled (not .Values.buildOnly) }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

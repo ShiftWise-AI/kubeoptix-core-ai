@@ -10,14 +10,13 @@ from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
-from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
+from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS, RouteSpec, ServiceSpec
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
 
 MIN_WORKLOADS_FOR_SPLIT = 6
 MIN_GROUPS_FOR_SPLIT = 2
 MAX_ARCHITECTURE_DIAGRAMS = 6
-_PLATFORM_CONFIGMAPS = frozenset({"kube-root-ca.crt", "openshift-service-ca.crt"})
 _PLATFORM_SECRET_MARKERS = ("-token-", "-dockercfg", "-token")
 _JOB_KINDS = frozenset({"Job", "CronJob"})
 _STATEFUL_KINDS = frozenset({"StatefulSet"})
@@ -96,7 +95,7 @@ def _common_name_prefix(names: tuple[str, ...]) -> str | None:
 
 
 def _is_platform_config(name: str) -> bool:
-    if name in _PLATFORM_CONFIGMAPS:
+    if name in PLATFORM_CA_CONFIGMAPS:
         return True
     lower = name.lower()
     return any(marker in lower for marker in _PLATFORM_SECRET_MARKERS)

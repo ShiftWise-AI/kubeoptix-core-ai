@@ -17,8 +17,8 @@ wait_for_imagestream_tag() {
   output_to="$(oc get buildconfig "${bc_name}" -n "${namespace}" -o jsonpath='{.spec.output.to.name}' 2>/dev/null || true)"
 
   if [[ -z "${output_to}" ]]; then
-    echo "Aviso: BuildConfig ${bc_name} sem spec.output.to.name; pulando espera de ImageStreamTag." >&2
-    return 0
+    echo "Erro: BuildConfig ${bc_name} sem spec.output.to.name; nao e possivel confirmar a imagem." >&2
+    return 1
   fi
 
   echo "Aguardando publicação de ImageStreamTag ${output_to} (até ${timeout_seconds}s)..."
@@ -278,22 +278,32 @@ HELM_ARGS=(
   --create-namespace
 )
 
+HELM_UPGRADE_HELP="$(helm upgrade --help)"
+if grep -q -- '--force-conflicts' <<<"$HELM_UPGRADE_HELP"; then
+  HELM_ARGS+=(--force-conflicts)
+  echo "Helm assumira os campos do chart aplicados previamente por oc apply."
+fi
+
+TEMPLATE_ARGS=(template "${RELEASE}" "${CHART}" -n "${NAMESPACE}")
 for values_file in "${VALUES_FILES[@]}"; do
   HELM_ARGS+=(-f "${values_file}")
+  TEMPLATE_ARGS+=(-f "${values_file}")
 done
 
 echo "Instalando release ${RELEASE} no namespace ${NAMESPACE}..."
-helm "${HELM_ARGS[@]}"
-
-SA_NAME="$(oc get statefulset "${RELEASE}" -n "${NAMESPACE}" -o jsonpath='{.spec.template.spec.serviceAccountName}' 2>/dev/null || true)"
-if [[ -n "${SA_NAME}" ]] && ! oc get serviceaccount "${SA_NAME}" -n "${NAMESPACE}" >/dev/null 2>&1; then
-  echo "StatefulSet referencia ServiceAccount inexistente (${SA_NAME}); recriando workload..."
-  oc delete statefulset "${RELEASE}" -n "${NAMESPACE}" --wait=true
-  helm "${HELM_ARGS[@]}"
+echo "Fase 1/2: instalando apenas os recursos de build..."
+BUILD_MANIFEST="$(helm "${TEMPLATE_ARGS[@]}" --set buildOnly=true)"
+if [[ -n "$BUILD_MANIFEST" ]]; then
+  printf '%s\n' "$BUILD_MANIFEST" | oc apply -n "${NAMESPACE}" -f -
 fi
 
 BC_NAME="${RELEASE}"
-if oc get buildconfig "${BC_NAME}" -n "${NAMESPACE}" >/dev/null 2>&1; then
+BUILD_COMPLETED=false
+if grep -q '^kind: BuildConfig$' <<<"$BUILD_MANIFEST"; then
+  if ! oc get buildconfig "${BC_NAME}" -n "${NAMESPACE}"; then
+    echo "Erro: BuildConfig ${BC_NAME} nao esta disponivel; deploy interrompido." >&2
+    exit 1
+  fi
   echo
   echo "Iniciando build OpenShift (${BC_NAME})..."
   if ! oc start-build "${BC_NAME}" --wait -n "${NAMESPACE}"; then
@@ -307,12 +317,32 @@ if oc get buildconfig "${BC_NAME}" -n "${NAMESPACE}" >/dev/null 2>&1; then
   if ! wait_for_imagestream_tag "${NAMESPACE}" "${BC_NAME}" 300; then
     exit 1
   fi
+  BUILD_COMPLETED=true
+fi
 
-  if oc get statefulset "${RELEASE}" -n "${NAMESPACE}" >/dev/null 2>&1; then
-    echo "Reiniciando StatefulSet para carregar a nova imagem..."
-    oc rollout restart "statefulset/${RELEASE}" -n "${NAMESPACE}"
-    oc rollout status "statefulset/${RELEASE}" -n "${NAMESPACE}" --timeout=180s
-  fi
+echo "Fase 2/2: instalando StatefulSet e Services..."
+helm "${HELM_ARGS[@]}" --set buildOnly=false
+
+CORE_CONTAINER_NAMES="$(oc get statefulset "${RELEASE}" -n "${NAMESPACE}" \
+  -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"\n"}{end}' 2>/dev/null || true)"
+if grep -qx 'core-ai' <<<"${CORE_CONTAINER_NAMES}"; then
+  echo "Detectado container residual 'core-ai'; removendo a sidecar obsoleta..."
+  oc patch statefulset "${RELEASE}" -n "${NAMESPACE}" --type=json \
+    -p '[{"op":"remove","path":"/spec/template/spec/containers/0"}]'
+  oc delete pod "${RELEASE}-0" -n "${NAMESPACE}" --wait=false
+fi
+
+SA_NAME="$(oc get statefulset "${RELEASE}" -n "${NAMESPACE}" -o jsonpath='{.spec.template.spec.serviceAccountName}' 2>/dev/null || true)"
+if [[ -n "${SA_NAME}" ]] && ! oc get serviceaccount "${SA_NAME}" -n "${NAMESPACE}" >/dev/null 2>&1; then
+  echo "StatefulSet referencia ServiceAccount inexistente (${SA_NAME}); recriando workload..."
+  oc delete statefulset "${RELEASE}" -n "${NAMESPACE}" --wait=true
+  helm "${HELM_ARGS[@]}" --set buildOnly=false
+fi
+
+if [[ "$BUILD_COMPLETED" == true ]] && oc get statefulset "${RELEASE}" -n "${NAMESPACE}" >/dev/null 2>&1; then
+  echo "Reiniciando StatefulSet para carregar a nova imagem..."
+  oc rollout restart "statefulset/${RELEASE}" -n "${NAMESPACE}"
+  oc rollout status "statefulset/${RELEASE}" -n "${NAMESPACE}" --timeout=180s
 fi
 
 echo

@@ -16,7 +16,7 @@ ENV KUBEOPTIX_UID=1001 \
     KUBEOPTIX_API_PORT=8000 \
     KUBEOPTIX_METADATA_DIR=/app/data/assessment \
     KUBEOPTIX_OUTPUT_DIR=/app/data/reports \
-    MPLCONFIGDIR=/tmp/matplotlib
+    RESVG_SKIP_SYSTEM_FONTS=false
 
 ENV PATH=/app/.venv/bin:$PATH
 
@@ -24,7 +24,8 @@ RUN dnf update -y \
     && dnf install -y \
     python3 \
     python3-pip \
-    graphviz \
+    dejavu-sans-fonts \
+    dejavu-sans-mono-fonts \
     && dnf clean all \
     && groupadd -g "$KUBEOPTIX_UID" kubeoptix \
     && useradd -u "$KUBEOPTIX_UID" -g kubeoptix -m -s /bin/bash kubeoptix \
@@ -40,12 +41,7 @@ RUN find ./src -type d \( -name "__pycache__" -o -name ".pytest_cache" -o -name 
     && find ./src -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*~" -o -name ".DS_Store" \) -delete \
     && python3 -m venv "$VENV_DIR" \
     && "$VENV_DIR/bin/pip" install --upgrade pip \
-    && "$VENV_DIR/bin/pip" install --no-cache-dir "pygraphviz==2.0.1" \
-    && "$VENV_DIR/bin/pip" install --no-cache-dir --no-deps "KubeDiagrams==0.8.0" \
-    && "$VENV_DIR/bin/pip" install --no-cache-dir diagrams graphviz2drawio \
     && "$VENV_DIR/bin/pip" install --no-cache-dir -r requirements.txt \
-    && "$VENV_DIR/bin/kube-diagrams" --help >/dev/null \
-    && dot -V >/dev/null \
     && chmod +x run-ocp.sh \
     && chown -R kubeoptix:kubeoptix /app \
     && chmod -R u+rwX /app

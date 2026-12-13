@@ -1,14 +1,138 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import httpx
 import pytest
 
 from kubeoptix_core_ai.errors import ConfigurationError
+from kubeoptix_core_ai.models.finding import Confidence, Finding, Severity
 from kubeoptix_core_ai.report import i18n
+from kubeoptix_core_ai.report.markdown import (
+    _acceptance_criterion,
+    _action_plan_table,
+    _recommendations_list,
+    generate_markdown_slug,
+)
 from kubeoptix_core_ai.visualization.builders import _localize_numeric
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
+
+
+@pytest.mark.parametrize(
+    ("locale", "number", "percent", "severity", "ready"),
+    [
+        ("en-US", "23,571.95", "1.15%", "🟠 HIGH", "🟢 Ready"),
+        ("pt-BR", "23.571,95", "1,15%", "🟠 ALTO", "🟢 Pronto"),
+        ("es-ES", "23.571,95", "1,15%", "🟠 ALTO", "🟢 Listo"),
+        ("it-IT", "23.571,95", "1,15%", "🟠 ALTO", "🟢 Pronto"),
+    ],
+)
+def test_locale_formatting_and_semantic_labels(
+    locale: str, number: str, percent: str, severity: str, ready: str,
+) -> None:
+    assert i18n.format_locale_number(Decimal("23571.95"), locale) == number
+    assert i18n.format_locale_percent(Decimal("1.15"), locale) == percent
+    assert i18n.format_locale_datetime(
+        datetime(2026, 12, 11, 11, 35, tzinfo=timezone(timedelta(hours=-3))), locale
+    ) == "2026-12-11 14:35 UTC"
+    assert i18n.semantic_label("HIGH", locale) == severity
+    assert i18n.semantic_label("ready", locale) == ready
+    assert i18n.semantic_label("INFO", locale).startswith("🔵 ")
+    assert i18n.semantic_label("missing", locale).startswith("⚪ ")
+
+
+def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
+    with pytest.raises(ValueError):
+        i18n.format_locale_datetime(datetime(2026, 1, 1), "en-US")
+    with pytest.raises(ConfigurationError):
+        i18n.format_locale_number(1, "fr-FR")
+
+
+@pytest.mark.parametrize(
+    ("locale", "labels"),
+    [
+        ("en-US", ("🔴 CRITICAL", "🟠 HIGH", "🟡 MEDIUM", "🔵 LOW", "🟢 Enabled", "🟢 Ready", "⚪ Unavailable")),
+        ("pt-BR", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MÉDIO", "🔵 BAIXO", "🟢 Ativo", "🟢 Pronto", "⚪ Indisponível")),
+        ("es-ES", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
+        ("it-IT", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BASSO", "🟢 Attivo", "🟢 Pronto", "⚪ Non disponibile")),
+    ],
+)
+def test_all_semantic_tokens_match_the_report_spec(locale: str, labels: tuple[str, ...]) -> None:
+    keys = ("critical", "high", "medium", "low", "enabled", "ready", "unavailable")
+    assert tuple(i18n.semantic_label(key, locale) for key in keys) == labels
+
+
+def test_markdown_slug_matches_pandoc_for_report_headings() -> None:
+    assert generate_markdown_slug("3. CPU & Memória: ação / QoS!") == "3-cpu--memória-ação--qos"
+    assert generate_markdown_slug("  9.  Detalles técnicos  ") == "9-detalles-técnicos"
+    assert generate_markdown_slug("Café — già / Niño (CPU_1)") == "café--già--niño-cpu_1"
+
+
+@pytest.mark.parametrize(
+    ("locale", "event", "port", "role", "no_edges", "analysis"),
+    [
+        ("en-US", "Warning events", "Port", "HTTP exposure", "none evidenced", "distinct application groups"),
+        ("es-ES", "Eventos Warning", "Puerto", "exposición HTTP", "ninguna evidenciada", "grupos de aplicaciones distintos"),
+        ("it-IT", "Eventi Warning", "Porta", "esposizione HTTP", "nessuna rilevata", "gruppi applicativi distinti"),
+    ],
+)
+def test_architecture_and_warning_catalog_entries(
+    locale: str, event: str, port: str, role: str, no_edges: str, analysis: str,
+) -> None:
+    text = (
+        "8. **Events Warning**: 2 grupo(s) de eventos de alta severidade (HPA, volume, crash/OOM).\n"
+        "| Porta | Papel | Comunicação com outros grupos |\n"
+        "| 80 | exposição HTTP | nenhuma evidenciada |\n"
+        "O namespace `ns` concentra 2 workloads em grupos de aplicação distintos. "
+        "Sem comunicação comprovável entre os grupos (Service selector, env, PVC ou Secret/ConfigMap dedicado), "
+        "cada grupo é candidato a um namespace próprio: `ns-web`.\n"
+        "Namespaces superpovoados dificultam RBAC, cotas, NetworkPolicy e o ciclo de vida independente das aplicações.\n"
+        "A proposta usa evidência estática (selector, env, volumes). Tráfego real, service mesh e NetworkPolicies "
+        "não estão no dump; a quebra deve ser validada com o time dono da aplicação."
+    )
+    result = i18n.translate_report(text, locale)
+    assert event in result and f"| {port} |" in result
+    assert role in result and no_edges in result and analysis in result
+    assert "grupo(s)" not in result
+    assert "Sem comunicação comprovável" not in result
+    assert "Namespaces superpovoados" not in result
+    assert "A proposta usa evidência estática" not in result
+    assert "`ns`" in result and "`ns-web`" in result
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+def test_redistribution_prose_and_finding_recommendation_are_translated(locale: str) -> None:
+    text = (
+        "O namespace `ns` concentra **6 workloads** em **2 grupo(s) de aplicação**. "
+        "A tabela sugere um namespace por grupo: aplicações só são unidas quando há comunicação comprovável "
+        "(Service selector, `env`) ou dependência dedicada (PVC, Secret/ConfigMap de uso restrito).\n"
+        "| Grupo de aplicação | Namespace sugerido | Qtd. | Workloads | Papel | Comunicação com outros grupos |\n"
+        "> A comunicação residual passaria a ser entre namespaces e exige NetworkPolicy, DNS (`svc.namespace.svc`) "
+        "e RBAC explícitos. Tráfego real (service mesh) não está no dump — validar antes de migrar.\n"
+        "**Recomendação:** Avaliar a criação dos namespaces da tabela **Redistribuição sugerida do namespace**, "
+        "mantendo juntos apenas workloads que se comunicam ou compartilham dependências dedicadas.\n"
+        "2 workload(s) com papel de processamento em lote."
+    )
+    result = i18n.translate_report(text, locale)
+    for source in (
+        "grupo(s)", "A tabela sugere", "comunicação residual", "Tráfego real",
+        "Avaliar a criação", "mantendo juntos", "workload(s)", "processamento em lote",
+    ):
+        assert source not in result
+    assert "`ns`" in result and "`env`" in result and "`svc.namespace.svc`" in result
+
+
+def test_portuguese_redistribution_and_warning_do_not_use_parenthesized_plurals() -> None:
+    text = (
+        "O namespace `ns` concentra **6 workloads** em **2 grupo(s) de aplicação**.\n"
+        "**Events Warning**: 1 grupo(s) de eventos de alta severidade (HPA, volume, crash/OOM).\n"
+        "2 workload(s) com papel de processamento em lote."
+    )
+    result = i18n.translate_report(text, "pt-BR")
+    assert "grupo(s)" not in result and "workload(s)" not in result
+    assert "Grupos de aplicação: **2**" in result
 
 
 @pytest.mark.parametrize(
@@ -24,6 +148,26 @@ def test_report_catalogs_use_supported_bcp47_locales(
     locale: str, expected: str
 ) -> None:
     assert i18n.translate_report("Relatório de Assessment", locale) == expected
+
+
+@pytest.mark.parametrize(
+    ("locale", "no_events", "pod"),
+    [
+        ("en-US", "_No Events were collected", "Analyzed pod"),
+        ("es-ES", "_No se recopilaron Events", "Pod analizado"),
+        ("it-IT", "_Nessun Event raccolto", "Pod analizzato"),
+    ],
+)
+def test_appendix_evidence_and_empty_state_are_localized(
+    locale: str, no_events: str, pod: str,
+) -> None:
+    translated = i18n.translate_report(
+        "_Nenhum Event coletado no dump deste namespace._\nPod analisado: `pod-a`",
+        locale,
+    )
+    assert no_events in translated
+    assert pod in translated
+    assert "`pod-a`" in translated
 
 
 def test_translation_does_not_replace_singular_terms_inside_plurals() -> None:
@@ -61,6 +205,133 @@ def test_visualization_dataset_is_localized_before_rendering() -> None:
     assert localized.x_axis_label == "Risorsa"
     assert localized.y_axis_label == "Quantità"
     assert localized.series[0].name == "Valori"
+
+
+@pytest.mark.parametrize(
+    ("locale", "recommendation", "probe_criterion", "fallback_criterion"),
+    [
+        ("en-US", "Add a livenessProbe", "Probes respond OK", "Validate in a non-production environment"),
+        ("es-ES", "Añadir una livenessProbe", "Las probes responden correctamente", "Validar en un entorno no productivo"),
+        ("it-IT", "Aggiungere una livenessProbe", "Le probe rispondono correttamente", "Verificare in un ambiente non di produzione"),
+    ],
+)
+def test_action_plan_and_recommendations_are_translated(
+    locale: str, recommendation: str, probe_criterion: str, fallback_criterion: str
+) -> None:
+    probe = Finding(
+        id="PROBE-1", category="PROBE", severity=Severity.HIGH,
+        confidence=Confidence.HIGH, namespace="test", analysis="test",
+        recommendation="Adicionar livenessProbe para detectar deadlocks.",
+    )
+    other = probe.model_copy(update={
+        "id": "OTHER-1", "category": "OTHER",
+        "recommendation": "Avaliar aumento de réplicas ou HPA para cargas que exigem HA.",
+    })
+    findings = (probe, other)
+    plan = i18n.translate_report(_action_plan_table(findings, {}), locale)
+    recommendations = i18n.translate_report(_recommendations_list(findings, {}), locale)
+
+    assert recommendation in plan and recommendation in recommendations
+    assert probe_criterion in plan
+    assert fallback_criterion in plan
+    assert "Adicionar livenessProbe" not in plan
+    assert "Validar em ambiente não produtivo" not in plan
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+@pytest.mark.parametrize(
+    "category", ["MEM", "PROBE", "CPU", "RES", "SCHED", "WNODE", "REPLICA", "EVENT", "OPER", "MLSTAT", "OTHER"]
+)
+def test_action_plan_acceptance_criteria_cover_all_categories(
+    locale: str, category: str
+) -> None:
+    finding = Finding(
+        id="TEST-1", category=category, severity=Severity.HIGH,
+        confidence=Confidence.HIGH, namespace="test", analysis="test",
+    )
+    criterion = _acceptance_criterion(finding)
+    translated = i18n.translate_report(criterion, locale)
+    assert translated != criterion
+    if category in ("SCHED", "WNODE", "REPLICA"):
+        assert "`oc get pods -o wide`" in translated
+    if category == "EVENT":
+        assert "`oc get events`" in translated
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+def test_dynamic_findings_preserve_technical_values(locale: str) -> None:
+    text = (
+        "O container `Memória` não define livenessProbe.\n"
+        "Container `Memória` monta volume `Recurso` em `/config/Memória`.\n"
+        "K-Means (k=3) agrupou os 9 workloads do namespace em perfis numéricos: cluster 0: 9.\n"
+        "Adicionar livenessProbe para detectar deadlocks.\n"
+        "https://example.test/Memória/Recurso\n"
+        "```yaml\nname: Memória\npath: /Recurso\n"
+        "O container `Memória` não define livenessProbe.\n```\n"
+        "`oc get pods -o wide`"
+    )
+    result = i18n.translate_report(text, locale)
+    assert result.count("não define") == 1
+    assert "monta volume" not in result
+    assert "agrupou os" not in result
+    assert "`Memória`" in result
+    assert "`Recurso`" in result
+    assert "`/config/Memória`" in result
+    assert "https://example.test/Memória/Recurso" in result
+    assert (
+        "```yaml\nname: Memória\npath: /Recurso\n"
+        "O container `Memória` não define livenessProbe.\n```"
+    ) in result
+    assert "`oc get pods -o wide`" in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en-US", "`selector=all collected nodes, nodes=12`"),
+        ("es-ES", "`selector=todos los nodos recopilados, nodos=12`"),
+        ("it-IT", "`selector=tutti i nodi raccolti, nodi=12`"),
+    ],
+)
+def test_generated_scheduling_pool_description_is_localized(locale: str, expected: str) -> None:
+    assert i18n.translate_report("`selector=todos os nós coletados, nós=12`", locale) == expected
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en-US", "`selector=env=prd, type=app, nodes=1`"),
+        ("es-ES", "`selector=env=prd, type=app, nodos=1`"),
+        ("it-IT", "`selector=env=prd, type=app, nodi=1`"),
+    ],
+)
+def test_specific_scheduling_pool_is_localized(locale: str, expected: str) -> None:
+    assert i18n.translate_report("`selector=env=prd, type=app, nós=1`", locale) == expected
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "O certificado digital"),
+        ("es-ES", "El certificado digital"),
+        ("it-IT", "Il certificato digitale"),
+    ],
+)
+def test_certificate_findings_are_localized_without_changing_classifications(
+    locale: str, expected: str
+) -> None:
+    text = (
+        "Digital certificate `secret-a` was classified as HIGH risk, "
+        "with quantum resistance QUANTUM_VULNERABLE. "
+        "The certificate expires within 42 days. "
+        "The certificate includes a signature or public-key mechanism vulnerable to Shor's algorithm."
+    )
+    result = i18n.translate_report(text, locale)
+    assert expected in result
+    assert "`secret-a`" in result
+    assert "HIGH" in result and "QUANTUM_VULNERABLE" in result
+    assert "42" in result
+    assert "The certificate" not in result
 
 
 @pytest.mark.parametrize("language", [None, "", "pt-br", "fr-FR", 123])
@@ -156,6 +427,22 @@ def test_resolve_system_locale_surfaces_http_status_and_body(
         match=r"HTTP 503.*database unavailable",
     ):
         i18n.resolve_system_locale()
+
+
+def test_resolve_system_locale_explains_missing_settings_or_endpoint(
+    settings_http,
+) -> None:
+    settings_http(lambda request: httpx.Response(404))
+
+    with pytest.raises(ConfigurationError) as exc_info:
+        i18n.resolve_system_locale(url="http://configurations-api:8000/system-settings")
+
+    message = str(exc_info.value)
+    assert "HTTP 404" in message
+    assert "SYSTEM_SETTINGS_URL" in message
+    assert "pt-BR" in message
+    assert "en-US" in message
+    assert "configura" in message.lower()
 
 
 def test_resolve_system_locale_follows_http_redirects(settings_http) -> None:

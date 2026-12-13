@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import shutil
+import threading
 import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 import api
-from kubeoptix_core_ai.api.assessment import AssessmentService
-from kubeoptix_core_ai.api.progress import ExecutionStore
+from kubeoptix_core_ai.api.assessment import AnalysisRunResult, AssessmentService
+from kubeoptix_core_ai.api.progress import ExecutionStatus, ExecutionStore
 from kubeoptix_core_ai.errors import AnalyzerError
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -127,6 +131,124 @@ def test_report_status_polls_until_markdown_exists(
     assert final["report"].endswith(f"ml-{EXAMPLE_NAMESPACE}.md")
     assert final["current_stage"] == "Finalização"
     assert final["current_file"] is not None
+
+
+@pytest.mark.parametrize("endpoint", ["/api/reports/download", "/reports/download"])
+def test_download_reports_as_zip(reports_client: TestClient, endpoint: str) -> None:
+    reports_dir = api._get_assessment_service().reports_dir
+    reports_dir.mkdir(parents=True)
+    (reports_dir / "first.md").write_bytes(b"# first\n")
+    (reports_dir / "second.MD").write_bytes("# segundo\n".encode("utf-8"))
+    (reports_dir / "other.txt").write_text("not a report", encoding="utf-8")
+    (reports_dir / "directory.md").mkdir()
+    (reports_dir / "linked.md").symlink_to(reports_dir / "first.md")
+
+    response = reports_client.get(endpoint)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["content-disposition"] == 'attachment; filename="reports.zip"'
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        assert archive.namelist() == ["first.md", "second.MD"]
+        assert archive.read("first.md") == b"# first\n"
+        assert archive.read("second.MD") == "# segundo\n".encode("utf-8")
+        assert all(item.compress_type == zipfile.ZIP_DEFLATED for item in archive.infolist())
+
+
+@pytest.mark.parametrize("directory_exists", [False, True])
+def test_download_reports_returns_404_when_no_markdown_exists(
+    reports_client: TestClient, directory_exists: bool
+) -> None:
+    if directory_exists:
+        reports_dir = api._get_assessment_service().reports_dir
+        reports_dir.mkdir(parents=True)
+        (reports_dir / "other.txt").write_text("not a report", encoding="utf-8")
+
+    response = reports_client.get("/api/reports/download")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "NO_REPORTS"
+    assert response.json()["detail"]["message"] == "Nenhum relatório Markdown encontrado."
+
+
+@pytest.mark.parametrize("endpoint", ["/api/reports/download", "/reports/download"])
+@pytest.mark.parametrize("execution_status", [ExecutionStatus.PENDING, ExecutionStatus.RUNNING])
+@pytest.mark.parametrize("report_exists", [False, True])
+def test_download_blocked_while_report_in_progress(
+    reports_client: TestClient,
+    execution_store: ExecutionStore,
+    endpoint: str,
+    execution_status: ExecutionStatus,
+    report_exists: bool,
+) -> None:
+    if report_exists:
+        reports_dir = api._get_assessment_service().reports_dir
+        reports_dir.mkdir(parents=True)
+        (reports_dir / "report.md").write_text("# report\n", encoding="utf-8")
+    execution = execution_store.create([EXAMPLE_NAMESPACE])
+    execution_store.update(execution.execution_id, status=execution_status)
+
+    response = reports_client.get(endpoint)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "REPORTS_IN_PROGRESS"
+    assert "content-disposition" not in response.headers
+
+
+@pytest.mark.parametrize("execution_status", [ExecutionStatus.COMPLETED, ExecutionStatus.ERROR])
+def test_finished_execution_does_not_block_download(
+    reports_client: TestClient,
+    execution_store: ExecutionStore,
+    execution_status: ExecutionStatus,
+) -> None:
+    reports_dir = api._get_assessment_service().reports_dir
+    reports_dir.mkdir(parents=True)
+    (reports_dir / "report.md").write_text("# report\n", encoding="utf-8")
+    execution = execution_store.create([EXAMPLE_NAMESPACE])
+    execution_store.update(execution.execution_id, status=execution_status)
+
+    assert reports_client.get("/api/reports/download").status_code == 200
+
+
+def test_synchronous_analysis_blocks_download(
+    reports_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def run_analysis(self: AssessmentService, namespaces: list[str], *, enable_ml: bool) -> AnalysisRunResult:
+        started.set()
+        assert release.wait(5)
+        return AnalysisRunResult(status="SUCCESS", reports=())
+
+    monkeypatch.setattr(AssessmentService, "run", run_analysis)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(
+            reports_client.post, "/analysis", json={"namespaces": [EXAMPLE_NAMESPACE]}
+        )
+        try:
+            assert started.wait(5)
+            response = reports_client.get("/api/reports/download")
+            assert response.status_code == 409
+            assert response.json()["detail"]["code"] == "REPORTS_IN_PROGRESS"
+        finally:
+            release.set()
+        assert future.result(timeout=5).status_code == 201
+
+    assert reports_client.get("/api/reports/download").status_code == 404
+
+
+def test_failed_report_submission_does_not_block_download(
+    reports_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_executor() -> ThreadPoolExecutor:
+        raise RuntimeError("executor indisponível")
+
+    monkeypatch.setattr(api, "_get_report_executor", fail_executor)
+    with pytest.raises(RuntimeError, match="executor indisponível"):
+        reports_client.post("/api/reports", json={"namespaces": [EXAMPLE_NAMESPACE]})
+
+    assert reports_client.get("/api/reports/download").status_code == 404
 
 
 def test_delete_report_removes_markdown_and_assets(

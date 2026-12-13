@@ -1,4 +1,4 @@
-{{- if .Values.enabled }}
+{{- if and .Values.enabled (not .Values.buildOnly) }}
 {{- $headless := default (dict) .Values.service.headless }}
 {{- $headlessEnabled := default false $headless.enabled }}
 {{- if $headlessEnabled }}

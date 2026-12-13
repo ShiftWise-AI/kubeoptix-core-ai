@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kubeoptix_core_ai.models.source import DataSourceRef
 
+PLATFORM_CA_CONFIGMAPS = frozenset({"kube-root-ca.crt", "openshift-service-ca.crt"})
+
 
 class ServicePortSpec(BaseModel):
     model_config = ConfigDict(frozen=True)

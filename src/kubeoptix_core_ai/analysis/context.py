@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from kubeoptix_core_ai.models.node import WorkNode
+from kubeoptix_core_ai.models.certificate import CertificateSpec
+from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS
 from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec
 from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, Workload
 
@@ -59,3 +61,21 @@ class AnalysisContext:
     @property
     def secret_references(self):
         return self.bundle.secret_references
+
+    @property
+    def certificates(self):
+        return self.bundle.certificates
+
+    @property
+    def assessment_certificates(self) -> tuple[CertificateSpec, ...]:
+        return tuple(
+            certificate for certificate in self.certificates
+            if not (
+                certificate.source.resource_kind == "ConfigMap"
+                and certificate.source.resource_name in PLATFORM_CA_CONFIGMAPS
+            )
+        )
+
+    @property
+    def quantum_evidence(self):
+        return self.bundle.quantum_evidence

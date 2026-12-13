@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kubeoptix_core_ai.visualization.kubediagrams.yamlutil import (
+from kubeoptix_core_ai.visualization.manifest_sources.yamlutil import (
     load_diagram_documents,
     sanitize_inventory_yaml,
 )

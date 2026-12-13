@@ -72,7 +72,7 @@ def test_optimize_png_canvas_skips_already_tight_canvas(tmp_path: Path) -> None:
 
 def test_cap_png_dimensions_downscales_large_images(tmp_path: Path) -> None:
     path = tmp_path / "large.png"
-    Image.new("RGB", (1600, 900), (10, 10, 10)).save(path)
+    Image.new("RGB", (3200, 1800), (10, 10, 10)).save(path)
 
     changed = cap_png_dimensions(
         path,

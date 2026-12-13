@@ -14,8 +14,9 @@ visualizations, recommendations, and explicit confidence levels for each item.
 
 - Python 3.12+
 - CPU only — no GPU, no external LLM, no paid APIs, no network at runtime
-- **matplotlib** — numeric and composition charts (included in dependencies)
-- **KubeDiagrams + Graphviz** — architecture diagrams (CLI `kube-diagrams`; installed in the container; see below for local development)
+- **drawsvg** — SVG-based CPU, memory, QoS, architecture and certificate charts
+- **resvg-py** — high-resolution PNG rasterization with a solid white background
+- **Pillow** — PNG post-processing and dimension/layout validation
 
 ## License
 
@@ -23,20 +24,11 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 
 ### Architecture diagrams
 
-The report invokes the [KubeDiagrams](https://github.com/philippemerle/KubeDiagrams) CLI (`kube-diagrams`).
-It requires Graphviz `dot` in PATH.
-
-```bash
-# Fedora/RHEL
-sudo dnf install graphviz
-
-# KubeDiagrams CLI (pygraphviz 2.0.1 has a wheel; KubeDiagrams pins 1.14 in metadata)
-pip install pygraphviz==2.0.1
-pip install --no-deps KubeDiagrams==0.8.0
-pip install diagrams graphviz2drawio
-```
-
-In the **container** (Containerfile), the CLI is installed automatically with this workaround.
+The report uses `drawsvg` and `resvg-py` for the current namespace, proposed
+namespace redistribution, workload, communication, external dependency, and node
+placement diagrams. The renderer writes both SVG and PNG, with a white 16:9 canvas
+that grows vertically for dense diagrams. Report generation does not require
+KubeDiagrams or Graphviz.
 
 ## Installation
 
@@ -90,6 +82,11 @@ support `--json` for machine-readable output. Use `--metadata-dir
 `--metadata-dir` and `--output`; `run.sh` is a convenience wrapper for that
 command.
 
+The Markdown report places the action plan immediately after the executive
+summary. Inventory tables separate compute from placement, and identical declared
+container resources share a single profile. Embedded PNGs are referenced in the
+body and stored as Base64 definitions at the end of the report.
+
 ### Operational log benchmark
 
 The project includes a deterministic benchmark for operational failure patterns in
@@ -134,6 +131,26 @@ generative model.
 The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR` instead of
 the CLI's relative defaults. In the container these default to
 `/app/data/assessment` and `/app/data/reports`.
+
+Download all Markdown reports in the configured output directory as a ZIP:
+
+```bash
+curl -OJ http://localhost:8000/api/reports/download
+```
+
+The archive contains top-level `.md` files (case-insensitive); other files and
+symbolic links are excluded. Generated reports already embed their images.
+
+The dashboard should download only on HTTP 200. Error responses are JSON:
+
+| HTTP | `detail.code` | Meaning |
+|------|---------------|---------|
+| 409 | `REPORTS_IN_PROGRESS` | A report is pending or being generated; retry after it finishes. |
+| 404 | `NO_REPORTS` | No Markdown reports are available. |
+
+Pending or running reports take precedence over an empty output directory.
+Execution tracking is in-memory and applies to the current API instance only;
+multiple workers or replicas require shared coordination.
 
 ## Architecture
 

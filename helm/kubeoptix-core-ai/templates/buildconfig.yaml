@@ -6,6 +6,9 @@ metadata:
   namespace: {{ include "kubeoptix-core-ai.namespace" . }}
   labels:
     {{- include "kubeoptix-core-ai.labels" . | nindent 4 }}
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name | quote }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace | quote }}
 spec:
   lookupPolicy:
     local: true
@@ -17,6 +20,9 @@ metadata:
   namespace: {{ include "kubeoptix-core-ai.namespace" . }}
   labels:
     {{- include "kubeoptix-core-ai.labels" . | nindent 4 }}
+  annotations:
+    meta.helm.sh/release-name: {{ .Release.Name | quote }}
+    meta.helm.sh/release-namespace: {{ .Release.Namespace | quote }}
 spec:
   source:
     type: Git
