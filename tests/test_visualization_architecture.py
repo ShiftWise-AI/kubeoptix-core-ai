@@ -337,7 +337,8 @@ def test_architecture_section_suggests_namespace_split(
     assert partition.should_split is True
     assert any(f.category == "ARCH" for f in bundle.analysis.findings)
 
-    md = MarkdownReportGenerator().generate(bundle)
+    assets = tmp_path / "assets"
+    md = MarkdownReportGenerator().generate(bundle, assets_dir=assets)
     overview_start = md.index("## 3. Arquitetura reversa")
     cpu_start = md.index("## 4. Inventário de namespaces e workloads")
     overview = md[overview_start:cpu_start]
@@ -346,6 +347,10 @@ def test_architecture_section_suggests_namespace_split(
     assert "Namespace sugerido" in overview
     for group in partition.groups:
         assert f"`{group.suggested_name}`" in overview
+        png = assets / f"proposed_ns_{group.slug}.png"
+        assert png.name in overview
+        assert png.is_file()
+        assert png.with_suffix(".svg").is_file()
 
 
 @pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
@@ -378,11 +383,10 @@ def test_proposed_architecture_diagram_keeps_group_workloads(
     assert partition.groups
     proposal = partition.groups[0]
     diagram = build_proposed_namespace_architecture_diagram(bundle, proposal)
-    if diagram is None:
-        return
+    assert diagram is not None
     pod_labels = [node.label for node in diagram.nodes if node.label.startswith("Pod/")]
-    for label in pod_labels:
-        assert any(name in label for name in proposal.workload_names)
+    assert len(pod_labels) == len(proposal.workload_names)
+    assert all(any(name in label for label in pod_labels) for name in proposal.workload_names)
 
 
 def test_proposed_namespace_viz_uses_architecture_layout() -> None:

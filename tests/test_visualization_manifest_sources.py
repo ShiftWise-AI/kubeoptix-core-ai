@@ -1,4 +1,4 @@
-"""Testes da seleção de manifests para KubeDiagrams."""
+"""Testes da seleção de manifests para os diagramas."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from kubeoptix_core_ai.visualization.kubediagrams.manifests import select_architecture_manifests
+from kubeoptix_core_ai.visualization.manifest_sources.manifests import select_architecture_manifests
 
 from tests.conftest import EXAMPLE_NAMESPACE
 

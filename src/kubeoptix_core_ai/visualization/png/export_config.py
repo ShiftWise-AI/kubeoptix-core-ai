@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
-LayoutProfile = Literal["chart", "diagram", "architecture"]
+LayoutProfile = Literal["diagram", "architecture"]
 
 NAMESPACE_ARCHITECTURE_VIZ_ID = "namespace_architecture"
 PROPOSED_NAMESPACE_VIZ_PREFIX = "proposed_ns_"
@@ -14,34 +13,10 @@ WIDE_DIAGRAM_VIZ_IDS = frozenset(
     {NAMESPACE_ARCHITECTURE_VIZ_ID, WORKLOAD_NODE_PLACEMENT_VIZ_ID}
 )
 
-# DPI legado mantido para compatibilidade de dimensões e pós-processamento.
-REPORT_IMAGE_DPI = 200
-
 # Gráficos vetoriais: compactos para edição do Markdown.
 REPORT_CHART_MAX_WIDTH_PX = 1600
 REPORT_CHART_MAX_HEIGHT_PX = 900
 
-# Convenção visual única para diagramas (perfis "diagram"
-# e "architecture"): mesma fonte, espaçamento e roteamento ortogonal de
-# arestas, variando apenas a largura de página conforme o volume de conteúdo.
-REPORT_DIAGRAM_NODESEP = "0.45"
-REPORT_DIAGRAM_RANKSEP = "1.0"
-REPORT_DIAGRAM_FONTSIZE = "12"
-REPORT_DIAGRAM_LABELFONTSIZE = "11"
-REPORT_DIAGRAM_SPLINES = "ortho"
-
-# Diagramas de comunicação/workload: horizontais e moderados.
-REPORT_DIAGRAM_PAGE_WIDTH_IN = 9.0
-REPORT_DIAGRAM_PAGE_HEIGHT_IN = 5.0
-REPORT_DIAGRAM_MAX_WIDTH_PX = 1600
-REPORT_DIAGRAM_MAX_HEIGHT_PX = 900
-REPORT_DIAGRAM_MIN_ASPECT_RATIO = 1.25
-
-# Arquitetura e placement: paisagem em largura de página (A4 landscape ~160 mm).
-# size Graphviz em polegadas; dpi 120 evita PNGs gigantes ilegíveis ao reduzir.
-REPORT_ARCHITECTURE_DPI = REPORT_IMAGE_DPI
-REPORT_ARCHITECTURE_PAGE_WIDTH_IN = 16.0
-REPORT_ARCHITECTURE_PAGE_HEIGHT_IN = 9.0
 REPORT_ARCHITECTURE_MAX_WIDTH_PX = 1600
 REPORT_ARCHITECTURE_MAX_HEIGHT_PX = 900
 REPORT_ARCHITECTURE_TARGET_WIDTH_PX = 1600
@@ -57,10 +32,6 @@ def layout_profile_for_viz(viz_id: str) -> LayoutProfile:
     if viz_id in WIDE_DIAGRAM_VIZ_IDS or viz_id.startswith(PROPOSED_NAMESPACE_VIZ_PREFIX):
         return "architecture"
     return "diagram"
-
-
-def layout_profile_for_output(output_path: Path) -> LayoutProfile:
-    return layout_profile_for_viz(output_path.stem)
 
 
 def numeric_figsize_width(label_count: int) -> float:

@@ -234,6 +234,7 @@ def build_namespace_architecture_diagram(
     title: str | None = None,
     current_subgraph_title: str | None = None,
     question: str | None = None,
+    include_isolated_workloads: bool = False,
 ) -> FlowchartDataset | None:
     """
     Diagrama simplificado de comunicação: Pods, Services, Routes, bancos e externos.
@@ -454,12 +455,17 @@ def build_namespace_architecture_diagram(
                 evidence=(from_source(wl.source, field_path=field_path),),
             )
 
-    if not edges:
+    if include_isolated_workloads:
+        for wl in focus:
+            _ensure_pod(wl)
+    if not edges and not nodes:
         return None
 
-    # Mantém apenas nós participantes de alguma aresta
-    connected_ids = {e.source_id for e in edges} | {e.target_id for e in edges}
-    nodes = {node_id: node for node_id, node in nodes.items() if node_id in connected_ids}
+    if not include_isolated_workloads:
+        connected_ids = {e.source_id for e in edges} | {e.target_id for e in edges}
+        nodes = {node_id: node for node_id, node in nodes.items() if node_id in connected_ids}
+        if not nodes:
+            return None
 
     current_title = current_subgraph_title or f"Namespace atual ({namespace})"
     subgraphs = (
@@ -494,6 +500,7 @@ def build_proposed_namespace_architecture_diagram(
         workloads=selected,
         title=f"Arquitetura proposta — `{proposal.suggested_name}`",
         current_subgraph_title=f"Namespace proposto ({proposal.suggested_name})",
+        include_isolated_workloads=True,
         question=(
             "Como ficaria a arquitetura deste recorte após a quebra do namespace?"
         ),
