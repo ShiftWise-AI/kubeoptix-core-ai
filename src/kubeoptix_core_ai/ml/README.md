@@ -1,6 +1,24 @@
 # Local AI / statistical layer
 
-This is an **optional** and **secondary** analysis layer compared with the deterministic rules. It runs **100% offline**, on CPU, without an external LLM or paid API.
+> **Purpose:** Document the optional, local statistical-analysis layer used by KubeOptix Core AI.
+
+This guide is part of the [`kubeoptix-core-ai`](../../../README.md) implementation. The layer is secondary to deterministic findings and runs offline on CPU without an external LLM or paid API.
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Dependencies and rationale](#dependencies-and-rationale)
+- [Execution order](#execution-order)
+- [Features](#features-mlfeaturespy)
+- [Reproducibility](#reproducibility)
+- [Interpretation](#interpretation)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+
+## Overview
+
+Statistical signals compare structured workload features within the collected namespace. They do not replace deterministic rules or establish that a workload is defective.
 
 ## Dependencies and rationale
 
@@ -34,8 +52,22 @@ Each workload becomes a fixed 14-dimensional vector (requests, limits, replicas,
 - `KUBEOPTIX_ML_ENABLED=false` or CLI `--no-ml` disables the layer.
 - ML findings use IDs `ML-<CATEGORY>-NNN` and MEDIUM/LOW confidence.
 
-## Principle
+## Interpretation
 
 > A statistical outlier is not a defect. Use it as an investigation signal, not as a substitute for deterministic rules such as “missing request” or “usage > limit”.
 
 Finding categories: `MLSTAT`, `MLCOMP`, `MLANOM`, `MLCLUST`, `MLSIM`.
+
+For the API, CLI options, and report confidence model, see the [project README](../../../README.md).
+
+## Contributing
+
+Follow the parent project's [contribution guide](../../../CONTRIBUTING.md) when changing the analysis methods or findings contract.
+
+## Security
+
+Use synthetic or sanitized workload data in tests and examples. Report vulnerabilities privately to project maintainers.
+
+## License
+
+This documentation is distributed under the parent repository's [Apache License 2.0](../../../LICENSE).
