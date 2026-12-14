@@ -80,21 +80,33 @@ def test_render_flowchart_png(tmp_path: Path) -> None:
         title="Comm",
         question="Test",
         nodes=(
+            DiagramNode(id="orphan", node_type="workload", label="Deployment/isolated"),
             DiagramNode(id="svc_a", node_type="service", label="Service/a"),
             DiagramNode(id="wl_a", node_type="workload", label="Deployment/a"),
+            DiagramNode(id="node_a", node_type="node", label="Node/worker-a"),
         ),
         edges=(
             DiagramEdge(
                 source_id="svc_a",
                 target_id="wl_a",
                 edge_type="selects",
+                label="selector",
             ),
+            DiagramEdge(source_id="wl_a", target_id="node_a", edge_type="scheduled_on"),
+            DiagramEdge(source_id="wl_a", target_id="node_a", edge_type="scheduled_on"),
         ),
     )
     renderer = PngRenderer(tmp_path)
     rel = renderer.render_flowchart("comm", dataset)
     assert rel == "comm.png"
-    assert (tmp_path / "comm.png").is_file()
+    png = tmp_path / "comm.png"
+    with Image.open(png) as image:
+        assert image.size == (1600, 900)
+    paths = _elements(png, "path")
+    assert sum(path.get("fill") == "none" for path in paths) == 2
+    assert sum(path.attrib["d"].endswith("Z") for path in paths) == 2
+    texts = {text.text for text in _elements(png, "text")}
+    assert {"Deployment/isolated", "Node/worker-a", "1. selector"} <= texts
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
