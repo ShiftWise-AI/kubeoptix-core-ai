@@ -1,8 +1,40 @@
-# Helm chart — kubeoptix-core-ai
+# KubeOptix Core AI Helm Chart
 
-This Helm chart installs KubeOptix Core AI on OpenShift as a **single-instance StatefulSet** (`scalePolicy.maxReplicas: 1`).
+> **Elevator pitch:** Deploy the KubeOptix Core AI assessment API to OpenShift as a single-instance StatefulSet.
 
-## Architecture
+[![CI](https://img.shields.io/github/actions/workflow/status/ShiftWise-AI/kubeoptix-core-ai/ci-release.yml?branch=main&style=flat-square)](https://github.com/ShiftWise-AI/kubeoptix-core-ai/actions)
+[![License](https://img.shields.io/github/license/ShiftWise-AI/kubeoptix-core-ai?style=flat-square)](../../LICENSE)
+
+**Project status:** Active development.
+
+This chart is part of the [`kubeoptix-core-ai`](../../README.md) component. It does not expose a Route or Ingress; the API Service is cluster-internal.
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [Architecture & Ecosystem Role](#architecture--ecosystem-role)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [Usage & Examples](#usage--examples)
+- [Development & Testing](#development--testing)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+
+## Overview
+
+The chart installs the Core AI API and optionally creates OpenShift build resources.
+
+## Key Features
+
+- Installs the API as a single-instance `StatefulSet`.
+- Creates an internal `ClusterIP` API Service.
+- Supports OpenShift `BuildConfig`/`ImageStream` builds or a prebuilt image.
+- Mounts the existing `harvester-app-data` PVC at `/app/data`.
+
+## Architecture & Ecosystem Role
 
 | Resource | Configuration |
 |----------|---------------|
@@ -22,7 +54,7 @@ This Helm chart installs KubeOptix Core AI on OpenShift as a **single-instance S
 oc create secret generic github-auth   --from-literal=username=<user>   --from-literal=password=<token>   --type=kubernetes.io/basic-auth   -n shiftwise-ai
 ```
 
-## Installation
+## Quick Start
 
 ```bash
 cp ./helm/kubeoptix-core-ai/values.example.yaml ./my-values.yaml
@@ -42,7 +74,7 @@ To disable orphan cleanup for a specific run, use `-x`:
 ./install.sh -f ./my-values.yaml -x
 ```
 
-## Image build (OpenShift)
+### OpenShift image build
 
 The project uses a **Containerfile** (UBI 10). With `build.enabled=true`, the chart creates `BuildConfig` + `ImageStream`, and `install.sh` runs the build automatically:
 
@@ -67,7 +99,9 @@ oc start-build kubeoptix-core-ai --wait -n shiftwise-ai
 oc rollout restart statefulset/kubeoptix-core-ai -n shiftwise-ai
 ```
 
-## Environment variables (`podEnv`)
+## Configuration
+
+### Environment variables (`podEnv`)
 
 | Variable | Default value |
 |----------|---------------|
@@ -81,7 +115,9 @@ oc rollout restart statefulset/kubeoptix-core-ai -n shiftwise-ai
 
 The container uses the image `CMD` (`python api.py`).
 
-## Analysis API
+## Usage & Examples
+
+### Analysis API
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -93,9 +129,7 @@ Example:
 oc exec -n shiftwise-ai statefulset/kubeoptix-core-ai --   curl -sS -X POST "http://127.0.0.1:8000/analysis"   -H "Content-Type: application/json"   -d '{"namespaces": ["example-ns-prd"]}'
 ```
 
-Full API documentation: [`docs/api.md`](../../docs/api.md).
-
-## Health checks
+### Health checks
 
 | Probe | Endpoint |
 |-------|----------|
@@ -103,12 +137,26 @@ Full API documentation: [`docs/api.md`](../../docs/api.md).
 | `livenessProbe` | `GET /health/live` |
 | `readinessProbe` | `GET /health/ready` |
 
-## Single-instance deployment
+### Single-instance deployment
 
 This application **does not support multiple replicas**. Keep `scalePolicy.maxReplicas: 1` and do not create HPA, KEDA, or any autoscaling configuration.
+
+## Development & Testing
+
+The Quick Start's `helm lint` and `helm template` commands validate chart syntax and render the deployment manifests. Run them with the same values file intended for installation.
+
+## Contributing
+
+Follow the parent repository's [contribution guide](../../CONTRIBUTING.md) when changing the chart and validate any values/template edits with Helm.
 
 ## Security
 
 - Compatible with OpenShift `restricted` SCC (do not force `runAsUser` or `fsGroup` in the chart values).
 - `readOnlyRootFilesystem` is not enforced in the chart (PVC and `/tmp` require write access).
 - `automountServiceAccountToken: false` (no cluster API access).
+
+Do not commit Git tokens or runtime credentials in values files. The chart's service account does not need the Kubernetes API token. Contact project maintainers through a private channel to report vulnerabilities; do not disclose them in public issues.
+
+## License
+
+This chart is distributed under the parent repository's [Apache License 2.0](../../LICENSE).

@@ -1,28 +1,79 @@
-# kubeoptix-core-ai
+# KubeOptix Core AI
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the branch workflow and contribution process.
+> **One-line elevator pitch:** Assess collected Kubernetes and OpenShift workload artifacts with deterministic rules and optional offline statistical signals.
 
-Local OpenShift/Kubernetes workload assessment agent. It ingests YAML metadata
-collected from a cluster, normalizes workloads and related resources, applies
-deterministic rules, and optionally runs a local statistical/ML layer to flag
-atypical profiles inside a namespace.
+[![CI](https://img.shields.io/github/actions/workflow/status/ShiftWise-AI/kubeoptix-core-ai/ci-release.yml?branch=main&style=flat-square)](https://github.com/ShiftWise-AI/kubeoptix-core-ai/actions)
+[![Release](https://img.shields.io/github/v/release/ShiftWise-AI/kubeoptix-core-ai?style=flat-square)](https://github.com/ShiftWise-AI/kubeoptix-core-ai/releases)
+[![License](https://img.shields.io/github/license/ShiftWise-AI/kubeoptix-core-ai?style=flat-square)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 
-Assessment output is a structured Markdown report with findings,
-visualizations, recommendations, and explicit confidence levels for each item.
+**Project status:** Active development.
 
-## Requirements
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [Architecture & Ecosystem Role](#architecture--ecosystem-role)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [Usage & Examples](#usage--examples)
+- [Development & Testing](#development--testing)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
+
+## Overview
+
+KubeOptix Core AI is an artifact-based workload assessment component in the ShiftWise AI ecosystem. It reads collected Kubernetes/OpenShift metadata, normalizes workloads and related resources, and produces evidence-linked reports; it does not connect to or change a live cluster during analysis.
+
+The optional machine-learning layer runs locally on CPU without an external LLM, paid API, or network access at runtime. Reports distinguish directly verifiable configuration facts from statistical investigation signals.
+
+## Key Features
+
+- Analyzes collected YAML, PodMetrics, logs, events, and related workload metadata.
+- Applies deterministic checks and optionally compares workload profiles with local statistical methods.
+- Produces Markdown reports with visualizations, recommendations, limitations, and per-finding confidence.
+- Offers a Python CLI and an HTTP API for namespace and report workflows.
+- Packages the API for OpenShift deployment with Helm.
+
+## Architecture & Ecosystem Role
+
+Harvester provides the collected artifacts. Core AI assesses those artifacts and makes reports available to the Dashboard through its API.
+
+```mermaid
+flowchart LR
+    Harvester[KubeOptix Harvester] --> Artifacts[Collected cluster artifacts]
+    Artifacts --> CoreAI[KubeOptix Core AI]
+    CoreAI --> Rules[Deterministic rules]
+    CoreAI --> ML[Optional local statistical analysis]
+    Rules --> Report[Markdown report and visualizations]
+    ML --> Report
+    Report --> Dashboard[KubeOptix Dashboard]
+```
+
+### Project Structure
+
+```text
+.
+├── src/kubeoptix_core_ai/  # CLI, API, analysis, ML, and visualization
+├── tests/                 # Automated tests
+├── docs/                  # API and technical documentation
+├── helm/                 # OpenShift Helm chart
+├── pyproject.toml
+└── Containerfile
+```
+
+## Prerequisites
 
 - Python 3.12+
 - CPU only — no GPU, no external LLM, no paid APIs, no network at runtime
 - **drawsvg** — SVG-based CPU, memory, QoS, architecture and certificate charts
 - **resvg-py** — high-resolution PNG rasterization with a solid white background
 - **Pillow** — PNG post-processing and dimension/layout validation
-
-## License
-
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
-
-### Architecture diagrams
+### Optional diagram-generation tools
 
 The report uses `drawsvg` and `resvg-py` for the current namespace, proposed
 namespace redistribution, workload, communication, external dependency, and node
@@ -30,13 +81,36 @@ placement diagrams. The renderer writes both SVG and PNG, with a white 16:9 canv
 that grows vertically for dense diagrams. Report generation does not require
 KubeDiagrams or Graphviz.
 
-## Installation
+## Quick Start
+
+Install the package and development dependencies:
 
 ```bash
 pip install -e ".[dev]"
 ```
 
-## Usage
+Prepare a metadata directory using the [Harvester](https://github.com/ShiftWise-AI/kubeoptix-harvester) or another compatible collection process, then inspect the CLI:
+
+```bash
+kubeoptix-core-ai --help
+```
+
+## Configuration
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `KUBEOPTIX_WORKLOADS_BASE` | No | CLI default | Base directory containing namespace metadata |
+| `KUBEOPTIX_WORKNODES_PATH` | No | CLI default | Directory containing worker-node YAML |
+| `KUBEOPTIX_ML_ENABLED` | No | `true` | Enable the optional statistical layer |
+| `KUBEOPTIX_ML_SEED` | No | `42` | Seed stochastic algorithms for reproducibility |
+| `KUBEOPTIX_METADATA_DIR` | No | `/app/data/assessment` in container | HTTP API input directory |
+| `KUBEOPTIX_OUTPUT_DIR` | No | `/app/data/reports` in container | HTTP API report output directory |
+| `KUBEOPTIX_API_HOST` | No | `0.0.0.0` in container | HTTP API bind address |
+| `KUBEOPTIX_API_PORT` | No | `8000` in container | HTTP API port |
+
+Use `--metadata-dir` or the CLI-specific `--workloads-base` and `--worknodes-path` options when configuring the CLI. The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR`.
+
+## Usage & Examples
 
 The CLI reads a metadata directory containing one directory per namespace and a
 `worknodes/` directory. A namespace directory may contain workload controllers,
@@ -98,8 +172,7 @@ and local-only; it does not depend on any external LLM or API.
 python3 scripts/benchmark_log_signals.py
 ```
 
-The benchmark reads the assessment corpus under `../base-treinamento/assessment/shiftwise-ai`
-and reports precision, recall, and F1 for the expected operational signals.
+The benchmark reads the assessment corpus configured for the local development environment (the corpus is not included in this repository) and reports precision, recall, and F1 for the expected operational signals.
 
 The deterministic layer also correlates runtime DNS failures with service names declared in
 ConfigMaps and workload env values, such as `ANALYZER_API_URL=http://analyzer-api:8000`,
@@ -118,19 +191,6 @@ python3 scripts/benchmark_report_structure.py
 This check is deterministic and local-only: it measures how close the generated
 Markdown is to the structural reference without relying on any external LLM or
 generative model.
-
-### Environment variables
-
-| Variable | Description |
-|----------|-------------|
-| `KUBEOPTIX_WORKLOADS_BASE` | Base directory for namespace metadata |
-| `KUBEOPTIX_WORKNODES_PATH` | Directory of worknode YAML files |
-| `KUBEOPTIX_ML_ENABLED` | `true`/`false` — enable the ML layer (default: `true`) |
-| `KUBEOPTIX_ML_SEED` | Random seed for stochastic algorithms (default: `42`) |
-
-The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR` instead of
-the CLI's relative defaults. In the container these default to
-`/app/data/assessment` and `/app/data/reports`.
 
 Download all Markdown reports in the configured output directory as a ZIP:
 
@@ -152,9 +212,9 @@ Pending or running reports take precedence over an empty output directory.
 Execution tracking is in-memory and applies to the current API instance only;
 multiple workers or replicas require shared coordination.
 
-## Architecture
+### Analysis pipeline
 
-```
+```text
 YAML → parsers → Pydantic models
                     ↓
          ┌──────────┴──────────┐
@@ -173,7 +233,7 @@ usage above request, and missing probes. The ML layer adds relative comparisons
 within the namespace; it **never replaces** simple rules when those are more
 reliable.
 
-## AI techniques
+### Statistical analysis techniques
 
 > **Important:** this project does **not** use generative AI or external LLMs.
 > All “AI” runs locally on CPU, offline, on structured numeric features extracted
@@ -210,7 +270,7 @@ ML findings use IDs `ML-<CATEGORY>-NNN`, categories `MLSTAT`, `MLCOMP`,
 
 Further detail: [`src/kubeoptix_core_ai/ml/README.md`](src/kubeoptix_core_ai/ml/README.md).
 
-## Report confidence model
+### Report confidence model
 
 Every finding in the assessment report carries a **confidence** grade. The report
 as a whole is designed so readers can separate **evidence**, **analysis**,
@@ -251,17 +311,10 @@ Disable the ML layer (`--no-ml`) for a **fully rule-based report** with the
 highest per-item confidence — at the cost of missing relative/statistical signals
 within the namespace.
 
-## Tests
+### HTTP API
 
-```bash
-pytest
-```
-
-## HTTP API
-
-REST endpoints for health checks and namespace analysis are documented in
-[`docs/api.md`](docs/api.md). Interactive OpenAPI docs are available at `/docs`
-and `/redoc` when running `python api.py`.
+The API provides interactive OpenAPI documentation at `/docs` and `/redoc`
+when running `python api.py`.
 
 Start the API locally with:
 
@@ -277,7 +330,35 @@ The container exposes port `8000`; `KUBEOPTIX_API_HOST` and
 application runs without an external LLM, cloud inference service, or network
 access at runtime.
 
-## Agent specification
+### Agent specification
 
 Methodology and report format:
 [`kubeoptix-core-ai-agent-spec/`](kubeoptix-core-ai-agent-spec/).
+
+## Development & Testing
+
+Install development dependencies and run the test suite:
+
+```bash
+pip install -e ".[dev]"
+python -m pytest
+```
+
+The project also provides deterministic local benchmark scripts:
+
+```bash
+python3 scripts/benchmark_log_signals.py
+python3 scripts/benchmark_report_structure.py
+```
+
+## Contributing
+
+Contributions are welcome. Read the repository's [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a pull request.
+
+## Security
+
+Do not include credentials or sensitive cluster data in issues, pull requests, or assessment fixtures. Do not report vulnerabilities through public issues; contact project maintainers through a private channel.
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
