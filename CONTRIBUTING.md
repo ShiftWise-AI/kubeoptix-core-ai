@@ -26,14 +26,14 @@ PRs run Python tests, workflow lint, Trivy source scans, and a non-root validati
 - Run the checks documented by the component README before requesting a merge.
 - The `Validate Branch Flow / check-flow` workflow rejects invalid PR destinations.
 - Protect `main` and `develop`, requiring PRs and the `check-flow` and `ci-required` checks, blocking direct updates and deletion, and preventing administrator bypass. The workflow alone does not enforce repository protection.
-- Human release approval belongs to the Operator PR, not a service publication environment. `pedroarraes` may approve other authors' PRs on either branch; he cannot approve his own PRs or bypass checks.
+- `pedroarraes` reviews and merges PRs manually on either branch, including his own, after the required checks pass and the branch is up to date. No separate PR or publication environment approval is required.
 
 ## Release process
 
 1. Merge the Operator shared updater into `main` **before** enabling the service changes.
 2. A valid merge to `main` reserves or resumes a patch version, tests the exact versioned source, and publishes the scanned immutable image to Quay.
 3. Only the current, highest release updates `latest` and calls the shared updater, which groups service pins in `fix/components` → `main` without losing other updates or force-pushing.
-4. Review and merge the Operator PR after its mandatory checks and approval. The bot does not approve or merge it or close existing individual update PRs. Cluster delivery is separate and may follow the automatic OLM subscription.
+4. Review and merge the Operator PR manually after its mandatory checks. The bot does not approve or merge it or close existing individual update PRs. Cluster delivery is separate and may follow the automatic OLM subscription.
 5. Resume a failed release with `workflow_dispatch` and the original full merge SHA. Do not move or delete reserved tags.
 
 ## Commands
