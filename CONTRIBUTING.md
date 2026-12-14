@@ -5,19 +5,20 @@ This repository is one component of the KubeOptix platform. Use the same branch 
 ## Branch strategy
 
 - `develop` is the integration branch for normal work.
-- `main` is the production/release branch and accepts pull requests only from this repository's `develop`.
-- Create planned features and ordinary fixes as `feature/<short-description>` from `develop`.
-- Production fixes follow the same `feature/*` flow. There is no `stage` branch in the pipeline.
+- `main` is the production/release branch and accepts this repository's `develop` or `fix/*`.
+- Create planned features and ordinary fixes as `feature/<short-description>` or `fix/<short-description>` from `develop`.
+- There is no `stage` branch in the pipeline.
 
 GitHub records commit ancestry, not the branch a contributor selected when creating a branch. The workflow checks PR names and destinations; creating a branch from the required base remains a contributor responsibility.
 
 ## Feature flow
 
 ```text
-feature/* -> develop -> main
+feature/* or fix/* -> develop -> main
+fix/* -> main
 ```
 
-Open a PR from `feature/*` only to `develop`, then promote through a PR from `develop` to `main`. PRs run Semgrep SAST and Trivy dependency/secret scans, without compilation, tests, or container builds. Any security finding or scanner failure blocks the required `ci-required` check and merge.
+PRs run Python tests, workflow lint, Trivy source scans, and a non-root validation image build and scan. Scan failures block `ci-required`. On `main`, the redundant validation-image build is skipped, but the exact release image is still built and scanned.
 
 ## Pull requests and protections
 
@@ -25,13 +26,15 @@ Open a PR from `feature/*` only to `develop`, then promote through a PR from `de
 - Run the checks documented by the component README before requesting a merge.
 - The `Validate Branch Flow / check-flow` workflow rejects invalid PR destinations.
 - Protect `main` and `develop`, requiring PRs and the `check-flow` and `ci-required` checks, blocking direct updates and deletion, and preventing administrator bypass. The workflow alone does not enforce repository protection.
-- No minimum review count is prescribed by this guide.
+- Human release approval belongs to the Operator PR, not a service publication environment. `pedroarraes` may approve other authors' PRs on either branch; he cannot approve his own PRs or bypass checks.
 
 ## Release process
 
-1. Open `develop` -> `main` and merge after review and successful security checks.
-2. The push to `main` automatically runs tests, builds and scans the image, and publishes the scanned image to Quay as `latest` and `sha-<commit>`. Failures block publication.
-3. Optional `vMAJOR.MINOR.PATCH` tags must point to commits on `main`; the existing versioned-release pipeline is preserved.
+1. Merge the Operator shared updater into `main` **before** enabling the service changes.
+2. A valid merge to `main` reserves or resumes a patch version, tests the exact versioned source, and publishes the scanned immutable image to Quay.
+3. Only the current, highest release updates `latest` and calls the shared updater, which groups service pins in `fix/components` → `main` without losing other updates or force-pushing.
+4. Review and merge the Operator PR after its mandatory checks and approval. The bot does not approve or merge it or close existing individual update PRs. Cluster delivery is separate and may follow the automatic OLM subscription.
+5. Resume a failed release with `workflow_dispatch` and the original full merge SHA. Do not move or delete reserved tags.
 
 ## Commands
 
