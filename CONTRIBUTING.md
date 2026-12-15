@@ -30,10 +30,10 @@ PRs run Python tests, workflow lint, Trivy source scans, and a non-root validati
 
 ## Release process
 
-1. Merge the Operator shared updater into `main` **before** enabling the service changes.
+1. Merge the Operator shared updater into `develop` **before** enabling the service changes.
 2. A valid merge to `main` reserves or resumes a patch version, tests the exact versioned source, and publishes the scanned immutable image to Quay.
-3. Only the current, highest release updates `latest` and calls the shared updater, which groups service pins in `fix/components` → `main` without losing other updates or force-pushing.
-4. Review and merge the Operator PR manually after its mandatory checks. The bot does not approve or merge it or close existing individual update PRs. Cluster delivery is separate and may follow the automatic OLM subscription.
+3. Only the current, highest release updates `latest` and calls the shared updater, which groups service pins in `feature/components` → Operator `develop` without losing other updates or force-pushing.
+4. Review and merge that PR into Operator `develop` manually after its mandatory checks, then promote `develop` to `main` with a separate manual PR. The bot does not approve or merge either PR or close existing update PRs. Cluster delivery is separate and may follow the automatic OLM subscription.
 5. Resume a failed release with `workflow_dispatch` and the original full merge SHA. Do not move or delete reserved tags.
 
 ## Commands
