@@ -17,6 +17,34 @@ spec.loader.exec_module(pipeline)
 
 
 class PipelineTests(unittest.TestCase):
+    def test_operator_update_uses_shared_updater_and_propagates_failures(self):
+        root = Path("operator").resolve()
+        digest = "sha256:" + "a" * 64
+        with patch.object(pipeline, "run") as run:
+            pipeline.update_operator("1.0.6", digest, root)
+            run.assert_called_once_with(
+                "python3", "hack/update-components.py", "--component", "core-ai",
+                "--version", "1.0.6", "--digest", digest, cwd=root,
+            )
+        with patch.object(pipeline, "run", side_effect=subprocess.CalledProcessError(1, ["python3"])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                pipeline.update_operator("1.0.6", digest, root)
+        with patch.object(pipeline, "run") as run:
+            with self.assertRaises(ValueError):
+                pipeline.update_operator("1.0.6", "latest", root)
+            run.assert_not_called()
+
+    def test_validation_builds_are_pr_only_but_release_is_scanned(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci-release.yml").read_text()
+        validation, release_job = workflow.split("\n  release:", 1)
+        for name in ("Build validation image", "Require non-root runtime", "Scan validation image"):
+            self.assertIn(
+                f"- name: {name}\n        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'",
+                validation,
+            )
+        self.assertIn("Scan exact release image", release_job)
+        self.assertIn("steps.published.outputs.current == 'true'", release_job)
+
     def test_workflow_dependency_and_queue_contract(self):
         root = Path(__file__).resolve().parents[1]
         workflow = yaml.safe_load((root / ".github/workflows/ci-release.yml").read_text())
