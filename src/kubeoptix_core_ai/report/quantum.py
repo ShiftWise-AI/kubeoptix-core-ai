@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlsplit
 
 from kubeoptix_core_ai.models.certificate import CertificateSpec
-from kubeoptix_core_ai.models.quantum import HndlDeclarations, QuantumEvidence
+from kubeoptix_core_ai.models.quantum import HndlDeclarations, QuantumEvidence, TLSProbeObservation
 
 _TEXT = {
     "en-US": (
@@ -35,6 +35,8 @@ _TEXT = {
         "Signature and public-key components are assessed separately; a signature alone does not establish key-exchange or connection security.",
         "Certificate signature", "Certificate public key",
         "Declaration coverage (presence only, not completeness or verification)",
+        "Failure reason", "Additional unverified observations",
+        "This additional observation does not authenticate the server and may reach a different backend.",
     ),
     "pt-BR": (
         "Evidências de prontidão quântica", "Conclusão geral e todas as dimensões: EVIDÊNCIA INSUFICIENTE",
@@ -62,6 +64,8 @@ _TEXT = {
         "Assinatura e chave pública são componentes distintos; a assinatura não comprova a segurança da troca de chaves ou da conexão.",
         "Assinatura do certificado", "Chave pública do certificado",
         "Cobertura de declarações (apenas presença; não comprova completude nem verificação)",
+        "Motivo da falha", "Observações adicionais não verificadas",
+        "Esta observação adicional não autentica o servidor e pode alcançar outro backend.",
     ),
     "es-ES": (
         "Evidencias de preparación cuántica", "Conclusión general y todas las dimensiones: EVIDENCIA INSUFICIENTE",
@@ -89,6 +93,8 @@ _TEXT = {
         "La firma y la clave pública son componentes distintos; la firma no demuestra la seguridad del intercambio de claves ni de la conexión.",
         "Firma del certificado", "Clave pública del certificado",
         "Cobertura de declaraciones (solo presencia; no demuestra completitud ni verificación)",
+        "Motivo del fallo", "Observaciones adicionales no verificadas",
+        "Esta observación adicional no autentica al servidor y puede alcanzar otro backend.",
     ),
     "it-IT": (
         "Evidenze di preparazione quantistica", "Conclusione generale e tutte le dimensioni: EVIDENZA INSUFFICIENTE",
@@ -116,6 +122,8 @@ _TEXT = {
         "Firma e chiave pubblica sono componenti distinti; la firma non dimostra la sicurezza dello scambio di chiavi o della connessione.",
         "Firma del certificato", "Chiave pubblica del certificato",
         "Copertura delle dichiarazioni (sola presenza; non dimostra completezza o verifica)",
+        "Motivo dell'errore", "Osservazioni aggiuntive non verificate",
+        "Questa osservazione aggiuntiva non autentica il server e può raggiungere un backend diverso.",
     ),
 }
 
@@ -135,6 +143,73 @@ def _safe(value: object, unknown: str) -> str:
         if url.username or url.password or url.query or url.fragment:
             return unknown
     return text.replace("|", "\\|").replace("`", "'")
+
+
+def render_route_tls_observations(
+    evidence: QuantumEvidence, locale: str, certificates: tuple[CertificateSpec, ...] = (),
+) -> str:
+    t = dict(zip(_KEYS, _TEXT[locale], strict=True)).__getitem__
+    unknown = t("unknown")
+
+    def safe(value: object) -> str:
+        return _safe(value, unknown)
+
+    def table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+        if not rows:
+            return t("No entries recorded.")
+        return "\n".join((
+            "| " + " | ".join(headers) + " |",
+            "| " + " | ".join("---" for _ in headers) + " |",
+            *("| " + " | ".join(row) + " |" for row in rows),
+        ))
+
+    def fields(observation: TLSProbeObservation | None) -> tuple[str, ...]:
+        if observation is None:
+            return (unknown,) * 6
+        return tuple(safe(value) for value in (
+            observation.status, observation.protocol, observation.cipher, observation.key_exchange,
+            observation.verification_error, observation.failure_reason,
+        ))
+
+    headers = tuple(t(k) for k in (
+        "Route", "Host", "Termination", "Status", "Protocol", "Cipher", "Key exchange",
+        "Verification error", "Failure reason",
+    ))
+    primary_headers = headers[:7] + (t("Certificate signature"), t("Certificate public key")) + headers[7:]
+    summary = evidence.tls_probe_summary
+    sections = [
+        f"#### {t('Routes and TLS observations')}",
+        f"- {t('Collector TLS client')}: {safe(evidence.tls_client)}",
+        f"- {t('TLS probe summary')}: " + (
+            f"{safe(summary.status)}, eligible={safe(summary.eligible)}, attempted={safe(summary.attempted)}, "
+            f"verified={safe(summary.verified)}, failed={safe(summary.failed)}" if summary else unknown
+        ),
+        table(primary_headers, [
+            (f"{safe(route.name)} (`#/routes/{index}`)", safe(route.host), safe(route.tls_termination),
+             *fields(route.tls_observation)[:4],
+             ", ".join(safe(c.signature_algorithm) for c in certificates
+                       if c.source.resource_kind == "Route" and c.source.resource_name == route.name
+                       and c.resource_key == "certificate") or unknown,
+             ", ".join(safe(c.public_key_algorithm) for c in certificates
+                       if c.source.resource_kind == "Route" and c.source.resource_name == route.name
+                       and c.resource_key == "certificate") or unknown,
+             *fields(route.tls_observation)[4:])
+            for index, route in enumerate(evidence.routes)
+        ]),
+    ]
+    additional = [
+        (f"{safe(route.name)} (`#/routes/{index}/tls_observation/unverified_observation`)",
+         safe(route.host), safe(route.tls_termination), *fields(route.tls_observation.unverified_observation))
+        for index, route in enumerate(evidence.routes)
+        if route.tls_observation is not None and route.tls_observation.unverified_observation is not None
+    ]
+    if additional:
+        sections.extend([
+            "", f"**{t('Additional unverified observations')}**",
+            t("This additional observation does not authenticate the server and may reach a different backend."),
+            table(headers, additional),
+        ])
+    return "\n".join(sections)
 
 
 def render_quantum_evidence(
@@ -198,30 +273,8 @@ def render_quantum_evidence(
                     ("Interoperability, performance, monitoring and recovery", "Tests and coverage must be independently verified."),
                 )
             ]),
-            "", f"#### {t('Routes and TLS observations')}",
-            f"- {t('Collector TLS client')}: {safe(evidence.tls_client)}",
+            "", render_route_tls_observations(evidence, locale, certificates),
         ])
-        summary = evidence.tls_probe_summary
-        sections.append(
-            f"- {t('TLS probe summary')}: " + (
-                f"{safe(summary.status)}, eligible={safe(summary.eligible)}, attempted={safe(summary.attempted)}, "
-                f"verified={safe(summary.verified)}, failed={safe(summary.failed)}" if summary else unknown
-            )
-        )
-        sections.append(table(
-            tuple(t(k) for k in ("Route", "Host", "Termination", "Status", "Protocol", "Cipher", "Key exchange", "Certificate signature", "Certificate public key", "Verification error")),
-            [(f"{safe(r.name)} (`#/routes/{index}`)", safe(r.host), safe(r.tls_termination), *(
-                (safe(o.status), safe(o.protocol), safe(o.cipher), safe(o.key_exchange))
-                if (o := r.tls_observation) else (unknown,) * 4
-            ), ", ".join(safe(c.signature_algorithm) for c in certificates
-                          if c.source.resource_kind == "Route" and c.source.resource_name == r.name
-                          and c.resource_key == "certificate") or unknown,
-             ", ".join(safe(c.public_key_algorithm) for c in certificates
-                       if c.source.resource_kind == "Route" and c.source.resource_name == r.name
-                       and c.resource_key == "certificate") or unknown,
-             safe(o.verification_error) if o else unknown)
-             for index, r in enumerate(evidence.routes)],
-        ))
         sections.extend(["", f"#### {t('Pods and container images')}", table(
             tuple(t(k) for k in ("Pod", "Container", "Image", "Image ID")),
             [(f"{safe(p.name)} (`#/pods/{index}`)", safe(c.name), safe(c.image), safe(c.image_id))
