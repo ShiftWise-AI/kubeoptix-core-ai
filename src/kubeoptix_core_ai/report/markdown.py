@@ -509,6 +509,32 @@ def _hpa_summary(workload: Workload) -> str:
             hpa_parts.append(f"max={workload.hpa.max_replicas}")
         if workload.hpa.metrics:
             hpa_parts.append(f"métricas: {', '.join(workload.hpa.metrics)}")
+        if workload.hpa.current_replicas is not None:
+            hpa_parts.append(f"current={workload.hpa.current_replicas}")
+        if workload.hpa.desired_replicas is not None:
+            hpa_parts.append(f"desired={workload.hpa.desired_replicas}")
+        if workload.hpa.conditions:
+            conditions = ", ".join(
+                f"{condition.condition_type}={condition.status}"
+                for condition in workload.hpa.conditions
+            )
+            hpa_parts.append(f"conditions: {conditions}")
+        elif (
+            workload.hpa.current_replicas is None
+            and workload.hpa.desired_replicas is None
+            and not workload.hpa.current_metrics
+            and workload.hpa.last_scale_time is None
+            and workload.hpa.observed_generation is None
+        ):
+            hpa_parts.append("status indisponível")
+        if workload.hpa.current_metrics:
+            hpa_parts.append(
+                f"current metrics: {', '.join(workload.hpa.current_metrics)}"
+            )
+        if workload.hpa.last_scale_time:
+            hpa_parts.append(f"lastScaleTime={workload.hpa.last_scale_time}")
+        if workload.hpa.behavior is not None:
+            hpa_parts.append("behavior configurado")
         parts.append("HPA: " + (", ".join(hpa_parts) if hpa_parts else workload.hpa.name))
     if workload.vpa is not None:
         mode = workload.vpa.update_mode or "—"

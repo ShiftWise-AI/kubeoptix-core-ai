@@ -11,7 +11,7 @@ from kubeoptix_core_ai.normalize.ownership import (
     resolve_workload_from_owner,
 )
 from kubeoptix_core_ai.models.source import source_from_document
-from kubeoptix_core_ai.models.workload import PodPlacement
+from kubeoptix_core_ai.models.workload import ContainerRuntimeStatus, PodPlacement
 from kubeoptix_core_ai.parsers.base import load_yaml_file
 
 
@@ -34,6 +34,47 @@ def _owner_workload_name(document: dict) -> str | None:
             return inferred or name
         return name
     return None
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _state_values(state: object) -> tuple[str | None, str | None]:
+    if not isinstance(state, dict) or not state:
+        return None, None
+    state_name, details = next(iter(state.items()))
+    reason = details.get("reason") if isinstance(details, dict) else None
+    return str(state_name), str(reason) if reason is not None else None
+
+
+def _container_statuses(status: dict) -> tuple[ContainerRuntimeStatus, ...]:
+    result: list[ContainerRuntimeStatus] = []
+    statuses = list(status.get("initContainerStatuses") or [])
+    statuses.extend(status.get("containerStatuses") or [])
+    for container_status in statuses:
+        if not isinstance(container_status, dict):
+            continue
+        current_state, current_reason = _state_values(container_status.get("state"))
+        last_state, last_reason = _state_values(container_status.get("lastState"))
+        terminated = (container_status.get("lastState") or {}).get("terminated") or {}
+        result.append(
+            ContainerRuntimeStatus(
+                name=str(container_status.get("name") or "unknown"),
+                restart_count=_optional_int(container_status.get("restartCount")),
+                current_state=current_state,
+                current_reason=current_reason,
+                last_state=last_state,
+                last_reason=last_reason,
+                last_exit_code=_optional_int(terminated.get("exitCode")),
+            )
+        )
+    return tuple(result)
 
 
 def parse_pod(file_path: Path) -> PodPlacement:
@@ -65,6 +106,7 @@ def parse_pod(file_path: Path) -> PodPlacement:
         node_name=node_name,
         qos_class=qos_class,
         uid=str(metadata["uid"]) if metadata.get("uid") is not None else None,
+        container_statuses=_container_statuses(status),
         owner_references=parse_owner_references(metadata),
         provenance=(source,),
         source=source,

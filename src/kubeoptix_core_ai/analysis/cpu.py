@@ -130,7 +130,7 @@ def analyze_cpu(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                         builder.add(
                             category="CPU",
                             severity=Severity.INFO,
-                            confidence=Confidence.HIGH,
+                            confidence=Confidence.MEDIUM,
                             namespace=namespace,
                             workload=workload.name,
                             container=cm.container_name,

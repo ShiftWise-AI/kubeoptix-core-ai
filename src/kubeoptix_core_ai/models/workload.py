@@ -51,15 +51,32 @@ class ContainerSpec(BaseModel):
     source: DataSourceRef
 
 
+class HPACondition(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    condition_type: str
+    status: str
+    reason: str | None = None
+    message: str | None = None
+    last_transition_time: str | None = None
+
+
 class HPASpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
     min_replicas: int | None = None
     max_replicas: int | None = None
+    current_replicas: int | None = None
+    desired_replicas: int | None = None
     target_workload_name: str | None = None
     target_workload_kind: str | None = None
     metrics: list[str] = Field(default_factory=list)
+    current_metrics: list[str] = Field(default_factory=list)
+    conditions: tuple[HPACondition, ...] = ()
+    behavior: dict | None = None
+    last_scale_time: str | None = None
+    observed_generation: int | None = None
     source: DataSourceRef
 
 
@@ -83,6 +100,18 @@ class PDBSpec(BaseModel):
     source: DataSourceRef
 
 
+class ContainerRuntimeStatus(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    restart_count: int | None = None
+    current_state: str | None = None
+    current_reason: str | None = None
+    last_state: str | None = None
+    last_reason: str | None = None
+    last_exit_code: int | None = None
+
+
 class OwnerReference(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -103,6 +132,7 @@ class PodPlacement(BaseModel):
     node_name: str | None = None
     qos_class: str | None = None
     uid: str | None = None
+    container_statuses: tuple[ContainerRuntimeStatus, ...] = ()
     owner_references: tuple[OwnerReference, ...] = ()
     owner_chain: tuple[OwnerReference, ...] = ()
     provenance: tuple[DataSourceRef, ...] = ()
