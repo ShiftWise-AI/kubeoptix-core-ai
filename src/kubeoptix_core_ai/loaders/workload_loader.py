@@ -70,7 +70,13 @@ from kubeoptix_core_ai.parsers.log import parse_pod_log
 from kubeoptix_core_ai.parsers.pdb import parse_pdb
 from kubeoptix_core_ai.parsers.pod import parse_pod
 from kubeoptix_core_ai.parsers.pod_metrics import parse_pod_metrics
-from kubeoptix_core_ai.parsers.pvc import parse_pvc
+from kubeoptix_core_ai.parsers.pvc import (
+    parse_persistent_volume,
+    parse_pvc,
+    parse_storage_backup,
+    parse_storage_class,
+    parse_volume_snapshot,
+)
 from kubeoptix_core_ai.parsers.route import parse_route
 from kubeoptix_core_ai.parsers.service import parse_service
 from kubeoptix_core_ai.parsers.vpa import parse_vpa
@@ -91,6 +97,10 @@ _TRACKED_PATH_ATTRS = frozenset(
         "certificate_files",
         "quantum_evidence_files",
         "pvc_files",
+        "persistent_volume_files",
+        "storage_class_files",
+        "volume_snapshot_files",
+        "storage_backup_files",
         "service_files",
         "route_files",
         "configmap_files",
@@ -224,7 +234,13 @@ class WorkloadLoader:
         if not canonical and not raw_workloads:
             logger.info("Nenhum workload controller encontrado em %s", namespace_root)
 
-        pvcs = self._load_pvcs(paths, parse_errors, processed_files)
+        (
+            pvcs,
+            persistent_volumes,
+            storage_classes,
+            volume_snapshots,
+            storage_backups,
+        ) = self._load_storage_resources(paths, parse_errors, processed_files)
         services, routes, configmaps, operators, events, pod_logs = (
             _load_inventory_resources(
                 paths,
@@ -282,6 +298,10 @@ class WorkloadLoader:
             processed_files=tuple(sorted(processed_files)),
             collection_metadata=collection_metadata,
             pvcs=tuple(pvcs),
+            persistent_volumes=tuple(persistent_volumes),
+            storage_classes=tuple(storage_classes),
+            volume_snapshots=tuple(volume_snapshots),
+            storage_backups=tuple(storage_backups),
             services=services,
             routes=routes,
             configmaps=configmaps,
@@ -486,22 +506,52 @@ class WorkloadLoader:
 
         return correlate_metrics_by_workload(metrics_by_pod, placements)
 
-    def _load_pvcs(
+    def _load_storage_resources(
         self,
         paths,
         parse_errors: list[str],
         processed_files: list[str],
-    ) -> list:
-        pvcs: list = []
-        for pvc_file in paths.pvc_files:
-            try:
-                pvcs.append(parse_pvc(pvc_file))
-                processed_files.append(str(pvc_file))
-            except ParseError as exc:
-                msg = str(exc)
-                parse_errors.append(msg)
-                logger.warning("Falha ao parsear PVC %s: %s", pvc_file, msg)
-        return pvcs
+    ) -> tuple[list, list, list, list, list]:
+        def load_group(label, files, parser) -> list:
+            resources: list = []
+            for file_path in files:
+                try:
+                    resources.append(parser(file_path))
+                    processed_files.append(str(file_path))
+                except ParseError as exc:
+                    msg = str(exc)
+                    parse_errors.append(msg)
+                    logger.warning("Falha ao parsear %s %s: %s", label, file_path, msg)
+            return resources
+
+        pvcs = load_group("PVC", paths.pvc_files, parse_pvc)
+        persistent_volumes = load_group(
+            "PersistentVolume",
+            paths.persistent_volume_files,
+            parse_persistent_volume,
+        )
+        storage_classes = load_group(
+            "StorageClass",
+            paths.storage_class_files,
+            parse_storage_class,
+        )
+        volume_snapshots = load_group(
+            "VolumeSnapshot",
+            paths.volume_snapshot_files,
+            parse_volume_snapshot,
+        )
+        storage_backups = load_group(
+            "StorageBackup",
+            paths.storage_backup_files,
+            parse_storage_backup,
+        )
+        return (
+            pvcs,
+            persistent_volumes,
+            storage_classes,
+            volume_snapshots,
+            storage_backups,
+        )
 
 
 def _app_group_from_path(file_path: Path) -> str | None:

@@ -31,6 +31,22 @@ class AnalysisContext:
         return self.bundle.pvcs
 
     @property
+    def persistent_volumes(self):
+        return self.bundle.persistent_volumes
+
+    @property
+    def storage_classes(self):
+        return self.bundle.storage_classes
+
+    @property
+    def volume_snapshots(self):
+        return self.bundle.volume_snapshots
+
+    @property
+    def storage_backups(self):
+        return self.bundle.storage_backups
+
+    @property
     def has_runtime_metrics(self) -> bool:
         return any(w.metrics for w in self.workloads)
 

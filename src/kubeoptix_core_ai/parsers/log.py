@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.inventory import PodLogSummary
 
 _LOG_LEVEL_RE = re.compile(r"\b(DEBUG|INFO|WARN|WARNING|ERROR|FATAL|TRACE)\b")
@@ -48,8 +49,17 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
 
     try:
         text = file_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
+    except OSError as exc:
+        return PodLogSummary(
+            app_group=group,
+            pod_name=pod_name,
+            file_path=str(file_path),
+            line_count=0,
+            levels={},
+            empty=False,
+            collection_state=CollectionState.FAILED,
+            collection_error=f"{type(exc).__name__}: {exc}",
+        )
 
     lines = text.splitlines()
     if len(lines) > _MAX_LINES:
@@ -63,6 +73,7 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
             line_count=0,
             levels={},
             empty=True,
+            collection_state=CollectionState.EMPTY,
         )
 
     levels: dict[str, int] = {}

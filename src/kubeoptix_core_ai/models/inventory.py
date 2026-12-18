@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.source import DataSourceRef
 
 PLATFORM_CA_CONFIGMAPS = frozenset({"kube-root-ca.crt", "openshift-service-ca.crt"})
@@ -80,6 +81,8 @@ class PodLogSummary(BaseModel):
     levels: dict[str, int] = Field(default_factory=dict)
     empty: bool = False
     runtime_signals: tuple[str, ...] = ()
+    collection_state: CollectionState = CollectionState.COLLECTED
+    collection_error: str | None = None
 
 
 class EventSpec(BaseModel):
@@ -97,6 +100,11 @@ class EventSpec(BaseModel):
     involved_name: str | None = None
     first_timestamp: str | None = None
     last_timestamp: str | None = None
+    event_timestamp: str | None = None
+    temporal_window_valid: bool = True
+    limitation: str = (
+        "Snapshot de Events; a evidência não garante continuidade nem persistência."
+    )
     source: DataSourceRef
 
 

@@ -201,3 +201,48 @@ def test_unauthorized_sources_remain_distinct(tmp_path: Path) -> None:
 
     assert by_domain["namespace"].state is CollectionState.NOT_AUTHORIZED
     assert by_domain["namespace"].completeness == 0
+
+
+def test_exposes_empty_disabled_and_failed_source_domains(tmp_path: Path) -> None:
+    _write_manifest(
+        tmp_path,
+        "sources",
+        {
+            "schema_version": 1,
+            "collection_start": "2026-12-18T10:00:00Z",
+            "collection_end": "2026-12-18T10:05:00Z",
+            "timezone": "UTC",
+            "collection_status": "incomplete",
+            "scope": {"namespaces": [NAMESPACE], "expected_artifacts": []},
+            "sources": [
+                {
+                    "namespace": NAMESPACE,
+                    "resource": "events",
+                    "status": "empty",
+                },
+                {
+                    "namespace": NAMESPACE,
+                    "resource": "logs",
+                    "status": "not_collected",
+                    "configuration_status": "not_configured",
+                },
+                {
+                    "namespace": NAMESPACE,
+                    "resource": "previous_logs",
+                    "status": "failed",
+                },
+            ],
+        },
+    )
+
+    metadata = load_collection_metadata(
+        tmp_path,
+        NAMESPACE,
+        now=datetime(2026, 12, 18, 10, 6, tzinfo=timezone.utc),
+    )
+    by_domain = {item.domain: item for item in metadata}
+
+    assert by_domain["events"].state is CollectionState.EMPTY
+    assert by_domain["events"].temporal_scope.value == "window"
+    assert by_domain["logs"].state is CollectionState.NOT_CONFIGURED
+    assert by_domain["previous_logs"].state is CollectionState.FAILED

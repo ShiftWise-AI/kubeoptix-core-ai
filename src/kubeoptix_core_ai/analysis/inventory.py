@@ -9,6 +9,7 @@ from pathlib import Path
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS
 
@@ -332,7 +333,6 @@ def _startup_guard_findings(bundle, builder, namespace: str) -> None:
 def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     namespace = ctx.namespace
     bundle = ctx.bundle
-    empty_by_app: dict[str, list] = defaultdict(list)
     debug_by_app: dict[str, list] = defaultdict(list)
     signal_hits: dict[str, list] = defaultdict(list)
 
@@ -393,8 +393,7 @@ def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         )
 
     for log in bundle.pod_logs:
-        if log.empty:
-            empty_by_app.setdefault(log.app_group, []).append(log)
+        if log.collection_state is not CollectionState.COLLECTED or log.empty:
             continue
 
         for signal in log.runtime_signals:
@@ -606,31 +605,6 @@ def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     "locais, preferindo `scram-sha-256` ou autenticação com secret explícito."
                 ),
             )
-
-    for app_group, logs in empty_by_app.items():
-        pod_names = ", ".join(l.pod_name for l in logs)
-        builder.add(
-            category="LOG",
-            severity=Severity.MEDIUM,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            workload=app_group,
-            evidence=(
-                EvidenceItem(
-                    description="Logs de pod vazios na amostra",
-                    value=f"pods={pod_names}, count={len(logs)}",
-                ),
-            ),
-            analysis=(
-                f"{len(logs)} arquivo(s) de log de `{app_group}` não contêm linhas "
-                "na amostra coletada."
-            ),
-            impact="Troubleshooting via `oc logs` pode ser impossível.",
-            recommendation=(
-                "Verificar se a aplicação escreve em stdout/stderr ou apenas em arquivo."
-            ),
-            sources=(),
-        )
 
     for app_group, logs in debug_by_app.items():
         total_lines = sum(l.line_count for l in logs)
