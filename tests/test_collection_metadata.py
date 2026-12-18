@@ -145,6 +145,39 @@ def test_missing_manifest_is_explicit(tmp_path: Path) -> None:
     assert metadata[0].state is CollectionState.ABSENT_IN_MANIFEST
 
 
+def test_incomplete_reason_is_reported_without_false_inconsistency(
+    tmp_path: Path,
+) -> None:
+    _write_manifest(
+        tmp_path,
+        "current",
+        {
+            "schema_version": 1,
+            "collection_status": "incomplete",
+            "collection_status_reasons": ["previous_logs_not_available"],
+            "exit_code": 0,
+            "scope": {"namespaces": [NAMESPACE], "expected_artifacts": []},
+            "sources": [
+                {"namespace": NAMESPACE, "status": "not_available"},
+            ],
+        },
+    )
+
+    metadata = load_collection_metadata(
+        tmp_path,
+        NAMESPACE,
+        now=datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
+    )
+    run = next(item for item in metadata if item.domain == "collection_run")
+
+    assert run.state is CollectionState.PARTIAL
+    assert "previous_logs_not_available" in (run.limitation or "")
+    assert "consistência do manifesto deve ser verificada" not in (
+        run.limitation or ""
+    )
+    assert any(p.field_path == "collection_status_reasons" for p in run.provenance)
+
+
 def test_unauthorized_sources_remain_distinct(tmp_path: Path) -> None:
     _write_manifest(
         tmp_path,

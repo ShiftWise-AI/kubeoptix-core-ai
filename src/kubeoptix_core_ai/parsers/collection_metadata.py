@@ -151,10 +151,18 @@ def load_collection_metadata(
             f"{manifest_path}: scope.expected_artifacts deve ser uma lista de objetos."
         )
 
-    provenance = EvidenceProvenance(
-        source_file=source_file,
-        field_path="collection_status",
-    )
+    status_reasons = manifest.get("collection_status_reasons", [])
+    if not isinstance(status_reasons, list) or not all(
+        isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]{1,128}", reason)
+        for reason in status_reasons
+    ):
+        raise CollectionManifestError(
+            f"{manifest_path}: collection_status_reasons deve ser uma lista "
+            "de códigos de motivo válidos."
+        )
+    provenance = [
+        EvidenceProvenance(source_file=source_file, field_path="collection_status")
+    ]
     run_status = manifest.get("collection_status")
     run_states = {
         "collected": CollectionState.COLLECTED,
@@ -173,8 +181,19 @@ def load_collection_metadata(
     run_counts = _status_counts(sources)
     if run_counts:
         run_limitations.append(f"Fontes no manifesto: {run_counts}.")
+    if status_reasons:
+        run_limitations.append(
+            f"Motivos informados pelo Havaster: {', '.join(status_reasons)}."
+        )
+        provenance.append(
+            EvidenceProvenance(
+                source_file=source_file,
+                field_path="collection_status_reasons",
+            )
+        )
     if (
         run_status == "incomplete"
+        and not status_reasons
         and exit_code == 0
         and not expected_artifacts
         and not any(
@@ -193,7 +212,7 @@ def load_collection_metadata(
         collection_start=collection_start,
         collection_end=collection_end,
         timezone=timezone_name,
-        provenance=(provenance,),
+        provenance=tuple(provenance),
         freshness_seconds=freshness_seconds,
         completeness=_completeness(sources, expected_artifacts),
         limitation=(
