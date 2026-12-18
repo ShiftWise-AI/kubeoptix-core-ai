@@ -68,6 +68,52 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     sources=(workload.source,),
                 )
 
+        for placement in workload.placements:
+            for status in placement.container_statuses:
+                termination_reason = status.current_reason or status.last_reason
+                if termination_reason not in {"OOMKilling", "OOMKilled"}:
+                    continue
+                state_path = (
+                    "status.containerStatuses[].state.terminated.reason"
+                    if status.current_reason in {"OOMKilling", "OOMKilled"}
+                    else "status.containerStatuses[].lastState.terminated.reason"
+                )
+                builder.add(
+                    category="MEM",
+                    severity=Severity.CRITICAL,
+                    confidence=Confidence.HIGH,
+                    namespace=namespace,
+                    workload=workload.name,
+                    container=status.name,
+                    evidence=(
+                        EvidenceItem(
+                            description="Terminação de container por falta de memória",
+                            value=(
+                                f"reason={termination_reason}, "
+                                f"restartCount={status.restart_count}"
+                            ),
+                            field_path=state_path,
+                            file_path=placement.source.file_path,
+                            container=status.name,
+                        ),
+                        EvidenceItem(
+                            description="Pod observado",
+                            value=placement.pod_name,
+                            file_path=placement.source.file_path,
+                        ),
+                    ),
+                    analysis=(
+                        f"O container `{status.name}` do pod `{placement.pod_name}` "
+                        f"tem evidência de término por OOM (`{termination_reason}`)."
+                    ),
+                    impact="O processo foi encerrado por falta de memória.",
+                    recommendation=(
+                        "Validar o pico real de memória e ajustar request/limit ou "
+                        "corrigir vazamento após análise do comportamento."
+                    ),
+                    sources=(placement.source, workload.source),
+                )
+
     if ctx.has_runtime_metrics:
         for workload in ctx.workloads:
             for snapshot in workload.metrics:
@@ -88,8 +134,8 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     if ratio > _MEMORY_USAGE_ABOVE_REQUEST_RATIO:
                         builder.add(
                             category="MEM",
-                            severity=Severity.HIGH,
-                            confidence=Confidence.HIGH,
+                            severity=Severity.INFO,
+                            confidence=Confidence.MEDIUM,
                             namespace=namespace,
                             workload=workload.name,
                             container=cm.container_name,
@@ -125,8 +171,8 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                                 "observado neste snapshot."
                             ),
                             limitation=(
-                                "Snapshot pontual (PodMetrics); não comprova OOMKilled nem "
-                                "série histórica de picos."
+                                "Snapshot pontual (PodMetrics); não comprova pressão "
+                                "persistente nem série histórica de picos."
                             ),
                             sources=(snapshot.source, workload.source),
                         )

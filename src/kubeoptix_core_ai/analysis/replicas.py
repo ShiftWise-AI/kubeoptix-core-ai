@@ -13,6 +13,12 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     for workload in ctx.workloads:
         desired = workload.replicas_desired
         ready = workload.replicas_ready
+        hpa_current = (
+            workload.hpa.current_replicas
+            if workload.hpa is not None
+            else None
+        )
+        replica_reference = hpa_current if hpa_current is not None else desired
 
         # CronJob não tem réplicas — verificar schedule
         if workload.kind == "CronJob":
@@ -81,7 +87,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 )
             continue
 
-        if desired is None:
+        if replica_reference is None:
             builder.add(
                 category="REPLICA",
                 severity=Severity.LOW,
@@ -100,7 +106,9 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             )
             continue
 
-        if desired == 1:
+        if replica_reference == 1 and (
+            workload.hpa is None or hpa_current is not None
+        ):
             builder.add(
                 category="REPLICA",
                 severity=Severity.MEDIUM,
@@ -109,15 +117,27 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 workload=workload.name,
                 evidence=(
                     EvidenceItem(
-                        description="Réplicas desejadas",
-                        value=str(desired),
-                        field_path="spec.replicas",
-                        file_path=workload.source.file_path,
+                        description=(
+                            "Réplicas atuais do HPA"
+                            if hpa_current is not None
+                            else "Réplicas desejadas"
+                        ),
+                        value=str(replica_reference),
+                        field_path=(
+                            "status.currentReplicas"
+                            if hpa_current is not None
+                            else "spec.replicas"
+                        ),
+                        file_path=(
+                            workload.hpa.source.file_path
+                            if hpa_current is not None and workload.hpa is not None
+                            else workload.source.file_path
+                        ),
                     ),
                 ),
                 analysis=(
                     f"O workload `{workload.name}` ({workload.kind}) opera com uma única "
-                    f"réplica (spec.replicas={desired})."
+                    f"réplica (réplicas={replica_reference})."
                 ),
                 impact=(
                     "Risco potencial de indisponibilidade durante rolling updates ou "
@@ -129,7 +149,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 sources=(workload.source,),
             )
 
-        if ready is not None and ready != desired:
+        if ready is not None and ready != replica_reference:
             builder.add(
                 category="REPLICA",
                 severity=Severity.HIGH,
@@ -138,47 +158,20 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 workload=workload.name,
                 evidence=(
                     EvidenceItem(
-                        description="Réplicas desejadas vs prontas",
-                        value=f"desired={desired}, ready={ready}",
+                        description="Réplicas de referência vs prontas",
+                        value=f"replicas={replica_reference}, ready={ready}",
                         field_path="status.readyReplicas",
                         file_path=workload.source.file_path,
                     ),
                 ),
                 analysis=(
-                    f"Réplicas prontas ({ready}) diferem das desejadas ({desired})."
+                    f"Réplicas prontas ({ready}) diferem da referência "
+                    f"({replica_reference})."
                 ),
                 impact="Capacidade efetiva do workload pode estar reduzida.",
                 recommendation="Investigar status dos pods e eventos do namespace.",
                 sources=(workload.source,),
             )
-
-        if workload.hpa and desired is not None:
-            if (
-                workload.hpa.min_replicas is not None
-                and desired < workload.hpa.min_replicas
-            ):
-                builder.add(
-                    category="REPLICA",
-                    severity=Severity.MEDIUM,
-                    confidence=Confidence.HIGH,
-                    namespace=namespace,
-                    workload=workload.name,
-                    evidence=(
-                        EvidenceItem(
-                            description="Réplicas abaixo do HPA minReplicas",
-                            value=(
-                                f"replicas={desired}, "
-                                f"minReplicas={workload.hpa.min_replicas}"
-                            ),
-                            file_path=workload.hpa.source.file_path,
-                        ),
-                    ),
-                    analysis=(
-                        "Réplicas atuais estão abaixo do mínimo configurado no HPA."
-                    ),
-                    recommendation="Verificar status do HPA e condições de scaling.",
-                    sources=(workload.hpa.source, workload.source),
-                )
 
         if workload.vpa and workload.vpa.update_mode == "Off":
             builder.add(
@@ -209,7 +202,11 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 pdb_desc.append(f"minAvailable={pdb.min_available}")
             if pdb.max_unavailable is not None:
                 pdb_desc.append(f"maxUnavailable={pdb.max_unavailable}")
-            if desired is not None and desired == 1 and pdb.min_available == 1:
+            if (
+                replica_reference == 1
+                and pdb.min_available == 1
+                and (workload.hpa is None or hpa_current is not None)
+            ):
                 builder.add(
                     category="REPLICA",
                     severity=Severity.MEDIUM,

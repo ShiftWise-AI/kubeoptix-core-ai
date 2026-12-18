@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from kubeoptix_core_ai.analysis.autoscaling import analyze_autoscaling
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.cpu import analyze_cpu
 from kubeoptix_core_ai.analysis.events import analyze_events
@@ -45,6 +46,7 @@ _DETERMINISTIC_ANALYZERS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("recursos", analyze_resources),
     ("QoS", analyze_qos),
     ("réplicas", analyze_replicas),
+    ("autoscaling", analyze_autoscaling),
     ("probes", analyze_probes),
     ("scheduling", analyze_scheduling),
     ("armazenamento", analyze_storage),
