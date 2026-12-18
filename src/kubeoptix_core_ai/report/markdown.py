@@ -2369,6 +2369,12 @@ class MarkdownReportGenerator:
             ])
 
         content = translate_report("\n".join(sections) + "\n", self._locale)
+        if ctx.quantum_evidence is not None:
+            from kubeoptix_core_ai.report.quantum import render_route_tls_observations
+
+            certificate += "\n\n" + render_route_tls_observations(
+                ctx.quantum_evidence, self._locale, ctx.assessment_certificates,
+            )
         content = content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
         for title, details in appendices.items():
             localized_title = translate_report(title, self._locale)
