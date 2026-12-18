@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from kubeoptix_core_ai.report.i18n import resolve_system_locale
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.pipeline import report_assets_prefix
+from kubeoptix_core_ai.models.evidence import CollectionMetadata
 
 DEFAULT_ASSESSMENT_DIR = Path("/app/data/assessment")
 DEFAULT_REPORTS_DIR = Path("/app/data/reports")
@@ -47,6 +49,8 @@ class NamespaceReportResult:
     report_path: Path
     workloads_analyzed: int
     finding_count: int
+    evidence_status_counts: dict[str, int]
+    collection_metadata: tuple[CollectionMetadata, ...]
 
 
 @dataclass(frozen=True)
@@ -182,6 +186,13 @@ class AssessmentService:
                     report_path=report_path,
                     workloads_analyzed=bundle.analysis.workloads_analyzed,
                     finding_count=bundle.analysis.finding_count,
+                    evidence_status_counts=dict(
+                        Counter(
+                            finding.evidence_status.value
+                            for finding in bundle.analysis.findings
+                        )
+                    ),
+                    collection_metadata=bundle.analysis.collection_metadata,
                 )
             )
 

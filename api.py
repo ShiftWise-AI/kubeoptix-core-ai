@@ -40,6 +40,7 @@ from kubeoptix_core_ai.models.certificate import (
     CertificateAssessment,
     CertificateReadiness,
 )
+from kubeoptix_core_ai.models.evidence import CollectionMetadata
 from kubeoptix_core_ai.models.finding import Finding
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.api.progress import (
@@ -160,6 +161,8 @@ class NamespaceReportResponse(BaseModel):
     report_path: str
     workloads_analyzed: int = Field(ge=0)
     finding_count: int = Field(ge=0)
+    evidence_status_counts: dict[str, int] = Field(default_factory=dict)
+    collection_metadata: list[CollectionMetadata] = Field(default_factory=list)
 
 
 class AnalysisResponse(BaseModel):
@@ -882,7 +885,19 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
           "namespace": "example-ns-prd",
           "report_path": "/app/data/reports/example-ns-prd.md",
           "workloads_analyzed": 3,
-          "finding_count": 12
+          "finding_count": 12,
+          "evidence_status_counts": {
+            "confirmed": 8,
+            "probable": 4
+          },
+          "collection_metadata": [
+            {
+              "domain": "namespace",
+              "state": "unknown",
+              "temporal_scope": "snapshot",
+              "limitation": "Collection window, freshness and completeness were not provided."
+            }
+          ]
         }
       ]
     }
@@ -934,6 +949,8 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
                 report_path=str(report.report_path),
                 workloads_analyzed=report.workloads_analyzed,
                 finding_count=report.finding_count,
+                evidence_status_counts=report.evidence_status_counts,
+                collection_metadata=list(report.collection_metadata),
             )
             for report in result.reports
         ],

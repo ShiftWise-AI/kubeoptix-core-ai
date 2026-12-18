@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
+from kubeoptix_core_ai.analysis.report import evidence_status_label
 from kubeoptix_core_ai.analysis.helpers import (
     aggregate_runtime_usage,
     derive_scheduling_pool_selector,
@@ -34,6 +35,11 @@ from kubeoptix_core_ai.analysis.namespace_partition import (
     propose_namespace_partition_from_context,
 )
 from kubeoptix_core_ai.models.finding import AnalysisReport, Finding, Severity
+from kubeoptix_core_ai.models.evidence import (
+    CollectionMetadata,
+    CollectionState,
+    TemporalScope,
+)
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
     EventSpec,
@@ -360,6 +366,101 @@ def _md_table(
     for row in rows:
         lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
     return "\n".join(lines) + "\n"
+
+
+def _collection_metadata_section(
+    metadata: tuple[CollectionMetadata, ...],
+    locale: str,
+) -> str:
+    state_labels = {
+        CollectionState.NOT_CONFIGURED: "Não configurado",
+        CollectionState.ABSENT_IN_MANIFEST: "Ausente no manifest",
+        CollectionState.NOT_COLLECTED: "Não coletado",
+        CollectionState.NOT_AUTHORIZED: "Não autorizado",
+        CollectionState.NOT_FOUND: "Não encontrado",
+        CollectionState.PARTIAL: "Parcial",
+        CollectionState.EMPTY: "Vazio",
+        CollectionState.EXPIRED: "Expirado",
+        CollectionState.NOT_APPLICABLE: "Não aplicável",
+        CollectionState.UNKNOWN: "Desconhecido",
+    }
+    temporal_labels = {
+        TemporalScope.SNAPSHOT: "Snapshot pontual",
+        TemporalScope.WINDOW: "Janela temporal",
+        TemporalScope.SERIES: "Série temporal",
+    }
+    collection_rows: list[tuple[str, ...]] = []
+    provenance_rows: list[tuple[str, ...]] = []
+    for item in metadata:
+        window = " — ".join(
+            value.isoformat()
+            for value in (item.collection_start, item.collection_end)
+            if value is not None
+        ) or "—"
+        if item.timezone:
+            window = f"{window} ({item.timezone})"
+        provenance = "; ".join(
+            " · ".join(
+                value for value in (source.source_file, source.field_path) if value
+            )
+            for source in item.provenance
+        ) or "—"
+        versions = "; ".join(
+            value
+            for value in (
+                f"regra {item.rule_version}" if item.rule_version else None,
+                f"modelo {item.model_version}" if item.model_version else None,
+            )
+            if value
+        ) or "—"
+        confidence = (
+            semantic_label(item.confidence.value, locale)
+            if item.confidence is not None
+            else "—"
+        )
+        collection_rows.append(
+            (
+                item.domain,
+                state_labels[item.state],
+                item.collected_at.isoformat() if item.collected_at else "—",
+                window,
+                temporal_labels[item.temporal_scope],
+                f"{item.freshness_seconds:g} s" if item.freshness_seconds is not None else "—",
+                f"{item.completeness * 100:.0f}%" if item.completeness is not None else "—",
+            )
+        )
+        provenance_rows.append(
+            (
+                item.domain,
+                provenance,
+                versions,
+                confidence,
+                item.limitation or "—",
+            )
+        )
+
+    return "\n".join(
+        [
+            "### Estado da coleta e qualidade da evidência",
+            "",
+            "**Coleta e temporalidade**",
+            "",
+            _md_table(
+                (
+                    "Domínio", "Estado", "Coletado em", "Janela de coleta",
+                    "Escopo temporal", "Frescor", "Completude",
+                ),
+                collection_rows,
+            ),
+            "",
+            "**Proveniência e método**",
+            "",
+            _md_table(
+                ("Domínio", "Proveniência", "Regra/modelo", "Confiança", "Limitação"),
+                provenance_rows,
+            ),
+        ]
+    )
 
 
 def _probe_summary(workload: Workload) -> str:
@@ -1353,17 +1454,18 @@ def _architecture_finding(finding: Finding, locale: str) -> str:
     values = {item.description: item.value or "—" for item in finding.evidence}
     severity = semantic_label(finding.severity.value, locale)
     confidence = semantic_label(finding.confidence.value, locale).split(" ", 1)[1]
+    evidence_status = evidence_status_label(finding.evidence_status)
     lines = [
         f"### {finding.id} — {title}",
         "",
         _md_table(
-            ("Categoria", "Severidade", "Confiança", "Workloads no namespace atual",
+            ("Categoria", "Severidade", "Confiança", "Estado da evidência", "Workloads no namespace atual",
              "Namespaces sugeridos", "Arestas de comunicação residual entre grupos"),
-            [(f"`{finding.category}`", f"{severity}", f"`{confidence}`",
+            [(f"`{finding.category}`", f"{severity}", f"`{confidence}`", evidence_status,
               values.get("Workloads no namespace atual", "—"),
               values.get("Namespaces sugeridos", "—"),
               values.get("Arestas de comunicação residual entre grupos", "—"))],
-            (":---:", ":---:", ":---:", "---:", "---:", "---:"),
+            (":---:", ":---:", ":---:", ":---:", "---:", "---:", "---:"),
         ),
     ]
     if finding.impact:
@@ -2219,6 +2321,11 @@ class MarkdownReportGenerator:
             "runtime (PodMetrics), quando disponíveis.",
             "",
             "{REPORT_NAVIGATION}",
+            "",
+            _collection_metadata_section(
+                report.collection_metadata,
+                self._locale,
+            ),
             "",
             "---",
             "",

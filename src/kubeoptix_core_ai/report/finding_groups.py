@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from kubeoptix_core_ai.analysis.report import format_finding
+from kubeoptix_core_ai.analysis.report import evidence_status_label, format_finding
 from kubeoptix_core_ai.models.finding import Finding, Severity
 
 _NUMERIC_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -30,6 +30,7 @@ def res_finding_group_key(finding: Finding) -> tuple[object, ...]:
         finding.category,
         finding.severity,
         finding.confidence,
+        finding.evidence_status,
         finding.recommendation,
         finding.impact,
         finding.limitation,
@@ -186,6 +187,7 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
             "",
             f"**Severidade:** {primary.severity.value}",
             f"**Confiança:** {primary.confidence.value}",
+            f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
             f"**Itens agrupados ({len(findings)}):** {_workloads_display(findings)}",
             "",
             "Findings equivalentes do mesmo padrão ML; detalhes por item na tabela.",
@@ -205,6 +207,7 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
         "",
         f"**Severidade:** {primary.severity.value}",
         f"**Confiança:** {primary.confidence.value}",
+        f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
         f"**Workloads afetados ({len(findings)}):** {_workloads_display(findings)}",
         "",
         "**Evidências:**",

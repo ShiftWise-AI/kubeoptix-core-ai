@@ -8,7 +8,12 @@ import httpx
 import pytest
 
 from kubeoptix_core_ai.errors import ConfigurationError
-from kubeoptix_core_ai.models.finding import Confidence, Finding, Severity
+from kubeoptix_core_ai.models.finding import (
+    Confidence,
+    EvidenceItem,
+    Finding,
+    Severity,
+)
 from kubeoptix_core_ai.report import i18n
 from kubeoptix_core_ai.report.markdown import (
     _acceptance_criterion,
@@ -222,6 +227,7 @@ def test_action_plan_and_recommendations_are_translated(
         id="PROBE-1", category="PROBE", severity=Severity.HIGH,
         confidence=Confidence.HIGH, namespace="test", analysis="test",
         recommendation="Adicionar livenessProbe para detectar deadlocks.",
+        evidence=(EvidenceItem(description="probe ausente no workload"),),
     )
     other = probe.model_copy(update={
         "id": "OTHER-1", "category": "OTHER",
@@ -248,6 +254,7 @@ def test_action_plan_acceptance_criteria_cover_all_categories(
     finding = Finding(
         id="TEST-1", category=category, severity=Severity.HIGH,
         confidence=Confidence.HIGH, namespace="test", analysis="test",
+        evidence=(EvidenceItem(description="evidência de teste"),),
     )
     criterion = _acceptance_criterion(finding)
     translated = i18n.translate_report(criterion, locale)

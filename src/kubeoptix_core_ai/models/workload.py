@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kubeoptix_core_ai.models.evidence import CollectionMetadata
 from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
@@ -137,6 +138,7 @@ class NamespaceWorkloadBundle(BaseModel):
     parse_errors: tuple[str, ...] = ()
     skipped_files: tuple[str, ...] = ()
     processed_files: tuple[str, ...] = ()
+    collection_metadata: tuple[CollectionMetadata, ...] = ()
     pvcs: tuple[PersistentVolumeClaimSpec, ...] = ()
     services: tuple[ServiceSpec, ...] = ()
     routes: tuple[RouteSpec, ...] = ()

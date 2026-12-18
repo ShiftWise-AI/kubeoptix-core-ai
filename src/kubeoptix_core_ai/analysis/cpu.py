@@ -171,19 +171,6 @@ def analyze_cpu(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                             ),
                             sources=(snapshot.source, workload.source),
                         )
-    else:
-        builder.add(
-            category="CPU",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            analysis=(
-                "A análise de utilização real de CPU não foi realizada devido à "
-                "ausência de métricas de runtime (PodMetrics) nos dados disponíveis."
-            ),
-            limitation="Informação não disponível nos dados coletados.",
-        )
-
     # --- Namespace vs pool allocatable (por nodeSelector dominante) ---
     selectors = {tuple(sorted(w.node_selector.items())) for w in ctx.workloads if w.node_selector}
     if not selectors:
