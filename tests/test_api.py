@@ -110,6 +110,7 @@ def test_health_returns_version_timestamp_and_uptime(client: TestClient) -> None
     body = response.json()
     assert body["status"] == "UP"
     assert body["version"] == api.APP_VERSION
+    assert body["build_revision"] == api.APP_BUILD_REVISION
     assert "timestamp" in body
     assert body["uptime_seconds"] >= 0
     assert "mark_down_file" in body
