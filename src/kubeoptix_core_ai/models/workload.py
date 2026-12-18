@@ -22,6 +22,15 @@ from kubeoptix_core_ai.models.inventory import (
 from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
 from kubeoptix_core_ai.models.quantities import ResourceQuantity
+from kubeoptix_core_ai.models.security import (
+    ContainerSecurityContextSpec,
+    NetworkPolicySpec,
+    PodSecurityContextSpec,
+    RBACRoleSpec,
+    RoleBindingSpec,
+    SecurityContextConstraintsSpec,
+    ServiceAccountSpec,
+)
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import (
     PersistentVolumeClaimSpec,
@@ -62,6 +71,7 @@ class ContainerSpec(BaseModel):
     readiness_probe: ProbeSpec | None = None
     liveness_probe: ProbeSpec | None = None
     startup_probe: ProbeSpec | None = None
+    security_context: ContainerSecurityContextSpec | None = None
     source: DataSourceRef
 
 
@@ -153,6 +163,9 @@ class PodPlacement(BaseModel):
     phase: str | None = None
     ready: bool | None = None
     uid: str | None = None
+    service_account_name: str | None = None
+    effective_scc: str | None = None
+    pod_labels: dict[str, str] = Field(default_factory=dict)
     container_statuses: tuple[ContainerRuntimeStatus, ...] = ()
     owner_references: tuple[OwnerReference, ...] = ()
     owner_chain: tuple[OwnerReference, ...] = ()
@@ -172,6 +185,7 @@ class Workload(BaseModel):
     replicas_ready: int | None = None
     replicas_available: int | None = None
     containers: tuple[ContainerSpec, ...] = ()
+    init_containers: tuple[ContainerSpec, ...] = ()
     node_selector: dict[str, str] = Field(default_factory=dict)
     affinity: dict | None = None
     tolerations: list[dict] | None = None
@@ -190,6 +204,9 @@ class Workload(BaseModel):
     referenced_configmaps: tuple[str, ...] = ()
     referenced_secrets: tuple[str, ...] = ()
     image_pull_secrets: tuple[str, ...] = ()
+    service_account_name: str | None = None
+    automount_service_account_token: bool | None = None
+    pod_security_context: PodSecurityContextSpec | None = None
     resource_references: tuple[WorkloadResourceReference, ...] = ()
     pod_template_labels: dict[str, str] = Field(default_factory=dict)
     match_labels: dict[str, str] = Field(default_factory=dict)
@@ -226,6 +243,11 @@ class NamespaceWorkloadBundle(BaseModel):
     secret_references: tuple[SecretReference, ...] = ()
     dependencies: tuple[DependencyEdge, ...] = ()
     certificates: tuple[CertificateSpec, ...] = ()
+    rbac_roles: tuple[RBACRoleSpec, ...] = ()
+    role_bindings: tuple[RoleBindingSpec, ...] = ()
+    service_accounts: tuple[ServiceAccountSpec, ...] = ()
+    security_context_constraints: tuple[SecurityContextConstraintsSpec, ...] = ()
+    network_policies: tuple[NetworkPolicySpec, ...] = ()
     quantum_evidence: QuantumEvidence | None = None
     quantum_evidence_error: str | None = None
 

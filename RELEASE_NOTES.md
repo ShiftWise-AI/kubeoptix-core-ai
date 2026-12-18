@@ -27,6 +27,12 @@
   evidence-backed dependency statuses: matched, unmatched, ambiguous, or stale.
   Workload references now distinguish ConfigMap, Secret, image pull, environment,
   projected volume, and PVC usage without retaining Secret values. (#68)
+- Effective static security analysis for RBAC, OpenShift SCC, and NetworkPolicy,
+  including authorization and policy chains, wildcard and sensitive RBAC
+  permissions, cluster-wide bindings, observed SCC assignment, container and
+  host security controls, default-deny isolation, Pod and namespace selectors,
+  IP blocks, ports, protocols, and explicit coverage limitations. Sensitive
+  Secret data is never retained. (#69)
 
 ### Fixed
 

@@ -107,3 +107,23 @@ class AnalysisContext:
     @property
     def quantum_evidence(self):
         return self.bundle.quantum_evidence
+
+    @property
+    def rbac_roles(self):
+        return self.bundle.rbac_roles
+
+    @property
+    def role_bindings(self):
+        return self.bundle.role_bindings
+
+    @property
+    def service_accounts(self):
+        return self.bundle.service_accounts
+
+    @property
+    def security_context_constraints(self):
+        return self.bundle.security_context_constraints
+
+    @property
+    def network_policies(self):
+        return self.bundle.network_policies

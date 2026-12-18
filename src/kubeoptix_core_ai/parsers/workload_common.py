@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from kubeoptix_core_ai.models.inventory import WorkloadResourceReference
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
+from kubeoptix_core_ai.models.security import (
+    ContainerSecurityContextSpec,
+    PodSecurityContextSpec,
+)
 from kubeoptix_core_ai.models.storage import VolumeMountSpec, VolumeSpec
 from kubeoptix_core_ai.models.workload import ContainerSpec, ProbeSpec
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
@@ -27,6 +31,77 @@ def field_ref(
         file_path=source.file_path,
         field_path=field_path,
         raw_value=str(raw) if raw is not None else None,
+    )
+
+
+def _optional_ints(value: object) -> tuple[int, ...]:
+    if not isinstance(value, list):
+        return ()
+    result: list[int] = []
+    for item in value:
+        try:
+            result.append(int(str(item)))
+        except (TypeError, ValueError):
+            continue
+    return tuple(result)
+
+
+def parse_pod_security_context(value: object) -> PodSecurityContextSpec | None:
+    if not isinstance(value, dict):
+        return None
+    selinux = value.get("seLinuxOptions")
+    seccomp = value.get("seccompProfile")
+    return PodSecurityContextSpec(
+        host_network=(
+            value["hostNetwork"] if isinstance(value.get("hostNetwork"), bool) else None
+        ),
+        host_pid=value["hostPID"] if isinstance(value.get("hostPID"), bool) else None,
+        host_ipc=value["hostIPC"] if isinstance(value.get("hostIPC"), bool) else None,
+        run_as_non_root=(
+            value["runAsNonRoot"] if isinstance(value.get("runAsNonRoot"), bool) else None
+        ),
+        run_as_user=_optional_int(value.get("runAsUser")),
+        run_as_group=_optional_int(value.get("runAsGroup")),
+        fs_group=_optional_int(value.get("fsGroup")),
+        supplemental_groups=_optional_ints(value.get("supplementalGroups")),
+        se_linux_options=dict(selinux) if isinstance(selinux, dict) else {},
+        seccomp_profile=dict(seccomp) if isinstance(seccomp, dict) else {},
+    )
+
+
+def _parse_container_security_context(value: object) -> ContainerSecurityContextSpec | None:
+    if not isinstance(value, dict):
+        return None
+    capabilities = value.get("capabilities") or {}
+    if not isinstance(capabilities, dict):
+        capabilities = {}
+    selinux = value.get("seLinuxOptions")
+    seccomp = value.get("seccompProfile")
+    return ContainerSecurityContextSpec(
+        privileged=(
+            value["privileged"] if isinstance(value.get("privileged"), bool) else None
+        ),
+        allow_privilege_escalation=(
+            value["allowPrivilegeEscalation"]
+            if isinstance(value.get("allowPrivilegeEscalation"), bool)
+            else None
+        ),
+        read_only_root_filesystem=(
+            value["readOnlyRootFilesystem"]
+            if isinstance(value.get("readOnlyRootFilesystem"), bool)
+            else None
+        ),
+        run_as_non_root=(
+            value["runAsNonRoot"] if isinstance(value.get("runAsNonRoot"), bool) else None
+        ),
+        run_as_user=_optional_int(value.get("runAsUser")),
+        run_as_group=_optional_int(value.get("runAsGroup")),
+        capabilities_add=tuple(str(item) for item in capabilities.get("add") or []),
+        capabilities_drop=tuple(
+            str(item) for item in capabilities.get("drop") or []
+        ),
+        se_linux_options=dict(selinux) if isinstance(selinux, dict) else {},
+        seccomp_profile=dict(seccomp) if isinstance(seccomp, dict) else {},
     )
 
 
@@ -73,9 +148,10 @@ def parse_container(
     index: int,
     source: DataSourceRef,
     base_prefix: str = "spec.template.spec",
+    container_collection: str = "containers",
 ) -> ContainerSpec:
     name = str(container_data.get("name", f"container-{index}"))
-    base = f"{base_prefix}.containers[{index}]"
+    base = f"{base_prefix}.{container_collection}[{index}]"
 
     resources = container_data.get("resources") or {}
     requests = resources.get("requests") or {}
@@ -139,6 +215,9 @@ def parse_container(
         readiness_probe=readiness_probe,
         liveness_probe=liveness_probe,
         startup_probe=startup_probe,
+        security_context=_parse_container_security_context(
+            container_data.get("securityContext")
+        ),
         source=DataSourceRef(
             file_path=source.file_path,
             resource_kind=source.resource_kind,

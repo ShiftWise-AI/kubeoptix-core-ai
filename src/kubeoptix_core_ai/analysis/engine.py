@@ -19,6 +19,7 @@ from kubeoptix_core_ai.analysis.qos import analyze_qos
 from kubeoptix_core_ai.analysis.replicas import analyze_replicas
 from kubeoptix_core_ai.analysis.resources import analyze_resources
 from kubeoptix_core_ai.analysis.scheduling import analyze_scheduling
+from kubeoptix_core_ai.analysis.security import analyze_security
 from kubeoptix_core_ai.analysis.storage import analyze_storage
 from kubeoptix_core_ai.analysis.workload_node import analyze_workload_node
 from kubeoptix_core_ai.config import AnalyzerConfig
@@ -55,6 +56,7 @@ _DETERMINISTIC_ANALYZERS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("workload-node", analyze_workload_node),
     ("arquitetura", analyze_namespace_partition),
     ("certificados", analyze_certificates),
+    ("segurança efetiva", analyze_security),
 )
 
 
@@ -161,6 +163,16 @@ class AnalysisEngine:
             limitations.append(
                 "Worknodes não disponíveis: correlação de capacidade e placement "
                 "não avaliada."
+            )
+        if (
+            not bundle.rbac_roles
+            and not bundle.role_bindings
+            and not bundle.security_context_constraints
+            and not bundle.network_policies
+        ):
+            limitations.append(
+                "RBAC, SCC e NetworkPolicy não disponíveis no snapshot: "
+                "postura efetiva de segurança não confirmada."
             )
         if bundle.parse_errors:
             limitations.append(

@@ -83,6 +83,13 @@ from kubeoptix_core_ai.parsers.pvc import (
     parse_volume_snapshot,
 )
 from kubeoptix_core_ai.parsers.route import parse_route
+from kubeoptix_core_ai.parsers.security import (
+    parse_network_policy,
+    parse_rbac_role,
+    parse_role_binding,
+    parse_security_context_constraints,
+    parse_service_account,
+)
 from kubeoptix_core_ai.parsers.secret import parse_secret
 from kubeoptix_core_ai.parsers.service import parse_service
 from kubeoptix_core_ai.parsers.vpa import parse_vpa
@@ -115,6 +122,11 @@ _TRACKED_PATH_ATTRS = frozenset(
         "packagemanifest_files",
         "event_files",
         "pod_log_files",
+        "rbac_role_files",
+        "role_binding_files",
+        "service_account_files",
+        "security_context_constraints_files",
+        "network_policy_files",
     }
 )
 
@@ -260,6 +272,17 @@ class WorkloadLoader:
                 include_inventory=include_inventory,
             )
         )
+        (
+            rbac_roles,
+            role_bindings,
+            service_accounts,
+            security_context_constraints,
+            network_policies,
+        ) = (
+            _load_security_resources(paths, parse_errors, processed_files, logger)
+            if include_inventory
+            else ((), (), (), (), ())
+        )
         secret_references = _build_secret_references(workloads)
         certificates, secrets = _load_certificates(
             paths,
@@ -329,6 +352,11 @@ class WorkloadLoader:
             pod_logs=pod_logs,
             secret_references=secret_references,
             certificates=certificates,
+            rbac_roles=rbac_roles,
+            role_bindings=role_bindings,
+            service_accounts=service_accounts,
+            security_context_constraints=security_context_constraints,
+            network_policies=network_policies,
             dependencies=dependencies,
             quantum_evidence=quantum_evidence,
             quantum_evidence_error=quantum_error,
@@ -778,6 +806,42 @@ def _load_inventory_resources(
         tuple(sorted(events, key=lambda e: e.name)),
         tuple(sorted(pod_logs, key=lambda p: p.pod_name)),
     )
+
+
+def _load_security_resources(
+    paths,
+    parse_errors: list[str],
+    processed_files: list[str],
+    logger,
+) -> tuple[tuple, ...]:
+    groups: list[tuple] = []
+    for attr, parser, label, key in (
+        ("rbac_role_files", parse_rbac_role, "Role RBAC", lambda item: (item.namespace or "", item.name)),
+        ("role_binding_files", parse_role_binding, "Binding RBAC", lambda item: (item.namespace or "", item.name)),
+        ("service_account_files", parse_service_account, "ServiceAccount", lambda item: (item.namespace, item.name)),
+        ("security_context_constraints_files", parse_security_context_constraints, "SCC", lambda item: item.name),
+        ("network_policy_files", parse_network_policy, "NetworkPolicy", lambda item: (item.namespace, item.name)),
+    ):
+        parsed: list = []
+        seen: set[tuple[str, str, str]] = set()
+        for path in getattr(paths, attr):
+            try:
+                item = parser(path)
+                identity = (
+                    item.source.resource_kind,
+                    str(getattr(item, "namespace", "") or ""),
+                    item.name,
+                )
+                if identity not in seen:
+                    seen.add(identity)
+                    parsed.append(item)
+                processed_files.append(str(path))
+            except ParseError as exc:
+                message = str(exc)
+                parse_errors.append(message)
+                logger.warning("Falha ao parsear %s %s: %s", label, path, message)
+        groups.append(tuple(sorted(parsed, key=key)))
+    return tuple(groups)
 
 
 def _load_quantum_evidence(

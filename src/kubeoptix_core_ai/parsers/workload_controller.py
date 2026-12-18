@@ -13,6 +13,7 @@ from kubeoptix_core_ai.parsers.workload_common import (
     extract_workload_resource_refs,
     extract_resource_refs,
     parse_container,
+    parse_pod_security_context,
     parse_volume_mounts,
     parse_volumes,
 )
@@ -226,11 +227,35 @@ def parse_workload_controller(
         for idx, container in enumerate(containers_data)
         if isinstance(container, dict)
     )
+    init_containers_data = template_spec.get("initContainers") or []
+    if not isinstance(init_containers_data, list):
+        raise ParseError(
+            f"{template_base}.initContainers deve ser uma lista",
+            file_path=file_path,
+        )
+    init_containers = tuple(
+        parse_container(
+            container,
+            idx,
+            source,
+            base_prefix=template_base,
+            container_collection="initContainers",
+        )
+        for idx, container in enumerate(init_containers_data)
+        if isinstance(container, dict)
+    )
 
     node_selector = template_spec.get("nodeSelector") or {}
     if not isinstance(node_selector, dict):
         node_selector = {}
     node_selector_normalized = {str(k): str(v) for k, v in node_selector.items()}
+    service_account_name = template_spec.get("serviceAccountName")
+    if service_account_name is None:
+        service_account_name = template_spec.get("serviceAccount")
+    if service_account_name is not None:
+        service_account_name = str(service_account_name)
+    automount = template_spec.get("automountServiceAccountToken")
+    automount_service_account_token = automount if isinstance(automount, bool) else None
 
     match_labels = _match_labels(kind, spec)
     pod_template_labels = _pod_template_metadata(kind, spec)
@@ -268,6 +293,15 @@ def parse_workload_controller(
                 parent_cronjob = str(owner.get("name", ""))
                 break
 
+    pod_security_context_data = dict(
+        template_spec.get("securityContext")
+        if isinstance(template_spec.get("securityContext"), dict)
+        else {}
+    )
+    for key in ("hostNetwork", "hostPID", "hostIPC"):
+        if key in template_spec:
+            pod_security_context_data[key] = template_spec[key]
+
     return Workload(
         namespace=namespace,
         name=name,
@@ -278,6 +312,7 @@ def parse_workload_controller(
         replicas_ready=replicas_ready,
         replicas_available=replicas_available,
         containers=containers,
+        init_containers=init_containers,
         node_selector=node_selector_normalized,
         pod_template_labels=pod_template_labels,
         match_labels=match_labels,
@@ -289,6 +324,9 @@ def parse_workload_controller(
         referenced_configmaps=referenced_configmaps,
         referenced_secrets=referenced_secrets,
         image_pull_secrets=image_pull_secrets,
+        service_account_name=service_account_name,
+        automount_service_account_token=automount_service_account_token,
+        pod_security_context=parse_pod_security_context(pod_security_context_data),
         resource_references=resource_references,
         update_strategy=_update_strategy(kind, spec),
         schedule=schedule,
