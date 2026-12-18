@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import warnings
+
+import numpy as np
+from sklearn.exceptions import ConvergenceWarning
+
 from kubeoptix_core_ai.analysis.context import AnalysisContext
+from kubeoptix_core_ai.ml.clustering import analyze_clustering
 from kubeoptix_core_ai.ml.config import MLConfig
 from kubeoptix_core_ai.ml.engine import MLEngine
-from kubeoptix_core_ai.ml.features import build_feature_matrix
+from kubeoptix_core_ai.ml.features import FeatureMatrix, build_feature_matrix
+from kubeoptix_core_ai.ml.findings_builder import MLFindingBuilder
+from kubeoptix_core_ai.models.finding import Finding
 from kubeoptix_core_ai.models.quantities import ResourceQuantity
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, NamespaceWorkloadBundle, Workload
@@ -85,6 +93,18 @@ def _bundle(*workloads: Workload) -> NamespaceWorkloadBundle:
     return NamespaceWorkloadBundle(namespace="ns-test", workloads=workloads)
 
 
+def _clustering_findings(matrix: np.ndarray) -> tuple[Finding, ...]:
+    features = FeatureMatrix(
+        workload_names=tuple(f"workload-{index}" for index in range(len(matrix))),
+        matrix=matrix,
+    )
+    builder = MLFindingBuilder()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        analyze_clustering(features, "ns-test", MLConfig(random_seed=42), builder)
+    return builder.findings
+
+
 def test_feature_matrix_shape() -> None:
     workloads = (_workload("a"), _workload("b", cpu_req=500), _workload("c", cpu_req=50))
     matrix = build_feature_matrix(workloads)
@@ -124,6 +144,38 @@ def test_ml_engine_reproducible_with_same_seed() -> None:
 
     assert [f.id for f in run_a] == [f.id for f in run_b]
     assert [f.analysis for f in run_a] == [f.analysis for f in run_b]
+
+
+def test_clustering_skips_identical_profiles_without_warning() -> None:
+    matrix = np.ones((5, 2))
+    matrix[0, 0] = np.nan
+
+    findings = _clustering_findings(matrix)
+
+    assert not any(f.category == "MLCLUST" for f in findings)
+
+
+def test_clustering_caps_k_to_distinct_profiles() -> None:
+    matrix = np.vstack(
+        (
+            np.zeros((8, 2)),
+            np.ones((2, 2)),
+        )
+    )
+
+    run_a = _clustering_findings(matrix)
+    run_b = _clustering_findings(matrix)
+
+    cluster_findings = [f for f in run_a if f.category == "MLCLUST"]
+    assert cluster_findings
+    assert cluster_findings[0].evidence[0].value == "k=2, seed=42"
+    assert [f.analysis for f in run_a] == [f.analysis for f in run_b]
+
+
+def test_clustering_skips_insufficient_samples_without_warning() -> None:
+    findings = _clustering_findings(np.array([[0.0, 0.0], [1.0, 1.0]]))
+
+    assert not any(f.category == "MLCLUST" for f in findings)
 
 
 def test_ml_engine_skipped_for_single_workload() -> None:
