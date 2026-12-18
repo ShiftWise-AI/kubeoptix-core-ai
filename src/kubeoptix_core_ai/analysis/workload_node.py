@@ -7,11 +7,13 @@ from collections import Counter, defaultdict
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.helpers import (
+    compatible_nodes_for_workload,
     derive_scheduling_pool_selector,
     format_cpu_millicores,
     format_memory_bytes,
+    has_required_node_affinity,
     matching_nodes,
-    node_matches_selector,
+    node_matches_workload,
     pool_cpu_allocatable_millicores,
     pool_memory_allocatable_bytes,
 )
@@ -28,14 +30,21 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
 
     # Request por pod vs allocatable do nó
     for workload in ctx.workloads:
-        if workload.total_cpu_request_per_pod_millicores is None:
+        if (
+            workload.total_cpu_request_per_pod_millicores is None
+            and workload.total_memory_request_per_pod_bytes is None
+        ):
             continue
         cpu_per_pod = workload.total_cpu_request_per_pod_millicores
         mem_per_pod = workload.total_memory_request_per_pod_bytes
 
-        candidate_nodes = matching_nodes(ctx.nodes, workload.node_selector)
+        candidate_nodes = compatible_nodes_for_workload(ctx.nodes, workload)
         for node in candidate_nodes:
-            if node.cpu_allocatable and cpu_per_pod > node.cpu_allocatable.normalized_value:
+            if (
+                cpu_per_pod is not None
+                and node.cpu_allocatable
+                and cpu_per_pod > node.cpu_allocatable.normalized_value
+            ):
                 builder.add(
                     category="WNODE",
                     severity=Severity.CRITICAL,
@@ -137,12 +146,14 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                         sources=(workload.source,),
                     )
 
-        # Pod em nó fora do nodeSelector
+        # Pod em nó explicitamente incompatível com os critérios declarados.
         for placement in workload.placements:
-            if not placement.node_name or not workload.node_selector:
+            if not placement.node_name or not (
+                workload.node_selector or has_required_node_affinity(workload)
+            ):
                 continue
             node = node_by_name.get(placement.node_name)
-            if node and not node_matches_selector(node, workload.node_selector):
+            if node and not node_matches_workload(node, workload):
                 builder.add(
                     category="WNODE",
                     severity=Severity.MEDIUM,
@@ -151,19 +162,24 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     workload=workload.name,
                     evidence=(
                         EvidenceItem(
-                            description="Pod em nó fora do nodeSelector",
+                            description="Pod em nó incompatível com o scheduling declarado",
                             value=(
                                 f"pod={placement.pod_name}, nó={placement.node_name}, "
-                                f"selector={workload.node_selector}"
+                                f"selector={workload.node_selector}, required nodeAffinity="
+                                f"{has_required_node_affinity(workload)}"
                             ),
                             file_path=placement.source.file_path,
                         ),
                     ),
                     analysis=(
                         f"Pod `{placement.pod_name}` está em `{placement.node_name}`, "
-                        "que não satisfaz o nodeSelector do workload."
+                        "que contradiz nodeSelector/required nodeAffinity do workload."
                     ),
-                    impact="Pode indicar agendamento em pool inadequado.",
+                    impact="Pode indicar mudança de labels/manifesto após o agendamento.",
+                    limitation=(
+                        "Labels ausentes não são tratados como incompatibilidade. "
+                        "Placement é somente o snapshot observado."
+                    ),
                     sources=(placement.source, workload.source),
                 )
 
@@ -297,7 +313,10 @@ def _analyze_datacenter_placement(
                 + ", ".join(f"{dc}={count}" for dc, count in sorted(dc_counts.items()))
                 + ("." if not unknown else f" ({unknown} sem label datacenter).")
             ),
-            limitation="Baseado em label `datacenter` dos worknodes e placement dos pods.",
+            limitation=(
+                "Baseado somente na label `datacenter` dos worknodes e no placement "
+                "observado dos pods; não representa alocação cluster-wide."
+            ),
         )
 
     for workload in ctx.workloads:
@@ -337,6 +356,10 @@ def _analyze_datacenter_placement(
                 recommendation=(
                     "Distribuir réplicas entre datacenters (labels `datacenter`) "
                     "via topologySpreadConstraints ou afinidade."
+                ),
+                limitation=(
+                    "Concentração restrita aos pods presentes no snapshot; não "
+                    "representa placement cluster-wide."
                 ),
                 sources=(workload.source,),
             )

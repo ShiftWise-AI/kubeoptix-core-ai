@@ -2151,7 +2151,10 @@ def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
         rows.append(
             (
                 f"`{node.name}`",
+                node.pool or node.role or "—",
                 node.datacenter or "—",
+                node.region or "—",
+                node.zone or "—",
                 node_role_label(node),
                 cpu,
                 mem,
@@ -2165,7 +2168,10 @@ def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
     return _md_table(
         (
             "Nó",
+            "Pool",
             "Datacenter",
+            "Região",
+            "Zona",
             "Papel",
             "CPU alloc",
             "Mem alloc",
