@@ -32,7 +32,11 @@ def _sanitize_yaml_text(text: str) -> str:
     return _BRACKET_SCALAR_RE.sub(_quote, text)
 
 
-def load_yaml_file(file_path: Path) -> Any:
+def load_yaml_file(
+    file_path: Path,
+    *,
+    include_yaml_error_details: bool = True,
+) -> Any:
     """
     Carrega um documento YAML de um arquivo.
 
@@ -46,7 +50,8 @@ def load_yaml_file(file_path: Path) -> Any:
     try:
         document = yaml.safe_load(_sanitize_yaml_text(text))
     except yaml.YAMLError as exc:
-        raise ParseError(f"YAML inválido: {exc}", file_path=file_path) from exc
+        detail = f": {exc}" if include_yaml_error_details else ""
+        raise ParseError(f"YAML inválido{detail}", file_path=file_path) from exc
 
     if document is None:
         raise ParseError("Documento YAML vazio", file_path=file_path)

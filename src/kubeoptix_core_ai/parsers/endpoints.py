@@ -29,9 +29,11 @@ def _target_ref(raw: object) -> dict:
 
 def _service_name(document: dict) -> str:
     metadata = document.get("metadata") or {}
+    if document.get("kind") == "Endpoints":
+        return str(metadata.get("name", ""))
     labels = metadata.get("labels") or {}
     label_name = labels.get("kubernetes.io/service-name") if isinstance(labels, dict) else None
-    return str(label_name or metadata.get("name", ""))
+    return str(label_name or "")
 
 
 def parse_endpoints(file_path: Path) -> ServiceEndpointsSpec:

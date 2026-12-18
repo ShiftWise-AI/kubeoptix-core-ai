@@ -11,7 +11,7 @@ from kubeoptix_core_ai.parsers.base import load_yaml_file
 
 
 def parse_secret(file_path: Path) -> SecretSpec:
-    document = load_yaml_file(file_path)
+    document = load_yaml_file(file_path, include_yaml_error_details=False)
     kind = document.get("kind")
     if kind != "Secret":
         raise ParseError(f"kind esperado 'Secret', encontrado {kind!r}", file_path=file_path)

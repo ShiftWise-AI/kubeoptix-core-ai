@@ -39,7 +39,7 @@ def _route_service_status(route, services: list) -> DependencyStatus:
     matching_ports = [
         port
         for port in service.ports
-        if route.target_port in {port.name, port.port, port.target_port}
+        if route.target_port in {port.name, port.port}
     ]
     return DependencyStatus.MATCHED if matching_ports else DependencyStatus.STALE
 

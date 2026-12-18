@@ -5,6 +5,7 @@ from textwrap import dedent
 
 from kubeoptix_core_ai.analysis.dependencies import build_dependency_edges
 from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.errors import ParseError
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.models.inventory import (
     DependencyStatus,
@@ -87,6 +88,28 @@ def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
     assert "c2VjcmV0LXRva2Vu" not in serialized
 
 
+def test_secret_parser_error_does_not_expose_values(tmp_path: Path) -> None:
+    secret_file = _write(
+        tmp_path / "invalid-secret.yaml",
+        """
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: credentials
+        stringData:
+          password: ultra-secret-value
+          broken: [value
+        """,
+    )
+
+    try:
+        parse_secret(secret_file)
+    except ParseError as exc:
+        assert "ultra-secret-value" not in str(exc)
+    else:
+        raise AssertionError("Secret YAML inválido deveria falhar")
+
+
 def test_endpoints_and_endpoint_slice_preserve_runtime_targets(tmp_path: Path) -> None:
     endpoints = parse_endpoints(
         _write(
@@ -143,6 +166,26 @@ def test_endpoints_and_endpoint_slice_preserve_runtime_targets(tmp_path: Path) -
     assert endpoints.addresses[1].ready is False
     assert endpoint_slice.service_name == "api"
     assert endpoint_slice.ready_addresses[0].address == "10.0.0.10"
+
+
+def test_endpoint_slice_requires_explicit_service_label(tmp_path: Path) -> None:
+    endpoint_slice = parse_endpoint_slice(
+        _write(
+            tmp_path / "slice.yaml",
+            """
+            apiVersion: discovery.k8s.io/v1
+            kind: EndpointSlice
+            metadata:
+              name: api
+              namespace: demo
+            addressType: IPv4
+            endpoints:
+            - addresses: [10.0.0.10]
+            """,
+        )
+    )
+
+    assert endpoint_slice.service_name == ""
 
 
 def test_workload_resource_refs_include_usage_and_no_secret_value(tmp_path: Path) -> None:
@@ -284,6 +327,71 @@ def test_dependency_edges_classify_matched_unmatched_ambiguous_and_stale(
     assert status_by_target[("Secret", "ambiguous")] is DependencyStatus.AMBIGUOUS
     assert status_by_target[("PersistentVolumeClaim", "data")] is DependencyStatus.MATCHED
     assert status_by_target[("Pod", "old-api-pod")] is DependencyStatus.STALE
+    assert all(edge.evidence and edge.sources for edge in edges)
+
+
+def test_route_target_port_matches_exposed_service_port_only(tmp_path: Path) -> None:
+    source = DataSourceRef(
+        file_path=str(tmp_path / "workload.yaml"),
+        resource_kind="Deployment",
+        resource_name="api",
+        namespace="demo",
+    )
+    service = parse_service(
+        _write(
+            tmp_path / "service.yaml",
+            """
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: api
+              namespace: demo
+            spec:
+              ports:
+              - name: web
+                port: 80
+                targetPort: 8080
+            """,
+        )
+    )
+    route = parse_route(
+        _write(
+            tmp_path / "route.yaml",
+            """
+            apiVersion: route.openshift.io/v1
+            kind: Route
+            metadata:
+              name: api
+              namespace: demo
+            spec:
+              to:
+                kind: Service
+                name: api
+              port:
+                targetPort: 8080
+            """,
+        )
+    )
+
+    edges = build_dependency_edges(
+        namespace="demo",
+        workloads=(Workload(
+            namespace="demo",
+            name="api",
+            app_group="api",
+            kind="Deployment",
+            source=source,
+        ),),
+        services=(service,),
+        endpoints=(),
+        routes=(route,),
+        configmaps=(),
+        secrets=(),
+        pvcs=(),
+    )
+
+    route_edge = next(edge for edge in edges if edge.source_kind == "Route")
+    assert route_edge.status is DependencyStatus.STALE
 
 
 def test_loader_discovers_endpoints_secrets_and_dependency_edges(tmp_path: Path) -> None:

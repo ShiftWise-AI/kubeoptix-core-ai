@@ -57,7 +57,8 @@
   Event windows now reduce confidence and retain a snapshot limitation. (#67)
 - A Route configured with `insecureEdgeTerminationPolicy: Allow` no longer proves
   that HTTP is effectively reachable, and selectorless Services are classified
-  as External or Custom rather than silently matched to workloads. Secret
-  contents are excluded from findings, reports, logs, and normalized models.
-  Every generated dependency edge retains field-level evidence and source files.
-  (#68)
+  as External or Custom rather than silently matched to workloads. Route target
+  ports match only exposed Service ports, and EndpointSlices require the explicit
+  `kubernetes.io/service-name` label. Secret contents are excluded from
+  findings, reports, logs, normalized models, and YAML parse errors. Every
+  generated dependency edge retains field-level evidence and source files. (#68)
