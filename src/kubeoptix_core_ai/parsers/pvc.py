@@ -11,6 +11,7 @@ from kubeoptix_core_ai.models.storage import (
     PersistentVolumeSpec,
     StorageBackupSpec,
     StorageClassSpec,
+    VolumeAttachmentSpec,
     VolumeSnapshotSpec,
 )
 from kubeoptix_core_ai.normalize.quantities import parse_memory_quantity
@@ -178,6 +179,55 @@ def parse_persistent_volume(file_path: Path) -> PersistentVolumeSpec:
             else None
         ),
         topology=tuple(topology),
+        source=source,
+    )
+
+
+def parse_volume_attachment(file_path: Path) -> VolumeAttachmentSpec:
+    document = load_yaml_file(file_path)
+    kind = document.get("kind")
+    if kind != "VolumeAttachment":
+        raise ParseError(
+            f"kind esperado 'VolumeAttachment', encontrado {kind!r}",
+            file_path=file_path,
+        )
+
+    source = source_from_document(file_path, document)
+    metadata = document.get("metadata") or {}
+    spec = document.get("spec") or {}
+    status = document.get("status") or {}
+    source_spec = spec.get("source") or {}
+    attach_error = status.get("attachError") or {}
+    detach_error = status.get("detachError") or {}
+    return VolumeAttachmentSpec(
+        name=str(metadata.get("name", file_path.stem)),
+        attacher=(
+            str(spec["attacher"]) if spec.get("attacher") is not None else None
+        ),
+        node_name=(
+            str(spec["nodeName"]) if spec.get("nodeName") is not None else None
+        ),
+        persistent_volume_name=(
+            str(source_spec["persistentVolumeName"])
+            if source_spec.get("persistentVolumeName") is not None
+            else None
+        ),
+        attached=_bool_value(status.get("attached")),
+        attachment_time=(
+            str(status["attachmentMetadataTime"])
+            if status.get("attachmentMetadataTime") is not None
+            else None
+        ),
+        attach_error=(
+            str(attach_error["message"])
+            if attach_error.get("message") is not None
+            else None
+        ),
+        detach_error=(
+            str(detach_error["message"])
+            if detach_error.get("message") is not None
+            else None
+        ),
         source=source,
     )
 

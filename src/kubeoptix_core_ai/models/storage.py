@@ -60,6 +60,20 @@ class PersistentVolumeSpec(BaseModel):
     source: DataSourceRef
 
 
+class VolumeAttachmentSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    attacher: str | None = None
+    node_name: str | None = None
+    persistent_volume_name: str | None = None
+    attached: bool | None = None
+    attachment_time: str | None = None
+    attach_error: str | None = None
+    detach_error: str | None = None
+    source: DataSourceRef
+
+
 class StorageClassSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 

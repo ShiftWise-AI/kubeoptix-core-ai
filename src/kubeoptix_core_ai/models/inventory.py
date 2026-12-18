@@ -159,6 +159,23 @@ class SecretSpec(BaseModel):
     source: DataSourceRef
 
 
+class ExternalSecretSpec(BaseModel):
+    """ExternalSecret status without provider credentials or generated values."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    namespace: str
+    target_secret: str | None = None
+    store_kind: str | None = None
+    store_name: str | None = None
+    refresh_interval: str | None = None
+    ready: bool | None = None
+    ready_reason: str | None = None
+    synced_resource_version: str | None = None
+    source: DataSourceRef
+
+
 class SecretReference(BaseModel):
     """Referência a Secret inferida de workloads (sem conteúdo)."""
 

@@ -78,6 +78,8 @@ def build_dependency_edges(
     configmaps: tuple,
     secrets: tuple,
     pvcs: tuple,
+    service_accounts: tuple = (),
+    external_secrets: tuple = (),
 ) -> tuple[DependencyEdge, ...]:
     service_index = _by_name(services, namespace=namespace)
     endpoint_index: dict[str, list[ServiceEndpointsSpec]] = defaultdict(list)
@@ -322,6 +324,69 @@ def build_dependency_edges(
                     sources=sources,
                 )
             )
+
+    for service_account in service_accounts:
+        pull_refs = (
+            ("imagePullSecrets", name)
+            for name in service_account.image_pull_secret_names
+        )
+        for relation, secret_name in pull_refs:
+            candidates = resource_indexes["Secret"].get(secret_name.lower(), [])
+            status = (
+                DependencyStatus.MATCHED
+                if len(candidates) == 1
+                else DependencyStatus.AMBIGUOUS
+                if candidates
+                else DependencyStatus.UNMATCHED
+            )
+            edges.append(
+                DependencyEdge(
+                    source_kind="ServiceAccount",
+                    source_name=service_account.name,
+                    target_kind="Secret",
+                    target_name=secret_name,
+                    relation=relation,
+                    status=status,
+                    namespace=namespace,
+                    description="ServiceAccount references Secret metadata",
+                    evidence=(
+                        _field(
+                            service_account.source.file_path,
+                            f"{relation}.name",
+                        ),
+                    ),
+                    sources=(service_account.source,)
+                    + tuple(candidate.source for candidate in candidates[:1]),
+                )
+            )
+
+    for external_secret in external_secrets:
+        target_name = external_secret.target_secret or external_secret.name
+        candidates = resource_indexes["Secret"].get(target_name.lower(), [])
+        status = (
+            DependencyStatus.MATCHED
+            if len(candidates) == 1
+            else DependencyStatus.AMBIGUOUS
+            if candidates
+            else DependencyStatus.UNMATCHED
+        )
+        edges.append(
+            DependencyEdge(
+                source_kind="ExternalSecret",
+                source_name=external_secret.name,
+                target_kind="Secret",
+                target_name=target_name,
+                relation="materializes",
+                status=status,
+                namespace=namespace,
+                description="ExternalSecret target Secret correlation",
+                evidence=(
+                    _field(external_secret.source.file_path, "spec.target.name"),
+                ),
+                sources=(external_secret.source,)
+                + tuple(candidate.source for candidate in candidates[:1]),
+            )
+        )
 
     return tuple(
         sorted(

@@ -33,6 +33,12 @@
   host security controls, default-deny isolation, Pod and namespace selectors,
   IP blocks, ports, protocols, and explicit coverage limitations. Sensitive
   Secret data is never retained. (#69)
+- Namespace ResourceQuota saturation from effective used/hard status,
+  LimitRange admission defaults and constraints, Secret metadata and references,
+  ExternalSecret synchronization state, ServiceAccount image pull references,
+  and PVC/PV/VolumeAttachment correlation with CSI topology checks, backup and
+  snapshot limitations. Secret values and provider messages are not retained.
+  (#70)
 
 ### Fixed
 
