@@ -114,10 +114,12 @@ Use `--metadata-dir` or the CLI-specific `--workloads-base` and `--worknodes-pat
 
 The CLI reads a metadata directory containing one directory per namespace and a
 `worknodes/` directory. A namespace directory may contain workload controllers,
-pods, PodMetrics, services, routes, ConfigMaps, PVCs, autoscalers, PDBs, events,
-pod logs, and OLM resources in the layout produced by the cluster collection
-process. Files that are absent are reported as unavailable; the analyzer does
-not invent runtime data.
+pods, PodMetrics, services, routes, ConfigMaps, PVCs, PVs, StorageClasses,
+VolumeSnapshots, backup resources, autoscalers, PDBs, events, pod logs, and OLM
+resources in the layout produced by the cluster collection process. Empty,
+disabled, unauthorized, failed, and unavailable collection domains remain
+distinct; the analyzer does not convert missing evidence into operational
+findings or invent runtime data.
 
 ```bash
 # List available namespaces

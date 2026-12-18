@@ -96,6 +96,65 @@ def test_analyze_events_aggregates_warnings() -> None:
     assert "27" in findings[0].evidence[0].value
 
 
+def test_parse_events_v1_series_and_temporal_window(tmp_path: Path) -> None:
+    path = tmp_path / "events-v1.yaml"
+    path.write_text(
+        """apiVersion: events.k8s.io/v1
+kind: Event
+metadata:
+  name: api.failed
+  namespace: ns-test
+eventTime: "2026-12-18T10:00:00Z"
+type: Warning
+reason: FailedScheduling
+note: "0/3 nodes are available"
+regarding:
+  kind: Pod
+  name: api-abc
+series:
+  count: 3
+  firstObservedTime: "2026-12-18T10:00:00Z"
+  lastObservedTime: "2026-12-18T10:02:00Z"
+""",
+        encoding="utf-8",
+    )
+
+    event = parse_event(path)
+
+    assert event.involved_kind == "Pod"
+    assert event.involved_name == "api-abc"
+    assert event.count == 3
+    assert event.temporal_window_valid is True
+    assert "Snapshot" in event.limitation
+
+
+def test_invalid_event_window_is_reported_without_high_confidence() -> None:
+    event = EventSpec(
+        name="e-invalid",
+        namespace="ns-test",
+        event_type="Warning",
+        reason="FailedScheduling",
+        message="no nodes available",
+        involved_kind="Pod",
+        involved_name="api-abc",
+        first_timestamp="2026-12-18T11:00:00Z",
+        last_timestamp="2026-12-18T10:00:00Z",
+        temporal_window_valid=False,
+        limitation="Snapshot de Events; lastTimestamp antecede firstTimestamp.",
+        source=_SRC,
+    )
+    ctx = AnalysisContext(
+        bundle=NamespaceWorkloadBundle(namespace="ns-test", workloads=(), events=(event,)),
+        nodes=(),
+    )
+    builder = FindingBuilder()
+
+    analyze_events(ctx, builder)
+
+    assert builder.findings[0].confidence.value == "LOW"
+    assert "lastTimestamp" in (builder.findings[0].limitation or "")
+
+
 def test_kiali_packagemanifest_stems() -> None:
     stems = packagemanifest_lookup_stems({"kiali-operator", "cluster-logging"})
     assert "kiali-ossm" in stems

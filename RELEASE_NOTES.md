@@ -18,6 +18,10 @@
   affinity, topology spread constraints, tolerations, compatible node pools,
   normalized pool/zone/region/datacenter metadata, per-pod capacity checks,
   Pending risk, and observed concentration by node or datacenter. (#66)
+- Storage evidence for PVC/PV binding and phase, requested and effective
+  capacity, access modes, StorageClass, CSI drivers, topology, VolumeSnapshots,
+  and backup resources. Event and collection metadata now preserve per-domain
+  collection state and explicit temporal limitations. (#67)
 
 ### Fixed
 
@@ -41,3 +45,8 @@
   as incompatibilities, limits placement findings to observed Pods, does not
   infer a taint without toleration as a Pending cause, and keeps reserved
   capacity requests separate from actual runtime consumption. (#66)
+- Missing PV evidence no longer invalidates a collected PVC. Empty or disabled
+  log collection no longer produces operational findings, failed log reads
+  remain distinct, and Events are aggregated by reason/resource with
+  OOM, probe, HPA, volume, and scheduling correlations. Invalid or incomplete
+  Event windows now reduce confidence and retain a snapshot limitation. (#67)

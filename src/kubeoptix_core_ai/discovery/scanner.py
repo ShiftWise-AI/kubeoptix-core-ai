@@ -68,6 +68,10 @@ class NamespacePaths:
     route_files: tuple[Path, ...] = ()
     configmap_files: tuple[Path, ...] = ()
     pvc_files: tuple[Path, ...] = ()
+    persistent_volume_files: tuple[Path, ...] = ()
+    storage_class_files: tuple[Path, ...] = ()
+    volume_snapshot_files: tuple[Path, ...] = ()
+    storage_backup_files: tuple[Path, ...] = ()
     csv_files: tuple[Path, ...] = ()
     packagemanifest_files: tuple[Path, ...] = ()
     event_files: tuple[Path, ...] = ()
@@ -97,6 +101,10 @@ class NamespacePaths:
             + len(self.certificate_files)
             + len(self.quantum_evidence_files)
             + len(self.pvc_files)
+            + len(self.persistent_volume_files)
+            + len(self.storage_class_files)
+            + len(self.volume_snapshot_files)
+            + len(self.storage_backup_files)
             + len(self.service_files)
             + len(self.route_files)
             + len(self.configmap_files)
@@ -273,6 +281,25 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
             apps_tree.get("pvc", ()),
         )
     )
+    persistent_volume_files = _collect_resource_yaml_files(
+        namespace_root,
+        "persistentvolumes",
+    )
+    storage_class_files = _collect_resource_yaml_files(
+        namespace_root,
+        "storageclasses.storage.k8s.io",
+        "storageclasses",
+    )
+    volume_snapshot_files = _collect_resource_yaml_files(
+        namespace_root,
+        "volumesnapshots.snapshot.storage.k8s.io",
+        "volumesnapshots",
+    )
+    storage_backup_files = _collect_resource_yaml_files(
+        namespace_root,
+        "backups.velero.io",
+        "backups",
+    )
 
     csv_dir = namespace_root / "resources" / "clusterserviceversions.operators.coreos.com"
     csv_files = tuple(sorted(csv_dir.glob("*.yaml"))) if csv_dir.is_dir() else ()
@@ -305,6 +332,10 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         route_files=route_files,
         configmap_files=configmap_files,
         pvc_files=pvc_files,
+        persistent_volume_files=persistent_volume_files,
+        storage_class_files=storage_class_files,
+        volume_snapshot_files=volume_snapshot_files,
+        storage_backup_files=storage_backup_files,
         csv_files=csv_files,
         packagemanifest_files=packagemanifest_files,
         event_files=event_files,
@@ -327,6 +358,20 @@ def _collect_pod_metrics_files(namespace_root: Path) -> tuple[Path, ...]:
 def _collect_pvc_files(namespace_root: Path) -> tuple[Path, ...]:
     pvc_dir = namespace_root / "resources" / "persistentvolumeclaims"
     return tuple(sorted(pvc_dir.glob("*.yaml"))) if pvc_dir.is_dir() else ()
+
+
+def _collect_resource_yaml_files(
+    namespace_root: Path,
+    *resource_dirs: str,
+) -> tuple[Path, ...]:
+    paths: dict[str, Path] = {}
+    for resource_dir in resource_dirs:
+        target = namespace_root / "resources" / resource_dir
+        if not target.is_dir():
+            continue
+        for path in sorted(target.glob("*.yaml")):
+            paths.setdefault(path.stem, path)
+    return tuple(paths[stem] for stem in sorted(paths))
 
 
 def _collect_event_files(namespace_root: Path) -> tuple[Path, ...]:

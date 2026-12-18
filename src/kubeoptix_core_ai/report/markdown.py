@@ -2090,12 +2090,13 @@ def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
                 f"`{log.app_group}`",
                 f"`{log.pod_name}`",
                 str(log.line_count),
-                "Sim" if log.empty else "Não",
+                log.collection_state.value,
+                log.collection_error or "—",
                 levels,
             )
         )
     return _md_table(
-        ("App", "Pod", "Linhas", "Vazio?", "Níveis detectados"),
+        ("App", "Pod", "Linhas", "Estado da coleta", "Erro", "Níveis detectados"),
         rows,
     )
 

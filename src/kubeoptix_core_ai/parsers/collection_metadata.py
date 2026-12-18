@@ -13,6 +13,7 @@ from kubeoptix_core_ai.models.evidence import (
     CollectionMetadata,
     CollectionState,
     EvidenceProvenance,
+    TemporalScope,
 )
 
 _KNOWN_SOURCE_STATES = {
@@ -283,6 +284,19 @@ def load_collection_metadata(
             expired,
         )
     )
+    metadata.extend(
+        _source_metadata(
+            namespace_sources,
+            source_file,
+            namespace,
+            collected_at,
+            collection_start,
+            collection_end,
+            timezone_name,
+            freshness_seconds,
+            expired,
+        )
+    )
     if scope.get("other_namespaces_workloads") == "out_of_scope":
         metadata.append(
             CollectionMetadata(
@@ -481,6 +495,81 @@ def _configuration_metadata(
                     ),
                 ),
                 freshness_seconds=freshness_seconds,
+            )
+        )
+    return metadata
+
+
+def _source_metadata(
+    sources: list[dict[str, Any]],
+    source_file: str,
+    namespace: str,
+    collected_at: datetime | None,
+    collection_start: datetime | None,
+    collection_end: datetime | None,
+    timezone_name: str | None,
+    freshness_seconds: float | None,
+    expired: bool,
+) -> list[CollectionMetadata]:
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for source in sources:
+        resource = source.get("resource")
+        if (
+            isinstance(resource, str)
+            and _SAFE_RESOURCE.fullmatch(resource)
+        ):
+            grouped[resource].append(source)
+
+    metadata: list[CollectionMetadata] = []
+    for resource, resource_sources in sorted(grouped.items()):
+        states = {
+            source.get("configuration_status")
+            for source in resource_sources
+            if source.get("configuration_status") in _CONFIGURATION_STATES
+        }
+        if states == {"not_configured"}:
+            state = CollectionState.NOT_CONFIGURED
+        elif states == {"configured"}:
+            state = _namespace_state(namespace, [namespace], resource_sources, [])
+        elif states:
+            state = CollectionState.PARTIAL
+        else:
+            state = _namespace_state(namespace, [namespace], resource_sources, [])
+        if expired:
+            state = CollectionState.EXPIRED
+
+        temporal_scope = (
+            TemporalScope.WINDOW
+            if collection_start is not None
+            and collection_end is not None
+            and ("event" in resource.lower() or "log" in resource.lower())
+            else TemporalScope.SNAPSHOT
+        )
+        metadata.append(
+            CollectionMetadata(
+                domain=resource,
+                state=state,
+                collected_at=collected_at,
+                collection_start=collection_start,
+                collection_end=collection_end,
+                timezone=timezone_name,
+                temporal_scope=temporal_scope,
+                provenance=(
+                    EvidenceProvenance(
+                        source_file=source_file,
+                        field_path=(
+                            f"sources[namespace={namespace},resource={resource}]"
+                        ),
+                        resource_kind=resource,
+                        namespace=namespace,
+                    ),
+                ),
+                freshness_seconds=freshness_seconds,
+                completeness=_completeness(resource_sources, []),
+                limitation=(
+                    f"Estado da coleta para {resource}: "
+                    f"{_status_counts(resource_sources)}."
+                ),
             )
         )
     return metadata

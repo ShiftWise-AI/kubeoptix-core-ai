@@ -21,7 +21,11 @@ from kubeoptix_core_ai.models.quantities import ResourceQuantity
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import (
     PersistentVolumeClaimSpec,
+    PersistentVolumeSpec,
+    StorageBackupSpec,
+    StorageClassSpec,
     VolumeMountSpec,
+    VolumeSnapshotSpec,
     VolumeSpec,
 )
 
@@ -202,6 +206,10 @@ class NamespaceWorkloadBundle(BaseModel):
     processed_files: tuple[str, ...] = ()
     collection_metadata: tuple[CollectionMetadata, ...] = ()
     pvcs: tuple[PersistentVolumeClaimSpec, ...] = ()
+    persistent_volumes: tuple[PersistentVolumeSpec, ...] = ()
+    storage_classes: tuple[StorageClassSpec, ...] = ()
+    volume_snapshots: tuple[VolumeSnapshotSpec, ...] = ()
+    storage_backups: tuple[StorageBackupSpec, ...] = ()
     services: tuple[ServiceSpec, ...] = ()
     routes: tuple[RouteSpec, ...] = ()
     configmaps: tuple[ConfigMapSpec, ...] = ()
