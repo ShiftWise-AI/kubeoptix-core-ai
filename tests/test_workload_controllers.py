@@ -11,6 +11,8 @@ import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
+from kubeoptix_core_ai.parsers.pdb import parse_pdb
+from kubeoptix_core_ai.parsers.pod import parse_pod
 from kubeoptix_core_ai.parsers.workload_controller import parse_workload_controller
 
 from tests.conftest import EXAMPLE_NAMESPACE
@@ -126,6 +128,87 @@ def test_parse_statefulset() -> None:
     assert workload.containers[0].cpu_request is not None
 
 
+def test_parser_preserves_probe_thresholds_and_pod_ready_state(
+    tmp_path: Path,
+) -> None:
+    deployment_path = tmp_path / "deployment.yaml"
+    deployment_path.write_text(
+        dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: api
+            spec:
+              replicas: 1
+              template:
+                spec:
+                  containers:
+                  - name: api
+                    image: api:latest
+                    readinessProbe:
+                      httpGet:
+                        path: /readyz
+                        port: 8080
+                      initialDelaySeconds: 5
+                      periodSeconds: 10
+                      timeoutSeconds: 2
+                      failureThreshold: 4
+                      successThreshold: 1
+            """
+        ),
+        encoding="utf-8",
+    )
+    pod_path = tmp_path / "pod.yaml"
+    pod_path.write_text(
+        dedent(
+            """\
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: api-abc-xyz
+              ownerReferences:
+              - apiVersion: apps/v1
+                kind: ReplicaSet
+                name: api-abc
+                controller: true
+            spec:
+              containers:
+              - name: api
+                image: api:latest
+            status:
+              phase: Running
+              conditions:
+              - type: Ready
+                status: "False"
+              containerStatuses:
+              - name: api
+                state:
+                  waiting:
+                    reason: CrashLoopBackOff
+                restartCount: 3
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    workload = parse_workload_controller(deployment_path)
+    probe = workload.containers[0].readiness_probe
+    placement = parse_pod(pod_path)
+
+    assert probe is not None
+    assert probe.path == "/readyz"
+    assert probe.port == 8080
+    assert probe.initial_delay_seconds == 5
+    assert probe.period_seconds == 10
+    assert probe.timeout_seconds == 2
+    assert probe.success_threshold == 1
+    assert probe.failure_threshold == 4
+    assert placement.phase == "Running"
+    assert placement.ready is False
+    assert placement.container_statuses[0].restart_count == 3
+
+
 def test_parse_cronjob() -> None:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
         f.write(CRONJOB_YAML)
@@ -156,6 +239,41 @@ def test_loader_discovers_multiple_workload_kinds(multi_workload_tree: Path) -> 
     statefulset = next(w for w in bundle.workloads if w.kind == "StatefulSet")
     assert statefulset.name == "redis-cluster"
     assert statefulset.replicas_desired == 3
+
+
+def test_parse_pdb_status_preserves_disruption_margin(tmp_path: Path) -> None:
+    path = tmp_path / "pdb.yaml"
+    path.write_text(
+        dedent(
+            """\
+            apiVersion: policy/v1
+            kind: PodDisruptionBudget
+            metadata:
+              name: api
+            spec:
+              minAvailable: 2
+              selector:
+                matchLabels:
+                  app: api
+            status:
+              disruptionsAllowed: 0
+              currentHealthy: 2
+              desiredHealthy: 2
+              expectedPods: 2
+              disruptedPods:
+                api-abc-xyz: "2026-12-18T00:00:00Z"
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    pdb = parse_pdb(path)
+
+    assert pdb.disruptions_allowed == 0
+    assert pdb.current_healthy == 2
+    assert pdb.desired_healthy == 2
+    assert pdb.expected_pods == 2
+    assert pdb.disrupted_pods == 1
 
 
 @pytest.mark.parametrize(

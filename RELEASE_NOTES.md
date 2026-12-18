@@ -10,6 +10,10 @@
 - HPA status analysis covering current and desired replicas, conditions, CPU
   and memory metrics, behavior policies, and scaling events with explicit
   temporal limitations. (#64)
+- Health and availability analysis for readiness, liveness, and startup probes,
+  including handlers, paths, ports, timing, thresholds, Event correlation,
+  desired/current/ready replicas, Pod readiness, container runtime state, and
+  PodDisruptionBudget disruption margins. (#65)
 
 ### Fixed
 
@@ -24,3 +28,8 @@
   severity and confidence, while OOM findings require runtime evidence.
   HPA findings no longer infer active scaling or thrashing without sufficient
   status history. (#64)
+- Missing liveness probes no longer imply a generic health failure, and probe
+  Events are only correlated to matching workloads and configured probe types.
+  Missing PDBs and single-replica workloads now include explicit limitations,
+  while PDB/HPA/topology/rollout combinations and service criticality condition
+  severity without asserting observed downtime. (#65)

@@ -23,6 +23,7 @@ def parse_pdb(file_path: Path) -> PDBSpec:
     source = source_from_document(file_path, document)
     metadata = document.get("metadata") or {}
     spec = document.get("spec") or {}
+    status = document.get("status") or {}
 
     name = str(metadata.get("name", file_path.stem))
     min_available = spec.get("minAvailable")
@@ -38,6 +39,22 @@ def parse_pdb(file_path: Path) -> PDBSpec:
         name=name,
         min_available=min_available,
         max_unavailable=max_unavailable,
+        disruptions_allowed=_optional_int(status.get("disruptionsAllowed")),
+        current_healthy=_optional_int(status.get("currentHealthy")),
+        desired_healthy=_optional_int(status.get("desiredHealthy")),
+        expected_pods=_optional_int(status.get("expectedPods")),
+        disrupted_pods=_optional_int(status.get("disruptedPods")),
         selector=selector,
         source=source,
     )
+
+
+def _optional_int(value: object) -> int | None:
+    if isinstance(value, dict):
+        return len(value)
+    if value is None:
+        return None
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
