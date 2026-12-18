@@ -34,7 +34,10 @@ def _target_description(target: dict, prefix: str) -> str | None:
 def _metric_description(metric: object, *, current: bool = False) -> str | None:
     if not isinstance(metric, dict):
         return None
-    metric_type = str(metric.get("type") or "Unknown")
+    raw_metric_type = metric.get("type")
+    if raw_metric_type is None or not str(raw_metric_type).strip():
+        return None
+    metric_type = str(raw_metric_type)
     metric_key = metric_type[0].lower() + metric_type[1:] if metric_type else "unknown"
     metric_data = metric.get(metric_key) or {}
     if not isinstance(metric_data, dict):

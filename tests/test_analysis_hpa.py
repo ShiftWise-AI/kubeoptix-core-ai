@@ -159,3 +159,42 @@ def test_hpa_behavior_and_scaling_history_keep_explicit_caveats() -> None:
     )
     assert "thrashing" in (behavior.limitation or "")
     assert "histórico parcial" in (history.limitation or "")
+
+
+def test_hpa_metrics_failure_does_not_suggest_scaling_in_progress() -> None:
+    workload = _workload_with_hpa(
+        HPASpec(
+            name="api",
+            current_replicas=2,
+            desired_replicas=0,
+            conditions=(
+                HPACondition(
+                    condition_type="ScalingActive",
+                    status="False",
+                    reason="FailedGetResourceMetric",
+                ),
+            ),
+            source=_HPA_SOURCE,
+        )
+    )
+    ctx = AnalysisContext(
+        bundle=NamespaceWorkloadBundle(
+            namespace="example-ns-prd",
+            workloads=(workload,),
+        ),
+        nodes=(),
+    )
+    builder = FindingBuilder()
+
+    analyze_autoscaling(ctx, builder)
+
+    assert not [
+        finding
+        for finding in builder.findings
+        if "scaling em progresso" in finding.analysis
+    ]
+    assert any(
+        finding
+        for finding in builder.findings
+        if "ScalingActive=False" in finding.analysis
+    )

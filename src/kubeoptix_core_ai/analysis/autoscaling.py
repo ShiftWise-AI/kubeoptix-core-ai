@@ -175,6 +175,11 @@ def analyze_autoscaling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             hpa.current_replicas is not None
             and hpa.desired_replicas is not None
             and hpa.current_replicas != hpa.desired_replicas
+            and not any(
+                condition.condition_type == "ScalingActive"
+                and condition.status.lower() == "false"
+                for condition in hpa.conditions
+            )
         ):
             builder.add(
                 category="HPA",

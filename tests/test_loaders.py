@@ -214,6 +214,7 @@ status:
   currentReplicas: 3
   desiredReplicas: 4
   currentMetrics:
+  - type: ""
   - type: Resource
     resource:
       name: cpu
