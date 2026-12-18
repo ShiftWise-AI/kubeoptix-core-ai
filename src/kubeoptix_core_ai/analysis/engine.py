@@ -178,6 +178,11 @@ class AnalysisEngine:
             limitations.append(
                 f"{len(bundle.parse_errors)} erro(s) de parsing durante ingestão."
             )
+        if bundle.configmaps and not bundle.workloads:
+            limitations.append(
+                "Workloads não disponíveis: referências a ConfigMaps por envFrom, "
+                "volumes ou env valueFrom não avaliadas."
+            )
         limitations.append(
             "Correlação workload × worknode baseada em requests configurados "
             "e snapshot de placement; não reflete consumo real nem alocação "

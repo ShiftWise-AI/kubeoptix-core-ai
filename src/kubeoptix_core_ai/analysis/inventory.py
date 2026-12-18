@@ -435,34 +435,35 @@ def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             sources=(service.source,) + tuple(endpoint.source for endpoint in endpoint_sets),
         )
 
-    referenced_cm = _all_referenced_configmaps(ctx)
-    for cm in bundle.configmaps:
-        if cm.name in referenced_cm:
-            continue
-        # ConfigMaps de plataforma injetados automaticamente
-        if cm.name in PLATFORM_CA_CONFIGMAPS:
-            continue
-        builder.add(
-            category="CONFIG",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            evidence=(
-                EvidenceItem(
-                    description="ConfigMap sem referência em workloads",
-                    value=f"keys={list(cm.keys)}",
-                    file_path=cm.source.file_path,
+    if ctx.workloads:
+        referenced_cm = _all_referenced_configmaps(ctx)
+        for cm in bundle.configmaps:
+            if cm.name in referenced_cm:
+                continue
+            # ConfigMaps de plataforma injetados automaticamente
+            if cm.name in PLATFORM_CA_CONFIGMAPS:
+                continue
+            builder.add(
+                category="CONFIG",
+                severity=Severity.INFO,
+                confidence=Confidence.HIGH,
+                namespace=namespace,
+                evidence=(
+                    EvidenceItem(
+                        description="ConfigMap sem referência em workloads",
+                        value=f"keys={list(cm.keys)}",
+                        file_path=cm.source.file_path,
+                    ),
                 ),
-            ),
-            analysis=(
-                f"ConfigMap `{cm.name}` não é referenciado por envFrom, volume ou "
-                "env valueFrom nos workloads analisados."
-            ),
-            recommendation=(
-                "Remover se órfão ou referenciar explicitamente em envFrom/volumeMounts."
-            ),
-            sources=(cm.source,),
-        )
+                analysis=(
+                    f"ConfigMap `{cm.name}` não é referenciado por envFrom, volume ou "
+                    "env valueFrom nos workloads analisados."
+                ),
+                recommendation=(
+                    "Remover se órfão ou referenciar explicitamente em envFrom/volumeMounts."
+                ),
+                sources=(cm.source,),
+            )
 
     for log in bundle.pod_logs:
         if log.collection_state is not CollectionState.COLLECTED or log.empty:
