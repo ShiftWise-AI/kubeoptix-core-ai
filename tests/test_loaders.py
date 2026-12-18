@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.errors import ConfigurationError
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.loaders.worknode_loader import WorknodeLoader
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.normalize.qos import QOS_BURSTABLE
 
 from tests.conftest import EXAMPLE_NAMESPACE
@@ -86,6 +88,44 @@ def test_workload_loader_integrates_placements_and_metrics(
     assert workload.hpa is not None
     assert workload.hpa.min_replicas == 2
     assert workload.hpa.metrics == ["cpu:70%"]
+
+
+def test_workload_loader_attaches_havaster_collection_metadata(
+    mini_namespace_tree: Path,
+) -> None:
+    manifest_path = (
+        mini_namespace_tree
+        / "_collection-metadata"
+        / "run-current"
+        / "manifest.json"
+    )
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "collection_status": "incomplete",
+                "scope": {
+                    "namespaces": [EXAMPLE_NAMESPACE],
+                    "expected_artifacts": [],
+                },
+                "sources": [
+                    {"namespace": EXAMPLE_NAMESPACE, "status": "collected"},
+                    {"namespace": EXAMPLE_NAMESPACE, "status": "not_available"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(
+        AnalyzerConfig(workloads_base=mini_namespace_tree)
+    ).load_namespace(EXAMPLE_NAMESPACE)
+    by_domain = {item.domain: item for item in bundle.collection_metadata}
+
+    assert by_domain["collection_run"].state is CollectionState.PARTIAL
+    assert by_domain["namespace"].state is CollectionState.PARTIAL
+    assert by_domain["namespace"].completeness == 0.5
 
 
 def test_workload_loader_reports_file_progress(

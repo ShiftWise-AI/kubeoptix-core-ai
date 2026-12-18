@@ -130,19 +130,6 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                             ),
                             sources=(snapshot.source, workload.source),
                         )
-    else:
-        builder.add(
-            category="MEM",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            analysis=(
-                "A análise de utilização real de memória não foi realizada devido à "
-                "ausência de métricas de runtime nos dados disponíveis."
-            ),
-            limitation="Informação não disponível nos dados coletados.",
-        )
-
     selectors = {tuple(sorted(w.node_selector.items())) for w in ctx.workloads if w.node_selector}
     if not selectors:
         selectors = {()}

@@ -22,14 +22,6 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
     namespace = ctx.namespace
 
     if not ctx.nodes:
-        builder.add(
-            category="WNODE",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            analysis="Nenhum worknode disponível para correlação.",
-            limitation="Informação não disponível nos dados coletados.",
-        )
         return
 
     node_by_name = {n.name: n for n in ctx.nodes}

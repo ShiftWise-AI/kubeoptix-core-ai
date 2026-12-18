@@ -26,6 +26,7 @@ from kubeoptix_core_ai.loaders.worknode_loader import WorknodeLoader
 from kubeoptix_core_ai.ml.config import MLConfig
 from kubeoptix_core_ai.ml.engine import MLEngine
 from kubeoptix_core_ai.ml.fleet import FleetBaseline, build_fleet_baseline
+from kubeoptix_core_ai.models.evidence import CollectionMetadata, CollectionState
 from kubeoptix_core_ai.models.finding import AnalysisReport, Finding, Severity
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
@@ -154,6 +155,11 @@ class AnalysisEngine:
                 "Métricas de runtime (PodMetrics) ausentes ou incompletas: "
                 "análise de utilização real limitada."
             )
+        if not nodes:
+            limitations.append(
+                "Worknodes não disponíveis: correlação de capacidade e placement "
+                "não avaliada."
+            )
         if bundle.parse_errors:
             limitations.append(
                 f"{len(bundle.parse_errors)} erro(s) de parsing durante ingestão."
@@ -170,6 +176,16 @@ class AnalysisEngine:
             namespace=bundle.namespace,
             findings=_sort_findings(all_findings),
             limitations=tuple(limitations),
+            collection_metadata=bundle.collection_metadata or (
+                CollectionMetadata(
+                    domain="namespace",
+                    state=CollectionState.UNKNOWN,
+                    limitation=(
+                        "A entrada não forneceu metadados de janela, freshness "
+                        "ou completude da coleta."
+                    ),
+                ),
+            ),
             workloads_analyzed=len(bundle.workloads),
             worknodes_considered=len(nodes),
             ml_enabled=ml_enabled,

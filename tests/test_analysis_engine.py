@@ -10,6 +10,7 @@ import pytest
 from kubeoptix_core_ai.analysis.engine import AnalysisEngine
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.models.finding import Severity
+from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
 
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -60,3 +61,16 @@ def test_analysis_engine_mini_tree(analysis_tree: Path, tmp_path: Path) -> None:
         assert finding.severity in Severity
         assert finding.analysis
         assert finding.confidence
+
+
+def test_empty_input_is_not_reported_as_negative_findings() -> None:
+    engine = AnalysisEngine(AnalyzerConfig(workloads_base=Path("/nonexistent")))
+    result = engine.analyze_bundle(
+        NamespaceWorkloadBundle(namespace="empty-ns", workloads=()),
+        (),
+        enable_ml=False,
+    )
+
+    assert result.report.findings == ()
+    assert result.report.collection_metadata[0].state.value == "unknown"
+    assert any("Worknodes não disponíveis" in item for item in result.report.limitations)

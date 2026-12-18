@@ -11,13 +11,10 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     namespace = ctx.namespace
     pvc_names = {pvc.name for pvc in ctx.pvcs}
 
-    any_storage = False
-
     for workload in ctx.workloads:
         if not workload.volumes and not workload.volume_mounts:
             continue
 
-        any_storage = True
         for volume in workload.volumes:
             if volume.volume_type == "persistentVolumeClaim" and volume.claim_name:
                 if volume.claim_name not in pvc_names:
@@ -52,7 +49,6 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     )
 
         for mount in workload.volume_mounts:
-            any_storage = True
             builder.add(
                 category="STORAGE",
                 severity=Severity.INFO,
@@ -77,7 +73,6 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             )
 
     for pvc in ctx.pvcs:
-        any_storage = True
         size = pvc.storage_request.raw if pvc.storage_request else "indisponível"
         builder.add(
             category="STORAGE",
@@ -95,16 +90,4 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 f"PVC `{pvc.name}` encontrado com request de storage `{size}`."
             ),
             sources=(pvc.source,),
-        )
-
-    if not any_storage and not ctx.pvcs:
-        builder.add(
-            category="STORAGE",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            analysis=(
-                "Nenhum volume persistente, volumeMount ou PVC encontrado nos dados "
-                "coletados para este namespace."
-            ),
         )

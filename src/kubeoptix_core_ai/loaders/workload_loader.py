@@ -29,9 +29,14 @@ from kubeoptix_core_ai.models.inventory import (
     ServiceSpec,
 )
 from kubeoptix_core_ai.models.certificate import CertificateSpec
+from kubeoptix_core_ai.models.evidence import CollectionMetadata, CollectionState
 from kubeoptix_core_ai.parsers.certificate import (
     parse_certificate_metadata,
     parse_certificate_secret,
+)
+from kubeoptix_core_ai.parsers.collection_metadata import (
+    CollectionManifestError,
+    load_collection_metadata,
 )
 from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
@@ -228,12 +233,29 @@ class WorkloadLoader:
         elif quantum_error:
             certificates = ()
 
+        try:
+            collection_metadata = load_collection_metadata(
+                self._config.workloads_base,
+                namespace,
+            )
+        except CollectionManifestError as exc:
+            logger.warning("Não foi possível carregar metadados da coleta: %s", exc)
+            parse_errors.append(str(exc))
+            collection_metadata = (
+                CollectionMetadata(
+                    domain="collection_run",
+                    state=CollectionState.UNKNOWN,
+                    limitation="Manifesto de coleta inválido ou incompatível.",
+                ),
+            )
+
         return NamespaceWorkloadBundle(
             namespace=namespace,
             workloads=tuple(sorted(workloads, key=lambda w: w.name)),
             parse_errors=tuple(parse_errors),
             skipped_files=tuple(skipped_files),
             processed_files=tuple(sorted(processed_files)),
+            collection_metadata=collection_metadata,
             pvcs=tuple(pvcs),
             services=services,
             routes=routes,

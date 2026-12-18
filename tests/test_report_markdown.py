@@ -31,6 +31,13 @@ from kubeoptix_core_ai.report.markdown import (
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.models.inventory import EventSpec
 from kubeoptix_core_ai.models.finding import Severity
+from kubeoptix_core_ai.models.evidence import (
+    CollectionMetadata,
+    CollectionState,
+    Confidence,
+    EvidenceProvenance,
+    TemporalScope,
+)
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import HPASpec
 from scripts.benchmark_report_structure import benchmark_report_structure
@@ -90,6 +97,7 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "PodMetrics" in md or "uso real" in md.lower()
     assert "Principais achados" in md
     assert "Pool de scheduling relevante" in md
+    assert "Estado da coleta e qualidade da evidência" in md
     assert "### Perfis declarados de containers" in md
     assert "### HPA (Horizontal Pod Autoscaler)" in md
     assert "| Métrica | Request | Limit | Razão |" in md
@@ -97,6 +105,52 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
         "Os valores sugeridos reproduzem apenas requests e limits declarados nos "
         "manifests do assessment." in md
     )
+
+
+def test_markdown_renders_collection_provenance_and_snapshot_scope(
+    analysis_tree: Path, tmp_path: Path
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
+    metadata = CollectionMetadata(
+        domain="PodMetrics",
+        state=CollectionState.PARTIAL,
+        collected_at="2026-12-18T10:00:00-03:00",
+        temporal_scope=TemporalScope.SNAPSHOT,
+        provenance=(
+            EvidenceProvenance(
+                source_file="resources/pods.metrics.k8s.io/metrics.yaml",
+                field_path="items[0].containers[0].usage.cpu",
+            ),
+        ),
+        completeness=0.5,
+        confidence=Confidence.MEDIUM,
+        limitation="Métrica pontual.",
+    )
+    report = bundle.analysis.model_copy(
+        update={
+            "collection_metadata": (
+                metadata,
+                CollectionMetadata(
+                    domain="unsupported_api",
+                    state=CollectionState.NOT_AVAILABLE,
+                ),
+            )
+        }
+    )
+    bundle = replace(bundle, analysis=report)
+
+    markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
+
+    assert "| PodMetrics | Parcial |" in markdown
+    assert "| unsupported_api | Não disponível |" in markdown
+    assert "metrics.yaml" in markdown
+    assert "items[0].containers[0].usage.cpu" in markdown
+    assert "Snapshot pontual" in markdown
+    assert "Estado da evidência" in markdown
 
 
 def test_resource_configuration_suggestions_use_declared_values_only(

@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from kubeoptix_core_ai.models.evidence import EvidenceStatus
 from kubeoptix_core_ai.models.finding import AnalysisReport, Finding
+
+
+def evidence_status_label(status: EvidenceStatus) -> str:
+    return {
+        EvidenceStatus.CONFIRMED: "Confirmado",
+        EvidenceStatus.PROBABLE: "Provável",
+        EvidenceStatus.INVESTIGATION: "Em investigação",
+        EvidenceStatus.INSUFFICIENT: "Insuficiente",
+        EvidenceStatus.NOT_EVALUATED: "Não avaliado",
+    }[status]
 
 
 def format_finding(finding: Finding) -> str:
@@ -12,6 +23,7 @@ def format_finding(finding: Finding) -> str:
         f"**Categoria:** {finding.category}",
         f"**Severidade:** {finding.severity.value}",
         f"**Confiança:** {finding.confidence.value}",
+        f"**Estado da evidência:** {evidence_status_label(finding.evidence_status)}",
     ]
     if finding.workload:
         lines.append(f"**Workload:** {finding.workload}")
