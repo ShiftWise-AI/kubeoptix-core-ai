@@ -83,6 +83,17 @@ class PDBSpec(BaseModel):
     source: DataSourceRef
 
 
+class OwnerReference(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    api_version: str | None = None
+    kind: str
+    name: str
+    uid: str | None = None
+    controller: bool | None = None
+    block_owner_deletion: bool | None = None
+
+
 class PodPlacement(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -91,6 +102,10 @@ class PodPlacement(BaseModel):
     namespace: str
     node_name: str | None = None
     qos_class: str | None = None
+    uid: str | None = None
+    owner_references: tuple[OwnerReference, ...] = ()
+    owner_chain: tuple[OwnerReference, ...] = ()
+    provenance: tuple[DataSourceRef, ...] = ()
     source: DataSourceRef
 
 
@@ -102,6 +117,7 @@ class Workload(BaseModel):
     app_group: str
     kind: str
     replicas_desired: int | None = None
+    replicas_current: int | None = None
     replicas_ready: int | None = None
     replicas_available: int | None = None
     containers: tuple[ContainerSpec, ...] = ()
@@ -127,6 +143,9 @@ class Workload(BaseModel):
     match_labels: dict[str, str] = Field(default_factory=dict)
     total_cpu_request_per_pod_millicores: float | None = None
     total_memory_request_per_pod_bytes: float | None = None
+    owner_references: tuple[OwnerReference, ...] = ()
+    owner_chain: tuple[OwnerReference, ...] = ()
+    provenance: tuple[DataSourceRef, ...] = ()
     source: DataSourceRef
 
 

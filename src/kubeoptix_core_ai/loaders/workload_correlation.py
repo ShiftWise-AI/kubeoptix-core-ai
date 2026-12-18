@@ -19,21 +19,90 @@ from kubeoptix_core_ai.normalize.ownership import (
 def build_replicaset_index(workloads: list[Workload]) -> dict[str, ReplicaSetInfo]:
     index: dict[str, ReplicaSetInfo] = {}
     for wl in workloads:
-        if wl.kind != "ReplicaSet":
-            continue
         parent_kind = None
         parent_name = None
-        inferred = infer_deployment_from_replicaset_name(wl.name)
-        if inferred:
-            parent_kind = "Deployment"
-            parent_name = inferred
-        index[wl.name] = ReplicaSetInfo(
+        for owner in wl.owner_references:
+            if owner.controller is False:
+                continue
+            parent_kind = owner.kind
+            parent_name = owner.name
+            break
+        if wl.kind == "ReplicaSet" and parent_name is None:
+            inferred = infer_deployment_from_replicaset_name(wl.name)
+            if inferred:
+                parent_kind = "Deployment"
+                parent_name = inferred
+        info = ReplicaSetInfo(
             name=wl.name,
             parent_kind=parent_kind,
             parent_name=parent_name,
             match_labels=dict(wl.match_labels),
+            owner_references=wl.owner_references,
         )
+        index[f"{wl.kind}/{wl.name}"] = info
+        if wl.kind == "ReplicaSet":
+            index[wl.name] = info
     return index
+
+
+def normalize_workload_documents(
+    workloads: list[Workload],
+    parse_errors: list[str],
+    skipped_files: list[str],
+) -> list[Workload]:
+    """Deduplica documentos pela identidade Kubernetes e preserva proveniência."""
+    grouped: dict[tuple[str, str, str], list[Workload]] = {}
+    for workload in workloads:
+        key = (workload.namespace, workload.kind, workload.name)
+        grouped.setdefault(key, []).append(workload)
+
+    normalized: list[Workload] = []
+    for (namespace, kind, name), candidates in grouped.items():
+        selected = min(
+            enumerate(candidates),
+            key=lambda item: (
+                0 if "/resources/" in item[1].source.file_path else 1,
+                item[0],
+            ),
+        )[1]
+        provenance = tuple(
+            sorted(
+                (
+                    source
+                    for workload in candidates
+                    for source in (workload.provenance or (workload.source,))
+                ),
+                key=lambda source: (
+                    0 if "/resources/" in source.file_path else 1,
+                    source.file_path,
+                ),
+            )
+        )
+        normalized.append(
+            selected.model_copy(update={"provenance": provenance})
+        )
+
+        if len(candidates) <= 1:
+            continue
+        for candidate in candidates:
+            if candidate is selected:
+                continue
+            skipped_files.append(candidate.source.file_path)
+        checksums = {
+            workload.source.checksum
+            for workload in candidates
+            if workload.source.checksum is not None
+        }
+        if len(checksums) <= 1:
+            continue
+        paths = ", ".join(workload.source.file_path for workload in candidates)
+        parse_errors.append(
+            "Documento de workload conflitante ou desatualizado para "
+            f"{kind} {namespace}/{name}; mantido {selected.source.file_path} "
+            f"(resources tem precedência): {paths}"
+        )
+
+    return normalized
 
 
 def correlate_pod_placements(
@@ -109,10 +178,11 @@ def _selector_matches(selector: dict[str, str], labels: dict[str, str]) -> bool:
 
 def filter_canonical_workloads(workloads: list[Workload]) -> list[Workload]:
     """
-    Remove recursos intermediários e Jobs filhos de CronJob.
+    Remove recursos intermediários produzidos por controllers canônicos.
 
     ReplicaSet nunca é workload canônico.
     Job com parent_cronjob é representado pelo CronJob pai.
+    ReplicationController de DeploymentConfig é representado pelo DeploymentConfig.
     """
     canonical_kinds = {
         "Deployment",
@@ -130,6 +200,12 @@ def filter_canonical_workloads(workloads: list[Workload]) -> list[Workload]:
         if wl.kind not in canonical_kinds:
             continue
         if wl.kind == "Job" and wl.parent_cronjob:
+            continue
+        if wl.kind == "ReplicationController" and any(
+            owner.kind == "DeploymentConfig"
+            and owner.controller is not False
+            for owner in wl.owner_references
+        ):
             continue
         filtered.append(wl)
     return filtered

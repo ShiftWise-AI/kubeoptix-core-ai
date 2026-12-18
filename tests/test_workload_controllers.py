@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -155,3 +156,297 @@ def test_loader_discovers_multiple_workload_kinds(multi_workload_tree: Path) -> 
     statefulset = next(w for w in bundle.workloads if w.kind == "StatefulSet")
     assert statefulset.name == "redis-cluster"
     assert statefulset.replicas_desired == 3
+
+
+@pytest.mark.parametrize(
+    ("kind", "spec", "status", "expected"),
+    [
+        (
+            "Deployment",
+            "replicas: 4",
+            "replicas: 3\n  readyReplicas: 2\n  availableReplicas: 1",
+            (4, 3, 2, 1),
+        ),
+        (
+            "StatefulSet",
+            "replicas: 4",
+            "currentReplicas: 3\n  readyReplicas: 2\n  availableReplicas: 1",
+            (4, 3, 2, 1),
+        ),
+        (
+            "DaemonSet",
+            "",
+            "desiredNumberScheduled: 4\n  currentNumberScheduled: 3\n  numberReady: 2\n  numberAvailable: 1",
+            (4, 3, 2, 1),
+        ),
+        (
+            "Job",
+            "completions: 4",
+            "active: 3\n  ready: 2\n  succeeded: 1",
+            (4, 3, 2, 1),
+        ),
+        (
+            "CronJob",
+            'schedule: "0 1 * * *"',
+            "active:\n  - name: active-1\n  - name: active-2",
+            (None, 2, None, None),
+        ),
+    ],
+)
+def test_replica_status_fields_are_preserved_by_kind(
+    tmp_path: Path,
+    kind: str,
+    spec: str,
+    status: str,
+    expected: tuple[int | None, int | None, int | None, int | None],
+) -> None:
+    if kind == "CronJob":
+        template = """jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: worker
+            image: worker:latest"""
+    else:
+        template = """template:
+    spec:
+      containers:
+      - name: worker
+        image: worker:latest"""
+    spec_block = "\n".join(part for part in (spec, template) if part)
+    document = (
+        f"apiVersion: batch/v1\nkind: {kind}\nmetadata:\n  name: worker\n"
+        f"spec:\n{_indent(spec_block, 2)}\nstatus:\n  {status}\n"
+    )
+    path = tmp_path / f"{kind}.yaml"
+    path.write_text(document, encoding="utf-8")
+
+    workload = parse_workload_controller(path)
+
+    assert (
+        workload.replicas_desired,
+        workload.replicas_current,
+        workload.replicas_ready,
+        workload.replicas_available,
+    ) == expected
+
+
+def test_loader_prefers_resources_and_reports_conflicting_provenance(
+    tmp_path: Path,
+) -> None:
+    ns_root = tmp_path / EXAMPLE_NAMESPACE
+    apps_dir = ns_root / "apps" / "web" / "deployments"
+    resources_dir = ns_root / "resources" / "deployments.apps"
+    apps_dir.mkdir(parents=True)
+    resources_dir.mkdir(parents=True)
+    apps_path = apps_dir / "web.yaml"
+    resources_path = resources_dir / "web.yaml"
+    apps_path.write_text(
+        STATEFULSET_YAML.replace("StatefulSet", "Deployment").replace(
+            "redis-cluster", "web"
+        ),
+        encoding="utf-8",
+    )
+    resources_path.write_text(
+        apps_path.read_text(encoding="utf-8").replace("replicas: 3", "replicas: 2"),
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(
+        AnalyzerConfig(workloads_base=tmp_path)
+    ).load_namespace(EXAMPLE_NAMESPACE)
+
+    assert bundle.workload_count == 1
+    workload = bundle.workloads[0]
+    assert workload.source.file_path == str(resources_path)
+    assert workload.replicas_desired == 2
+    assert {source.file_path for source in workload.provenance} == {
+        str(apps_path),
+        str(resources_path),
+    }
+    assert all(source.checksum for source in workload.provenance)
+    assert any("conflitante" in error for error in bundle.parse_errors)
+    assert str(apps_path) in bundle.skipped_files
+
+
+def test_loader_resolves_replicaset_owner_chain_without_duplicate_pods(
+    tmp_path: Path,
+) -> None:
+    ns_root = tmp_path / EXAMPLE_NAMESPACE
+    deployment_dir = ns_root / "resources" / "deployments.apps"
+    replicaset_dir = ns_root / "resources" / "replicasets.apps"
+    pods_dir = ns_root / "resources" / "pods"
+    deployment_dir.mkdir(parents=True)
+    replicaset_dir.mkdir(parents=True)
+    pods_dir.mkdir(parents=True)
+    (deployment_dir / "web.yaml").write_text(
+        dedent(
+            """\
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web
+              namespace: example-ns-prd
+            spec:
+              replicas: 1
+              template:
+                spec:
+                  containers:
+                  - name: web
+                    image: web:latest
+            """
+        ),
+        encoding="utf-8",
+    )
+    (replicaset_dir / "generated-rs.yaml").write_text(
+        dedent(
+            """\
+            apiVersion: apps/v1
+            kind: ReplicaSet
+            metadata:
+              name: generated-rs
+              namespace: example-ns-prd
+              ownerReferences:
+              - apiVersion: apps/v1
+                kind: Deployment
+                name: web
+                uid: deployment-uid
+                controller: true
+            spec:
+              template:
+                spec:
+                  containers:
+                  - name: web
+                    image: web:latest
+            """
+        ),
+        encoding="utf-8",
+    )
+    pod = dedent(
+        """\
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: web-abc
+          namespace: example-ns-prd
+          uid: pod-uid
+          ownerReferences:
+          - apiVersion: apps/v1
+            kind: ReplicaSet
+            name: generated-rs
+            uid: replicaset-uid
+            controller: true
+        spec:
+          nodeName: worker-1
+          containers:
+          - name: web
+            image: web:latest
+        """
+    )
+    (pods_dir / "first.yaml").write_text(pod, encoding="utf-8")
+    (pods_dir / "duplicate.yaml").write_text(pod, encoding="utf-8")
+
+    bundle = WorkloadLoader(
+        AnalyzerConfig(workloads_base=tmp_path)
+    ).load_namespace(EXAMPLE_NAMESPACE)
+
+    assert [workload.name for workload in bundle.workloads] == ["web"]
+    placement = bundle.workloads[0].placements[0]
+    assert len(bundle.workloads[0].placements) == 1
+    assert [(owner.kind, owner.name) for owner in placement.owner_chain] == [
+        ("ReplicaSet", "generated-rs"),
+        ("Deployment", "web"),
+    ]
+    assert placement.owner_chain[0].uid == "replicaset-uid"
+    assert placement.owner_chain[1].uid == "deployment-uid"
+
+
+def test_loader_collapses_replication_controller_child_into_deploymentconfig(
+    tmp_path: Path,
+) -> None:
+    ns_root = tmp_path / EXAMPLE_NAMESPACE
+    dc_dir = ns_root / "resources" / "deploymentconfigs.apps.openshift.io"
+    rc_dir = ns_root / "resources" / "replicationcontrollers"
+    pods_dir = ns_root / "resources" / "pods"
+    dc_dir.mkdir(parents=True)
+    rc_dir.mkdir(parents=True)
+    pods_dir.mkdir(parents=True)
+    template = dedent(
+        """\
+        spec:
+          template:
+            spec:
+              containers:
+              - name: web
+                image: web:latest
+        """
+    )
+    (dc_dir / "web.yaml").write_text(
+        f"apiVersion: apps.openshift.io/v1\nkind: DeploymentConfig\n"
+        f"metadata:\n  name: web\n  namespace: {EXAMPLE_NAMESPACE}\n"
+        f"{template}",
+        encoding="utf-8",
+    )
+    (rc_dir / "web-1.yaml").write_text(
+        dedent(
+            f"""\
+            apiVersion: v1
+            kind: ReplicationController
+            metadata:
+              name: web-1
+              namespace: {EXAMPLE_NAMESPACE}
+              ownerReferences:
+              - apiVersion: apps.openshift.io/v1
+                kind: DeploymentConfig
+                name: web
+                controller: true
+            spec:
+              replicas: 1
+              template:
+                spec:
+                  containers:
+                  - name: web
+                    image: web:latest
+            """
+        ),
+        encoding="utf-8",
+    )
+    (pods_dir / "web-pod.yaml").write_text(
+        dedent(
+            f"""\
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: web-abc
+              namespace: {EXAMPLE_NAMESPACE}
+              ownerReferences:
+              - apiVersion: v1
+                kind: ReplicationController
+                name: web-1
+                controller: true
+            spec:
+              containers:
+              - name: web
+                image: web:latest
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(
+        AnalyzerConfig(workloads_base=tmp_path)
+    ).load_namespace(EXAMPLE_NAMESPACE)
+
+    assert [(workload.kind, workload.name) for workload in bundle.workloads] == [
+        ("DeploymentConfig", "web")
+    ]
+    assert [(owner.kind, owner.name) for owner in bundle.workloads[0].placements[0].owner_chain] == [
+        ("ReplicationController", "web-1"),
+        ("DeploymentConfig", "web"),
+    ]
+
+
+def _indent(value: str, spaces: int) -> str:
+    prefix = " " * spaces
+    return "\n".join(prefix + line for line in value.splitlines())

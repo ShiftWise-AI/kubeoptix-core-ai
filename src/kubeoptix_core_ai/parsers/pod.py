@@ -7,6 +7,7 @@ from pathlib import Path
 from kubeoptix_core_ai.errors import ParseError
 from kubeoptix_core_ai.normalize.ownership import (
     infer_deployment_from_replicaset_name,
+    parse_owner_references,
     resolve_workload_from_owner,
 )
 from kubeoptix_core_ai.models.source import source_from_document
@@ -63,5 +64,8 @@ def parse_pod(file_path: Path) -> PodPlacement:
         namespace=namespace,
         node_name=node_name,
         qos_class=qos_class,
+        uid=str(metadata["uid"]) if metadata.get("uid") is not None else None,
+        owner_references=parse_owner_references(metadata),
+        provenance=(source,),
         source=source,
     )
