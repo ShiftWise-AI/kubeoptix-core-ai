@@ -76,6 +76,11 @@ class NamespacePaths:
     packagemanifest_files: tuple[Path, ...] = ()
     event_files: tuple[Path, ...] = ()
     pod_log_files: tuple[Path, ...] = ()
+    rbac_role_files: tuple[Path, ...] = ()
+    role_binding_files: tuple[Path, ...] = ()
+    service_account_files: tuple[Path, ...] = ()
+    security_context_constraints_files: tuple[Path, ...] = ()
+    network_policy_files: tuple[Path, ...] = ()
     workload_candidates: tuple[Path, ...] = ()
 
     @property
@@ -112,6 +117,11 @@ class NamespacePaths:
             + len(self.packagemanifest_files)
             + len(self.event_files)
             + len(self.pod_log_files)
+            + len(self.rbac_role_files)
+            + len(self.role_binding_files)
+            + len(self.service_account_files)
+            + len(self.security_context_constraints_files)
+            + len(self.network_policy_files)
         )
 
 
@@ -310,6 +320,52 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
     )
 
     event_files = _collect_event_files(namespace_root)
+    rbac_role_files = merge_file_lists(
+        _collect_resource_yaml_files(
+            namespace_root, "roles.rbac.authorization.k8s.io", "roles"
+        ),
+        _collect_resource_yaml_files(
+            namespace_root, "clusterroles.rbac.authorization.k8s.io", "clusterroles"
+        ),
+        apps_tree.get("rbac_role", ()),
+    )
+    role_binding_files = merge_file_lists(
+        _collect_resource_yaml_files(
+            namespace_root, "rolebindings.rbac.authorization.k8s.io", "rolebindings"
+        ),
+        _collect_resource_yaml_files(
+            namespace_root,
+            "clusterrolebindings.rbac.authorization.k8s.io",
+            "clusterrolebindings",
+        ),
+        apps_tree.get("role_binding", ()),
+    )
+    service_account_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(namespace_root, "serviceaccounts"),
+            apps_tree.get("service_account", ()),
+        )
+    )
+    security_context_constraints_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(
+                namespace_root,
+                "securitycontextconstraints.security.openshift.io",
+                "securitycontextconstraints",
+            ),
+            apps_tree.get("scc", ()),
+        )
+    )
+    network_policy_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(
+                namespace_root,
+                "networkpolicies.networking.k8s.io",
+                "networkpolicies",
+            ),
+            apps_tree.get("network_policy", ()),
+        )
+    )
 
     return NamespacePaths(
         namespace=namespace,
@@ -340,6 +396,11 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         packagemanifest_files=packagemanifest_files,
         event_files=event_files,
         pod_log_files=pod_log_files,
+        rbac_role_files=rbac_role_files,
+        role_binding_files=role_binding_files,
+        service_account_files=service_account_files,
+        security_context_constraints_files=security_context_constraints_files,
+        network_policy_files=network_policy_files,
     )
 
 

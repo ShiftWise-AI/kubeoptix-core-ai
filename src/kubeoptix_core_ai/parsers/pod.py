@@ -114,6 +114,8 @@ def parse_pod(file_path: Path) -> PodPlacement:
     phase = status.get("phase")
     if phase is not None:
         phase = str(phase)
+    labels = metadata.get("labels") or {}
+    annotations = metadata.get("annotations") or {}
 
     return PodPlacement(
         pod_name=pod_name,
@@ -124,6 +126,21 @@ def parse_pod(file_path: Path) -> PodPlacement:
         phase=phase,
         ready=_pod_ready(status),
         uid=str(metadata["uid"]) if metadata.get("uid") is not None else None,
+        service_account_name=(
+            str(spec["serviceAccountName"])
+            if spec.get("serviceAccountName") is not None
+            else None
+        ),
+        effective_scc=(
+            str(annotations["openshift.io/scc"])
+            if isinstance(annotations, dict) and annotations.get("openshift.io/scc")
+            else None
+        ),
+        pod_labels=(
+            {str(key): str(value) for key, value in labels.items()}
+            if isinstance(labels, dict)
+            else {}
+        ),
         container_statuses=_container_statuses(status),
         owner_references=parse_owner_references(metadata),
         provenance=(source,),
