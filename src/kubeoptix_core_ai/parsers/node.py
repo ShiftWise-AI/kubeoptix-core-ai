@@ -19,6 +19,25 @@ _ROLE_LABELS: tuple[tuple[str, str], ...] = (
     ("node-role.kubernetes.io/infra", "infra"),
 )
 
+_TOPOLOGY_LABELS: dict[str, tuple[str, ...]] = {
+    "pool": ("pool", "node-pool", "node.kubernetes.io/pool", "type"),
+    "zone": (
+        "topology.kubernetes.io/zone",
+        "failure-domain.beta.kubernetes.io/zone",
+        "zone",
+    ),
+    "region": (
+        "topology.kubernetes.io/region",
+        "failure-domain.beta.kubernetes.io/region",
+        "region",
+    ),
+    "datacenter": (
+        "datacenter",
+        "topology.kubernetes.io/datacenter",
+        "failure-domain.beta.kubernetes.io/datacenter",
+    ),
+}
+
 
 def _infer_role(labels: dict[str, str]) -> str | None:
     if labels.get("type"):
@@ -26,6 +45,17 @@ def _infer_role(labels: dict[str, str]) -> str | None:
     for label, role in _ROLE_LABELS:
         if label in labels:
             return role
+    return None
+
+
+def _normalized_topology_label(
+    labels: dict[str, str],
+    topology: str,
+) -> str | None:
+    for label in _TOPOLOGY_LABELS[topology]:
+        value = labels.get(label)
+        if value is not None and value.strip():
+            return value.strip()
     return None
 
 
@@ -114,7 +144,10 @@ def parse_node(file_path: Path) -> WorkNode:
     return WorkNode(
         name=name,
         labels=labels,
-        datacenter=labels.get("datacenter"),
+        pool=_normalized_topology_label(labels, "pool"),
+        zone=_normalized_topology_label(labels, "zone"),
+        region=_normalized_topology_label(labels, "region"),
+        datacenter=_normalized_topology_label(labels, "datacenter"),
         role=_infer_role(labels),
         env=labels.get("env"),
         architecture=labels.get("kubernetes.io/arch"),

@@ -14,6 +14,10 @@
   including handlers, paths, ports, timing, thresholds, Event correlation,
   desired/current/ready replicas, Pod readiness, container runtime state, and
   PodDisruptionBudget disruption margins. (#65)
+- Workload-to-node scheduling correlation for `nodeSelector`, required node
+  affinity, topology spread constraints, tolerations, compatible node pools,
+  normalized pool/zone/region/datacenter metadata, per-pod capacity checks,
+  Pending risk, and observed concentration by node or datacenter. (#66)
 
 ### Fixed
 
@@ -33,3 +37,7 @@
   Missing PDBs and single-replica workloads now include explicit limitations,
   while PDB/HPA/topology/rollout combinations and service criticality condition
   severity without asserting observed downtime. (#65)
+- Scheduling correlation now preserves unknown labels instead of treating them
+  as incompatibilities, limits placement findings to observed Pods, does not
+  infer a taint without toleration as a Pending cause, and keeps reserved
+  capacity requests separate from actual runtime consumption. (#66)

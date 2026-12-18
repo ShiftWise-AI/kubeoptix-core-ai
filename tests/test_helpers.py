@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from kubeoptix_core_ai.analysis.helpers import (
     aggregate_runtime_usage,
+    compatible_nodes_for_workload,
     derive_scheduling_pool_selector,
     node_role_label,
 )
@@ -58,3 +59,130 @@ def test_aggregate_runtime_usage_empty() -> None:
     cpu, mem = aggregate_runtime_usage(())
     assert cpu is None
     assert mem is None
+
+
+def test_missing_selector_label_does_not_make_node_incompatible() -> None:
+    node = WorkNode(
+        name="worker",
+        labels={"env": "prd"},
+        source=DataSourceRef(
+            file_path="/tmp/node.yaml",
+            resource_kind="Node",
+            resource_name="worker",
+        ),
+    )
+    workload = _workload("api", {"env": "prd", "pool": "apps"})
+
+    assert compatible_nodes_for_workload((node,), workload) == (node,)
+
+
+def test_explicit_selector_mismatch_excludes_node() -> None:
+    node = WorkNode(
+        name="worker",
+        labels={"pool": "infra"},
+        source=DataSourceRef(
+            file_path="/tmp/node.yaml",
+            resource_kind="Node",
+            resource_name="worker",
+        ),
+    )
+    workload = _workload("api", {"pool": "apps"})
+
+    assert compatible_nodes_for_workload((node,), workload) == ()
+
+
+def test_required_node_affinity_uses_explicit_label_evidence() -> None:
+    app = WorkNode(
+        name="app",
+        labels={"topology.kubernetes.io/zone": "az-1"},
+        source=DataSourceRef(
+            file_path="/tmp/app.yaml",
+            resource_kind="Node",
+            resource_name="app",
+        ),
+    )
+    infra = WorkNode(
+        name="infra",
+        labels={"topology.kubernetes.io/zone": "az-3"},
+        source=DataSourceRef(
+            file_path="/tmp/infra.yaml",
+            resource_kind="Node",
+            resource_name="infra",
+        ),
+    )
+    unknown = WorkNode(
+        name="unknown",
+        labels={},
+        source=DataSourceRef(
+            file_path="/tmp/unknown.yaml",
+            resource_kind="Node",
+            resource_name="unknown",
+        ),
+    )
+    workload = _workload("api", {}).model_copy(
+        update={
+            "affinity": {
+                "nodeAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": {
+                        "nodeSelectorTerms": [
+                            {
+                                "matchExpressions": [
+                                    {
+                                        "key": "topology.kubernetes.io/zone",
+                                        "operator": "In",
+                                        "values": ["az-1", "az-2"],
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    )
+
+    assert compatible_nodes_for_workload((app, infra, unknown), workload) == (
+        app,
+        unknown,
+    )
+
+
+def test_taint_without_toleration_is_not_inferred_as_incompatibility() -> None:
+    node = WorkNode(
+        name="tainted",
+        labels={"pool": "apps"},
+        taints=({"key": "dedicated", "value": "batch", "effect": "NoSchedule"},),
+        source=DataSourceRef(
+            file_path="/tmp/node.yaml",
+            resource_kind="Node",
+            resource_name="tainted",
+        ),
+    )
+    workload = _workload("api", {"pool": "apps"})
+
+    assert compatible_nodes_for_workload((node,), workload) == (node,)
+
+
+def test_empty_required_node_affinity_has_no_candidates() -> None:
+    node = WorkNode(
+        name="worker",
+        labels={},
+        source=DataSourceRef(
+            file_path="/tmp/node.yaml",
+            resource_kind="Node",
+            resource_name="worker",
+        ),
+    )
+    workload = _workload("api", {}).model_copy(
+        update={
+            "affinity": {
+                "nodeAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": {
+                        "nodeSelectorTerms": []
+                    }
+                }
+            }
+        }
+    )
+
+    assert compatible_nodes_for_workload((node,), workload) == ()

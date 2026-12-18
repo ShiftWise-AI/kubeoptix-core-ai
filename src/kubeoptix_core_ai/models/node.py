@@ -22,6 +22,9 @@ class WorkNode(BaseModel):
 
     name: str
     labels: dict[str, str] = Field(default_factory=dict)
+    pool: str | None = None
+    zone: str | None = None
+    region: str | None = None
     datacenter: str | None = None
     role: str | None = None
     env: str | None = None
