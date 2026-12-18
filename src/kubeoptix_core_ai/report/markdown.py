@@ -474,12 +474,35 @@ def _probe_summary(workload: Workload) -> str:
     parts: list[str] = []
     for c in workload.containers:
         probes: list[str] = []
-        if c.readiness_probe:
-            probes.append("readiness")
-        if c.liveness_probe:
-            probes.append("liveness")
-        if c.startup_probe:
-            probes.append("startup")
+        for label, probe in (
+            ("readiness", c.readiness_probe),
+            ("liveness", c.liveness_probe),
+            ("startup", c.startup_probe),
+        ):
+            if probe is None:
+                continue
+            details: list[str] = []
+            if probe.handler_type:
+                details.append(probe.handler_type)
+            if probe.path is not None:
+                details.append(f"path={probe.path}")
+            if probe.port is not None:
+                details.append(f"port={probe.port}")
+            if probe.initial_delay_seconds is not None:
+                details.append(f"initialDelay={probe.initial_delay_seconds}s")
+            if probe.period_seconds is not None:
+                details.append(f"period={probe.period_seconds}s")
+            if probe.timeout_seconds is not None:
+                details.append(f"timeout={probe.timeout_seconds}s")
+            if probe.success_threshold is not None:
+                details.append(f"successThreshold={probe.success_threshold}")
+            if probe.failure_threshold is not None:
+                details.append(f"failureThreshold={probe.failure_threshold}")
+            if probe.termination_grace_period_seconds is not None:
+                details.append(
+                    f"terminationGracePeriod={probe.termination_grace_period_seconds}s"
+                )
+            probes.append(f"{label} ({', '.join(details)})" if details else label)
         if probes:
             parts.append(f"{c.name}: {', '.join(probes)}")
     return "; ".join(parts) if parts else "Nenhuma"
@@ -550,6 +573,10 @@ def _pdb_summary(workload: Workload) -> str:
         parts.append(f"minAvailable={workload.pdb.min_available}")
     if workload.pdb.max_unavailable is not None:
         parts.append(f"maxUnavailable={workload.pdb.max_unavailable}")
+    if workload.pdb.disruptions_allowed is not None:
+        parts.append(f"disruptionsAllowed={workload.pdb.disruptions_allowed}")
+    if workload.pdb.current_healthy is not None:
+        parts.append(f"currentHealthy={workload.pdb.current_healthy}")
     return ", ".join(parts)
 
 

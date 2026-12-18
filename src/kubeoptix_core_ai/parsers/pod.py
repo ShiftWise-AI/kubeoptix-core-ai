@@ -77,6 +77,19 @@ def _container_statuses(status: dict) -> tuple[ContainerRuntimeStatus, ...]:
     return tuple(result)
 
 
+def _pod_ready(status: dict) -> bool | None:
+    for condition in status.get("conditions") or []:
+        if not isinstance(condition, dict) or condition.get("type") != "Ready":
+            continue
+        value = str(condition.get("status", "")).lower()
+        if value == "true":
+            return True
+        if value == "false":
+            return False
+        return None
+    return None
+
+
 def parse_pod(file_path: Path) -> PodPlacement:
     """Interpreta um arquivo YAML de Pod."""
     document = load_yaml_file(file_path)
@@ -98,6 +111,9 @@ def parse_pod(file_path: Path) -> PodPlacement:
     qos_class = status.get("qosClass")
     if qos_class is not None:
         qos_class = str(qos_class)
+    phase = status.get("phase")
+    if phase is not None:
+        phase = str(phase)
 
     return PodPlacement(
         pod_name=pod_name,
@@ -105,6 +121,8 @@ def parse_pod(file_path: Path) -> PodPlacement:
         namespace=namespace,
         node_name=node_name,
         qos_class=qos_class,
+        phase=phase,
+        ready=_pod_ready(status),
         uid=str(metadata["uid"]) if metadata.get("uid") is not None else None,
         container_statuses=_container_statuses(status),
         owner_references=parse_owner_references(metadata),

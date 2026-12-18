@@ -8,6 +8,15 @@ from kubeoptix_core_ai.models.workload import ContainerSpec, ProbeSpec
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
 
 
+def _optional_int(value: object) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def field_ref(
     source: DataSourceRef,
     field_path: str,
@@ -46,6 +55,14 @@ def parse_probe(
         handler_type=handler_type,
         path=path,
         port=port,
+        initial_delay_seconds=_optional_int(probe_data.get("initialDelaySeconds")),
+        period_seconds=_optional_int(probe_data.get("periodSeconds")),
+        timeout_seconds=_optional_int(probe_data.get("timeoutSeconds")),
+        success_threshold=_optional_int(probe_data.get("successThreshold")),
+        failure_threshold=_optional_int(probe_data.get("failureThreshold")),
+        termination_grace_period_seconds=_optional_int(
+            probe_data.get("terminationGracePeriodSeconds")
+        ),
         source=field_ref(source, base_path, None),
     )
 

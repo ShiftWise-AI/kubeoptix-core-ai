@@ -33,6 +33,12 @@ class ProbeSpec(BaseModel):
     handler_type: str | None = None  # httpGet | tcpSocket | exec
     path: str | None = None
     port: int | str | None = None
+    initial_delay_seconds: int | None = None
+    period_seconds: int | None = None
+    timeout_seconds: int | None = None
+    success_threshold: int | None = None
+    failure_threshold: int | None = None
+    termination_grace_period_seconds: int | None = None
     source: FieldRef
 
 
@@ -96,6 +102,11 @@ class PDBSpec(BaseModel):
     name: str
     min_available: str | int | None = None
     max_unavailable: str | int | None = None
+    disruptions_allowed: int | None = None
+    current_healthy: int | None = None
+    desired_healthy: int | None = None
+    expected_pods: int | None = None
+    disrupted_pods: int | None = None
     selector: dict[str, str] = Field(default_factory=dict)
     source: DataSourceRef
 
@@ -131,6 +142,8 @@ class PodPlacement(BaseModel):
     namespace: str
     node_name: str | None = None
     qos_class: str | None = None
+    phase: str | None = None
+    ready: bool | None = None
     uid: str | None = None
     container_statuses: tuple[ContainerRuntimeStatus, ...] = ()
     owner_references: tuple[OwnerReference, ...] = ()
