@@ -6,7 +6,7 @@ comparações de right-sizing dentro do mesmo grupo.
 
 K-Means (scikit-learn):
 - inicialização determinística para manter resposta estável entre execuções;
-- k escolhido automaticamente entre 2 e min(4, n-1);
+- k escolhido automaticamente entre 2 e min(4, amostras, perfis distintos);
 - sem depender de RNG aleatório para definir centroides iniciais.
 
 Não substitui labels ou nomes de aplicação — apenas agrupa por números.
@@ -24,10 +24,15 @@ from kubeoptix_core_ai.ml.findings_builder import MLFindingBuilder
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 
 
-def _choose_k(workload_count: int) -> int | None:
-    if workload_count < 3:
+def _choose_k(workload_count: int, distinct_profile_count: int) -> int | None:
+    if workload_count < 3 or distinct_profile_count < 2:
         return None
-    return min(4, max(2, workload_count // 2))
+    return min(
+        4,
+        max(2, workload_count // 2),
+        workload_count,
+        distinct_profile_count,
+    )
 
 
 def _deterministic_kmeans_init(data: np.ndarray, n_clusters: int) -> np.ndarray:
@@ -36,14 +41,14 @@ def _deterministic_kmeans_init(data: np.ndarray, n_clusters: int) -> np.ndarray:
     O ``KMeans`` padrão usa ``k-means++`` e pode convergir para diferentes
     partições equivalentes para o mesmo conjunto de dados, dependendo do estado
     aleatório do processo. Para manter a análise estável, partimos de centroides
-    extraídos em posições espaçadas da ordenação canônica das features.
+    distintos extraídos em posições espaçadas da ordenação canônica dos perfis.
     """
-    if len(data) < n_clusters:
+    distinct_profiles = np.unique(data, axis=0)
+    if len(distinct_profiles) < n_clusters:
         raise ValueError("Dados insuficientes para inicializar KMeans determinístico")
 
-    order = np.lexsort(tuple(data[:, idx] for idx in range(data.shape[1] - 1, -1, -1)))
-    indices = np.linspace(0, len(order) - 1, n_clusters, dtype=int)
-    return data[order[indices]]
+    indices = np.linspace(0, len(distinct_profiles) - 1, n_clusters, dtype=int)
+    return distinct_profiles[indices]
 
 
 def analyze_clustering(
@@ -56,13 +61,14 @@ def analyze_clustering(
     if n < config.min_workloads_cluster:
         return
 
-    k = _choose_k(n)
-    if k is None or k >= n:
-        return
-
     imputed = impute_nan_with_column_median(features.matrix)
     scaler = StandardScaler()
     scaled = scaler.fit_transform(imputed)
+
+    distinct_profile_count = len(np.unique(scaled, axis=0))
+    k = _choose_k(n, distinct_profile_count)
+    if k is None or k >= n:
+        return
 
     model = KMeans(
         n_clusters=k,
@@ -72,6 +78,9 @@ def analyze_clustering(
         algorithm="lloyd",
     )
     labels = model.fit_predict(scaled)
+
+    if len(np.unique(labels)) != k:
+        return
 
     clusters: dict[int, list[str]] = {}
     for workload, label in zip(features.workload_names, labels, strict=True):
