@@ -72,6 +72,7 @@ class NamespacePaths:
     packagemanifest_files: tuple[Path, ...] = ()
     event_files: tuple[Path, ...] = ()
     pod_log_files: tuple[Path, ...] = ()
+    workload_candidates: tuple[Path, ...] = ()
 
     @property
     def deployment_files(self) -> tuple[Path, ...]:
@@ -86,7 +87,7 @@ class NamespacePaths:
     def processable_file_count(self) -> int:
         """Quantidade de arquivos que o loader de workloads itera."""
         return (
-            len(self.workload_files)
+            len(self.workload_candidates or self.workload_files)
             + len(self.pod_files)
             + len(self.pod_metrics_files)
             + len(self.hpa_files)
@@ -130,18 +131,8 @@ def _collect_named_yaml_files(
 
 
 def _collect_workload_files(namespace_root: Path) -> tuple[Path, ...]:
-    """Coleta controllers de workload; `resources/` tem precedência sobre `apps/`."""
-    by_stem: dict[str, Path] = {}
-    order: list[str] = []
-
-    def _register(path: Path) -> None:
-        if path.stem not in by_stem:
-            order.append(path.stem)
-            by_stem[path.stem] = path
-            return
-        existing = by_stem[path.stem]
-        if "/resources/" in str(path) and "/resources/" not in str(existing):
-            by_stem[path.stem] = path
+    """Coleta todos os controllers; precedência é resolvida após o parse."""
+    paths: list[Path] = []
 
     for subdir in WORKLOAD_APP_SUBDIRS:
         apps_dir = namespace_root / "apps"
@@ -151,8 +142,7 @@ def _collect_workload_files(namespace_root: Path) -> tuple[Path, ...]:
                     continue
                 target = app_dir / subdir
                 if target.is_dir():
-                    for path in sorted(target.glob("*.yaml")):
-                        _register(path)
+                    paths.extend(sorted(target.glob("*.yaml")))
 
     for resource_dir in WORKLOAD_RESOURCE_DIRS:
         if resource_dir in (
@@ -165,10 +155,9 @@ def _collect_workload_files(namespace_root: Path) -> tuple[Path, ...]:
             continue
         res_path = namespace_root / "resources" / resource_dir
         if res_path.is_dir():
-            for path in sorted(res_path.glob("*.yaml")):
-                _register(path)
+            paths.extend(sorted(res_path.glob("*.yaml")))
 
-    return tuple(by_stem[stem] for stem in order)
+    return tuple(paths)
 
 
 def _collect_autoscaler_files(
@@ -202,12 +191,11 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
     namespace = namespace_root.name
     apps_tree = discover_apps_tree(namespace_root)
 
-    workload_files = dedupe_yaml_by_stem(
-        merge_file_lists(
-            _collect_workload_files(namespace_root),
-            apps_tree.get("workload", ()),
-        )
+    workload_candidates = merge_file_lists(
+        _collect_workload_files(namespace_root),
+        apps_tree.get("workload", ()),
     )
+    workload_files = dedupe_yaml_by_stem(workload_candidates)
 
     pod_files = dedupe_yaml_by_stem(
         merge_file_lists(
@@ -300,6 +288,7 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         namespace=namespace,
         root=namespace_root,
         workload_files=workload_files,
+        workload_candidates=workload_candidates,
         pod_files=pod_files,
         pod_metrics_files=pod_metrics_files,
         hpa_files=hpa_files,

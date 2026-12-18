@@ -7,6 +7,7 @@ from pathlib import Path
 from kubeoptix_core_ai.errors import ParseError
 from kubeoptix_core_ai.models.source import source_from_document
 from kubeoptix_core_ai.models.workload import Workload
+from kubeoptix_core_ai.normalize.ownership import parse_owner_references
 from kubeoptix_core_ai.parsers.base import load_yaml_file
 from kubeoptix_core_ai.parsers.workload_common import (
     extract_resource_refs,
@@ -41,9 +42,14 @@ def _template_paths(kind: str) -> tuple[str, str]:
     return "spec", "spec.template.spec"
 
 
-def _replica_status_fields(kind: str, spec: dict, status: dict) -> tuple[int | None, int | None, int | None]:
-    """Extrai réplicas desejadas, prontas e disponíveis conforme o tipo."""
+def _replica_status_fields(
+    kind: str,
+    spec: dict,
+    status: dict,
+) -> tuple[int | None, int | None, int | None, int | None]:
+    """Extrai réplicas desejadas, atuais, prontas e disponíveis por tipo."""
     desired: int | None = None
+    current: int | None = None
     ready: int | None = None
     available: int | None = None
 
@@ -51,6 +57,15 @@ def _replica_status_fields(kind: str, spec: dict, status: dict) -> tuple[int | N
         raw = spec.get("replicas")
         if raw is not None:
             desired = int(raw)
+        raw_current = (
+            status.get("currentReplicas")
+            if kind == "StatefulSet"
+            else status.get("replicas")
+        )
+        if raw_current is None and kind == "StatefulSet":
+            raw_current = status.get("replicas")
+        if raw_current is not None:
+            current = int(raw_current)
         raw_ready = status.get("readyReplicas")
         if raw_ready is not None:
             ready = int(raw_ready)
@@ -61,6 +76,9 @@ def _replica_status_fields(kind: str, spec: dict, status: dict) -> tuple[int | N
         raw = status.get("desiredNumberScheduled")
         if raw is not None:
             desired = int(raw)
+        raw_current = status.get("currentNumberScheduled")
+        if raw_current is not None:
+            current = int(raw_current)
         raw_ready = status.get("numberReady")
         if raw_ready is not None:
             ready = int(raw_ready)
@@ -73,16 +91,28 @@ def _replica_status_fields(kind: str, spec: dict, status: dict) -> tuple[int | N
             desired = int(completions)
         elif spec.get("parallelism") is not None:
             desired = int(spec["parallelism"])
+        raw_current = status.get("active")
+        if raw_current is not None:
+            current = int(raw_current)
+        raw_ready = status.get("ready")
+        if raw_ready is None:
+            raw_ready = status.get("succeeded")
+        if raw_ready is not None:
+            ready = int(raw_ready)
         succeeded = status.get("succeeded")
         if succeeded is not None:
-            ready = int(succeeded)
+            available = int(succeeded)
     elif kind == "CronJob":
-        # CronJob não tem réplicas — schedule é o campo relevante
-        pass
+        active = status.get("active")
+        if isinstance(active, list):
+            current = len(active)
     elif kind == "ReplicaSet":
         raw = spec.get("replicas")
         if raw is not None:
             desired = int(raw)
+        raw_current = status.get("replicas")
+        if raw_current is not None:
+            current = int(raw_current)
         raw_ready = status.get("readyReplicas")
         if raw_ready is not None:
             ready = int(raw_ready)
@@ -90,7 +120,7 @@ def _replica_status_fields(kind: str, spec: dict, status: dict) -> tuple[int | N
         if raw_avail is not None:
             available = int(raw_avail)
 
-    return desired, ready, available
+    return desired, current, ready, available
 
 
 def _update_strategy(kind: str, spec: dict) -> str | None:
@@ -208,9 +238,12 @@ def parse_workload_controller(
     tolerations = template_spec.get("tolerations")
     topology = template_spec.get("topologySpreadConstraints")
 
-    replicas_desired, replicas_ready, replicas_available = _replica_status_fields(
-        kind, spec, status
-    )
+    (
+        replicas_desired,
+        replicas_current,
+        replicas_ready,
+        replicas_available,
+    ) = _replica_status_fields(kind, spec, status)
 
     volumes = parse_volumes(template_spec, source, template_base)
     volume_mounts = parse_volume_mounts(containers_data, source, template_base)
@@ -237,6 +270,7 @@ def parse_workload_controller(
         app_group=group,
         kind=str(kind),
         replicas_desired=replicas_desired,
+        replicas_current=replicas_current,
         replicas_ready=replicas_ready,
         replicas_available=replicas_available,
         containers=containers,
@@ -254,5 +288,7 @@ def parse_workload_controller(
         update_strategy=_update_strategy(kind, spec),
         schedule=schedule,
         parent_cronjob=parent_cronjob,
+        owner_references=parse_owner_references(metadata),
+        provenance=(source,),
         source=source,
     )

@@ -17,6 +17,7 @@ from kubeoptix_core_ai.loaders.workload_correlation import (
     correlate_pod_placements,
     enrich_workloads_with_correlations,
     filter_canonical_workloads,
+    normalize_workload_documents,
 )
 from kubeoptix_core_ai.logging import get_logger
 from kubeoptix_core_ai.models.inventory import (
@@ -44,12 +45,14 @@ from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
     NamespaceWorkloadBundle,
+    OwnerReference,
     PDBSpec,
     PodPlacement,
     VPASpec,
     Workload,
 )
 from kubeoptix_core_ai.normalize.ownership import (
+    resolve_owner_chain,
     resolve_workload_from_owner,
     workload_name_from_pod,
 )
@@ -78,6 +81,7 @@ logger = get_logger("loaders.workload")
 _TRACKED_PATH_ATTRS = frozenset(
     {
         "workload_files",
+        "workload_candidates",
         "pod_files",
         "pod_metrics_files",
         "hpa_files",
@@ -166,6 +170,9 @@ class WorkloadLoader:
         raw_workloads = self._load_workload_controllers(
             paths, parse_errors, processed_files
         )
+        raw_workloads = normalize_workload_documents(
+            raw_workloads, parse_errors, skipped_files
+        )
         rs_index = build_replicaset_index(raw_workloads)
 
         hpas, vpas, pdbs = self._load_operational_resources(
@@ -174,7 +181,7 @@ class WorkloadLoader:
         hpa_by_target, vpa_by_target = correlate_autoscalers(hpas, vpas)
 
         placements, qos_by_workload = self._load_pods(
-            paths, rs_index, parse_errors, processed_files
+            paths, rs_index, parse_errors, skipped_files, processed_files
         )
         placements_by_workload = correlate_pod_placements(placements)
 
@@ -182,7 +189,25 @@ class WorkloadLoader:
             paths, placements, parse_errors, processed_files
         )
 
-        canonical = filter_canonical_workloads(raw_workloads)
+        canonical = []
+        for workload in filter_canonical_workloads(raw_workloads):
+            owner = _controller_owner(workload.owner_references)
+            canonical.append(
+                workload.model_copy(
+                    update={
+                        "owner_chain": (
+                            resolve_owner_chain(
+                                owner.kind,
+                                owner.name,
+                                rs_index,
+                                owner,
+                            )
+                            if owner is not None
+                            else ()
+                        )
+                    }
+                )
+            )
         pdb_by_workload = correlate_pdbs(pdbs, canonical)
 
         workloads = enrich_workloads_with_correlations(
@@ -296,7 +321,8 @@ class WorkloadLoader:
         processed_files: list[str],
     ) -> list[Workload]:
         workloads: list[Workload] = []
-        for workload_file in paths.workload_files:
+        workload_files = paths.workload_candidates or paths.workload_files
+        for workload_file in workload_files:
             app_group = _app_group_from_path(workload_file)
             try:
                 workload = parse_workload_controller(workload_file, app_group=app_group)
@@ -353,9 +379,10 @@ class WorkloadLoader:
         paths,
         rs_index,
         parse_errors: list[str],
+        skipped_files: list[str],
         processed_files: list[str],
     ) -> tuple[list[PodPlacement], dict[str, str]]:
-        placements: list[PodPlacement] = []
+        placements_by_identity: dict[tuple[str, str], PodPlacement] = {}
         qos_by_workload: dict[str, str] = {}
 
         for pod_file in paths.pod_files:
@@ -363,21 +390,80 @@ class WorkloadLoader:
                 placement = parse_pod(pod_file)
                 processed_files.append(str(pod_file))
 
-                workload_name = placement.workload_name
-                if workload_name is None:
-                    workload_name = _resolve_pod_workload_from_file(pod_file, rs_index)
+                workload_name = _resolve_pod_workload_from_placement(
+                    placement, rs_index
+                )
+                owner = _controller_owner(placement.owner_references)
+                owner_chain = (
+                    resolve_owner_chain(owner.kind, owner.name, rs_index, owner)
+                    if owner is not None
+                    else ()
+                )
 
                 if workload_name:
-                    placement = placement.model_copy(update={"workload_name": workload_name})
+                    placement = placement.model_copy(
+                        update={
+                            "workload_name": workload_name,
+                            "owner_chain": owner_chain,
+                        }
+                    )
 
-                placements.append(placement)
-                if placement.qos_class and workload_name and workload_name not in qos_by_workload:
-                    qos_by_workload[workload_name] = placement.qos_class
+                identity = (
+                    ("uid", placement.uid)
+                    if placement.uid
+                    else ("name", f"{placement.namespace}/{placement.pod_name}")
+                )
+                existing = placements_by_identity.get(identity)
+                if existing is None:
+                    placements_by_identity[identity] = placement
+                else:
+                    selected, discarded = (
+                        (placement, existing)
+                        if _source_precedes(
+                            placement.source.file_path,
+                            existing.source.file_path,
+                        )
+                        else (existing, placement)
+                    )
+                    skipped_files.append(discarded.source.file_path)
+                    provenance = tuple(
+                        sorted(
+                            existing.provenance + placement.provenance,
+                            key=lambda source: (
+                                0 if "/resources/" in source.file_path else 1,
+                                source.file_path,
+                            ),
+                        )
+                    )
+                    placements_by_identity[identity] = selected.model_copy(
+                        update={"provenance": provenance}
+                    )
+                    checksums = {
+                        source.checksum
+                        for source in provenance
+                        if source.checksum is not None
+                    }
+                    if len(checksums) > 1:
+                        parse_errors.append(
+                            "Documento de Pod conflitante ou desatualizado para "
+                            f"{placement.namespace}/{placement.pod_name}; mantido "
+                            f"{selected.source.file_path}: "
+                            f"{existing.source.file_path}, {placement.source.file_path}"
+                        )
             except ParseError as exc:
                 msg = str(exc)
                 parse_errors.append(msg)
                 logger.warning("Falha ao parsear Pod %s: %s", pod_file, msg)
 
+        placements = list(placements_by_identity.values())
+        for placement in placements:
+            workload_name = placement.workload_name
+            if (
+                placement.qos_class
+                and workload_name
+                and workload_name not in qos_by_workload
+            ):
+                qos_by_workload[workload_name] = placement.qos_class
         return placements, qos_by_workload
 
     def _load_pod_metrics(
@@ -432,30 +518,39 @@ def _app_group_from_path(file_path: Path) -> str | None:
     return None
 
 
-def _resolve_pod_workload_from_file(pod_file: Path, rs_index) -> str | None:
-    """Re-parse ownerReferences com índice de ReplicaSets para correlação."""
-    from kubeoptix_core_ai.parsers.base import load_yaml_file
-
-    try:
-        document = load_yaml_file(pod_file)
-    except ParseError:
-        return None
-
-    metadata = document.get("metadata") or {}
-    pod_name = str(metadata.get("name", pod_file.stem))
-
-    for owner in metadata.get("ownerReferences") or []:
-        if not isinstance(owner, dict):
+def _resolve_pod_workload_from_placement(
+    placement: PodPlacement,
+    controller_index,
+) -> str | None:
+    """Resolve o owner do Pod usando a cadeia completa de controllers."""
+    for owner in placement.owner_references:
+        if owner.controller is False:
             continue
-        kind = str(owner.get("kind", ""))
-        name = str(owner.get("name", ""))
-        if not kind or not name:
-            continue
-        resolved = resolve_workload_from_owner(kind, name, rs_index)
+        resolved = resolve_workload_from_owner(
+            owner.kind, owner.name, controller_index
+        )
         if resolved:
             return resolved[0]
 
-    return workload_name_from_pod(pod_name)
+    return workload_name_from_pod(placement.pod_name)
+
+
+def _controller_owner(
+    owner_references: tuple[OwnerReference, ...],
+) -> OwnerReference | None:
+    return next(
+        (owner for owner in owner_references if owner.controller is not False),
+        None,
+    )
+
+
+def _source_precedes(candidate_path: str, current_path: str) -> bool:
+    """Aplica a precedência resources sobre apps para fontes equivalentes."""
+    candidate_resource = "/resources/" in candidate_path
+    current_resource = "/resources/" in current_path
+    if candidate_resource != current_resource:
+        return candidate_resource
+    return candidate_path < current_path
 
 
 def _load_inventory_resources(
