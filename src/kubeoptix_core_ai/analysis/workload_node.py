@@ -218,7 +218,7 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
     pool_cpu = pool_cpu_allocatable_millicores(pool_nodes)
     pool_mem = pool_memory_allocatable_bytes(pool_nodes)
 
-    if pool_cpu and pool_mem:
+    if ctx.workloads and pool_cpu and pool_mem:
         ns_cpu = sum(
             (w.total_cpu_request_per_pod_millicores or 0) * (w.replicas_desired or 0)
             for w in ctx.workloads

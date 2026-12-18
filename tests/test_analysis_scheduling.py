@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.scheduling import analyze_scheduling
+from kubeoptix_core_ai.analysis.workload_node import analyze_workload_node
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import (
@@ -12,6 +15,11 @@ from kubeoptix_core_ai.models.workload import (
     PodPlacement,
     Workload,
 )
+from kubeoptix_core_ai.normalize.workload import enrich_workload
+from kubeoptix_core_ai.parsers.deployment import parse_deployment
+from kubeoptix_core_ai.parsers.node import parse_node
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _source(kind: str, name: str) -> DataSourceRef:
@@ -128,3 +136,55 @@ def test_pending_without_node_selector_is_still_reported() -> None:
     )
     assert pending_finding.severity.value == "HIGH"
     assert "sem restrições" not in pending_finding.analysis
+
+
+def test_pool_request_ratio_is_omitted_without_workloads() -> None:
+    node = parse_node(FIXTURES / "node_osc3dv0117.yaml")
+    builder = FindingBuilder()
+
+    analyze_workload_node(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="empty-ns",
+                workloads=(),
+            ),
+            nodes=(node,),
+        ),
+        builder,
+    )
+
+    assert not any(
+        "Requests do namespace representam" in finding.analysis
+        for finding in builder.findings
+    )
+
+
+def test_pool_request_ratio_preserves_requests_and_percentages() -> None:
+    workload = enrich_workload(
+        parse_deployment(
+            FIXTURES / "deployment_backend_acesso_app.yaml",
+            app_group="backend-acesso-app",
+        )
+    )
+    node = parse_node(FIXTURES / "node_osc3dv0117.yaml")
+    builder = FindingBuilder()
+
+    analyze_workload_node(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace=workload.namespace,
+                workloads=(workload,),
+            ),
+            nodes=(node,),
+        ),
+        builder,
+    )
+
+    finding = next(
+        finding
+        for finding in builder.findings
+        if "Requests do namespace representam" in finding.analysis
+    )
+    assert finding.evidence[0].value == "namespace=700m, pool=7500m"
+    assert finding.evidence[1].value == "namespace=768Mi, pool=30972.10Mi"
+    assert "9.33% CPU e 2.48% memória" in finding.analysis
