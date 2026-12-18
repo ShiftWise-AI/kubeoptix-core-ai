@@ -50,14 +50,19 @@ def test_collection_metadata_preserves_state_window_and_provenance() -> None:
 @pytest.mark.parametrize(
     "state",
     [
+        "collected",
+        "configured",
         "not_configured",
         "absent_in_manifest",
         "not_collected",
         "not_authorized",
+        "not_available",
         "not_found",
         "partial",
         "empty",
+        "failed",
         "expired",
+        "out_of_scope",
         "not_applicable",
     ],
 )

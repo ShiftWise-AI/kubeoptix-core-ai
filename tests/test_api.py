@@ -225,7 +225,7 @@ def test_analysis_single_namespace_success(assessment_client: TestClient) -> Non
     assert report["namespace"] == EXAMPLE_NAMESPACE
     assert report["workloads_analyzed"] >= 1
     assert report["finding_count"] > 0
-    assert report["collection_metadata"][0]["state"] == "unknown"
+    assert report["collection_metadata"][0]["state"] == "absent_in_manifest"
     assert report["evidence_status_counts"]
     assert Path(report["report_path"]).is_file()
     assert report["report_path"].endswith(f"ml-{EXAMPLE_NAMESPACE}.md")

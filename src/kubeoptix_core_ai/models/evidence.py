@@ -29,14 +29,19 @@ class EvidenceStatus(str, Enum):
 
 
 class CollectionState(str, Enum):
+    COLLECTED = "collected"
+    CONFIGURED = "configured"
     NOT_CONFIGURED = "not_configured"
     ABSENT_IN_MANIFEST = "absent_in_manifest"
     NOT_COLLECTED = "not_collected"
     NOT_AUTHORIZED = "not_authorized"
+    NOT_AVAILABLE = "not_available"
     NOT_FOUND = "not_found"
     PARTIAL = "partial"
     EMPTY = "empty"
+    FAILED = "failed"
     EXPIRED = "expired"
+    OUT_OF_SCOPE = "out_of_scope"
     NOT_APPLICABLE = "not_applicable"
     UNKNOWN = "unknown"
 

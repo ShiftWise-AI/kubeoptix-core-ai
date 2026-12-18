@@ -373,14 +373,19 @@ def _collection_metadata_section(
     locale: str,
 ) -> str:
     state_labels = {
+        CollectionState.COLLECTED: "Coletado",
+        CollectionState.CONFIGURED: "Configurado",
         CollectionState.NOT_CONFIGURED: "Não configurado",
         CollectionState.ABSENT_IN_MANIFEST: "Ausente no manifest",
         CollectionState.NOT_COLLECTED: "Não coletado",
         CollectionState.NOT_AUTHORIZED: "Não autorizado",
+        CollectionState.NOT_AVAILABLE: "Não disponível",
         CollectionState.NOT_FOUND: "Não encontrado",
         CollectionState.PARTIAL: "Parcial",
         CollectionState.EMPTY: "Vazio",
+        CollectionState.FAILED: "Falhou",
         CollectionState.EXPIRED: "Expirado",
+        CollectionState.OUT_OF_SCOPE: "Fora do escopo",
         CollectionState.NOT_APPLICABLE: "Não aplicável",
         CollectionState.UNKNOWN: "Desconhecido",
     }

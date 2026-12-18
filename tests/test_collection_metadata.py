@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+
+from kubeoptix_core_ai.models.evidence import CollectionState
+from kubeoptix_core_ai.parsers.collection_metadata import load_collection_metadata
+
+
+NAMESPACE = "example-ns-prd"
+
+
+def _write_manifest(root: Path, run_id: str, manifest: dict) -> Path:
+    path = root / "_collection-metadata" / f"run-{run_id}" / "manifest.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def test_loads_havaster_states_provenance_and_completeness(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    manifest_path = _write_manifest(
+        tmp_path,
+        "current",
+        {
+            "schema_version": 1,
+            "collected_at": "2026-12-18T11:59:00Z",
+            "collection_start": "2026-12-18T11:00:00Z",
+            "collection_end": "2026-12-18T11:59:00Z",
+            "timezone": "UTC",
+            "freshness": {
+                "observed_at": "2026-12-18T11:59:00Z",
+                "expires_at": "2026-12-19T11:59:00Z",
+            },
+            "collection_status": "incomplete",
+            "exit_code": 0,
+            "scope": {
+                "namespaces": [NAMESPACE],
+                "other_namespaces_workloads": "out_of_scope",
+                "operator_evidence": "not_configured",
+                "expected_artifacts": [],
+            },
+            "sources": [
+                {"namespace": NAMESPACE, "resource": "pods", "status": "collected"},
+                {"namespace": NAMESPACE, "resource": "events", "status": "empty"},
+                {
+                    "namespace": NAMESPACE,
+                    "resource": "resourcequotas",
+                    "status": "collected",
+                    "configuration_status": "not_configured",
+                },
+                {
+                    "namespace": NAMESPACE,
+                    "resource": "customresources",
+                    "status": "not_available",
+                },
+            ],
+        },
+    )
+
+    metadata = load_collection_metadata(tmp_path, NAMESPACE, now=now)
+    by_domain = {item.domain: item for item in metadata}
+
+    assert by_domain["collection_run"].state is CollectionState.PARTIAL
+    assert by_domain["collection_run"].completeness == 0.75
+    assert by_domain["namespace"].state is CollectionState.PARTIAL
+    assert by_domain["namespace"].completeness == 0.75
+    assert by_domain["namespace"].freshness_seconds == 60
+    assert by_domain["namespace"].provenance[0].source_file == (
+        manifest_path.relative_to(tmp_path).as_posix()
+    )
+    assert "1 indisponíveis" in (by_domain["namespace"].limitation or "")
+    assert "consistência do manifesto deve ser verificada" in (
+        by_domain["collection_run"].limitation or ""
+    )
+    assert by_domain["operator_evidence"].state is CollectionState.NOT_CONFIGURED
+    assert by_domain["configuration:resourcequotas"].state is (
+        CollectionState.NOT_CONFIGURED
+    )
+    assert by_domain["other_namespaces_workloads"].state is (
+        CollectionState.OUT_OF_SCOPE
+    )
+
+
+def test_uses_only_the_latest_manifest_and_marks_expired_data(
+    tmp_path: Path,
+) -> None:
+    base = {
+        "schema_version": 1,
+        "collected_at": "2026-12-18T10:00:00Z",
+        "collection_start": "2026-12-18T09:00:00Z",
+        "collection_end": "2026-12-18T10:00:00Z",
+        "timezone": "UTC",
+        "freshness": {
+            "observed_at": "2026-12-18T10:00:00Z",
+            "expires_at": "2026-12-18T11:00:00Z",
+        },
+        "scope": {
+            "namespaces": [NAMESPACE],
+            "expected_artifacts": [],
+        },
+    }
+    older_path = _write_manifest(
+        tmp_path,
+        "older",
+        {
+            **base,
+            "collection_status": "collected",
+            "sources": [{"namespace": NAMESPACE, "status": "collected"}],
+        },
+    )
+    latest_path = _write_manifest(
+        tmp_path,
+        "latest",
+        {
+            **base,
+            "collection_status": "failed",
+            "sources": [{"namespace": NAMESPACE, "status": "failed"}],
+        },
+    )
+    os.utime(older_path, ns=(1_000_000_000, 1_000_000_000))
+    os.utime(latest_path, ns=(2_000_000_000, 2_000_000_000))
+
+    metadata = load_collection_metadata(
+        tmp_path,
+        NAMESPACE,
+        now=datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
+    )
+    by_domain = {item.domain: item for item in metadata}
+
+    assert by_domain["collection_run"].state is CollectionState.EXPIRED
+    assert by_domain["namespace"].state is CollectionState.EXPIRED
+    assert by_domain["namespace"].provenance[0].source_file == (
+        latest_path.relative_to(tmp_path).as_posix()
+    )
+    assert "1 com falha" in (by_domain["namespace"].limitation or "")
+
+
+def test_missing_manifest_is_explicit(tmp_path: Path) -> None:
+    metadata = load_collection_metadata(tmp_path, NAMESPACE)
+
+    assert len(metadata) == 1
+    assert metadata[0].state is CollectionState.ABSENT_IN_MANIFEST
+
+
+def test_unauthorized_sources_remain_distinct(tmp_path: Path) -> None:
+    _write_manifest(
+        tmp_path,
+        "unauthorized",
+        {
+            "schema_version": 1,
+            "collection_status": "incomplete",
+            "scope": {"namespaces": [NAMESPACE], "expected_artifacts": []},
+            "sources": [
+                {"namespace": NAMESPACE, "resource": "secrets", "status": "not_authorized"}
+            ],
+        },
+    )
+
+    metadata = load_collection_metadata(
+        tmp_path,
+        NAMESPACE,
+        now=datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc),
+    )
+    by_domain = {item.domain: item for item in metadata}
+
+    assert by_domain["namespace"].state is CollectionState.NOT_AUTHORIZED
+    assert by_domain["namespace"].completeness == 0

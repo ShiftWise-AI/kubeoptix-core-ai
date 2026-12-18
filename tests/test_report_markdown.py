@@ -130,12 +130,23 @@ def test_markdown_renders_collection_provenance_and_snapshot_scope(
         confidence=Confidence.MEDIUM,
         limitation="Métrica pontual.",
     )
-    report = bundle.analysis.model_copy(update={"collection_metadata": (metadata,)})
+    report = bundle.analysis.model_copy(
+        update={
+            "collection_metadata": (
+                metadata,
+                CollectionMetadata(
+                    domain="unsupported_api",
+                    state=CollectionState.NOT_AVAILABLE,
+                ),
+            )
+        }
+    )
     bundle = replace(bundle, analysis=report)
 
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
 
     assert "| PodMetrics | Parcial |" in markdown
+    assert "| unsupported_api | Não disponível |" in markdown
     assert "metrics.yaml" in markdown
     assert "items[0].containers[0].usage.cpu" in markdown
     assert "Snapshot pontual" in markdown
