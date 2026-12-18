@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base64 import b64encode
 from pathlib import Path
 from textwrap import dedent
 
@@ -64,10 +65,11 @@ def test_route_preserves_tls_policy_and_observed_admission(tmp_path: Path) -> No
 
 
 def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
+    encoded_token = b64encode(b"secret-token").decode("ascii")
     secret = parse_secret(
         _write(
             tmp_path / "secret.yaml",
-            """
+            f"""
             apiVersion: v1
             kind: Secret
             metadata:
@@ -77,7 +79,7 @@ def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
             stringData:
               password: top-secret-value
             data:
-              token: c2VjcmV0LXRva2Vu
+              token: {encoded_token}
             """,
         )
     )
@@ -85,7 +87,7 @@ def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
     serialized = secret.model_dump_json()
     assert secret.keys == ("password", "token")
     assert "top-secret-value" not in serialized
-    assert "c2VjcmV0LXRva2Vu" not in serialized
+    assert encoded_token not in serialized
 
 
 def test_secret_parser_error_does_not_expose_values(tmp_path: Path) -> None:
