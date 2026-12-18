@@ -65,6 +65,7 @@ class NamespacePaths:
     certificate_files: tuple[Path, ...] = ()
     quantum_evidence_files: tuple[Path, ...] = ()
     service_files: tuple[Path, ...] = ()
+    endpoint_files: tuple[Path, ...] = ()
     route_files: tuple[Path, ...] = ()
     configmap_files: tuple[Path, ...] = ()
     pvc_files: tuple[Path, ...] = ()
@@ -111,6 +112,7 @@ class NamespacePaths:
             + len(self.volume_snapshot_files)
             + len(self.storage_backup_files)
             + len(self.service_files)
+            + len(self.endpoint_files)
             + len(self.route_files)
             + len(self.configmap_files)
             + len(self.csv_files)
@@ -270,6 +272,13 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
             apps_tree.get("service", ()),
         )
     )
+    endpoint_files = merge_file_lists(
+        _collect_resource_yaml_files(namespace_root, "endpoints"),
+        _collect_resource_yaml_files(
+            namespace_root, "endpointslices.discovery.k8s.io", "endpointslices"
+        ),
+        apps_tree.get("endpoint", ()),
+    )
     route_files = dedupe_yaml_by_stem(
         merge_file_lists(
             _collect_named_yaml_files(
@@ -385,6 +394,7 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
             (namespace_root / "resources" / "quantum-metadata").glob("run-*/evidence.json")
         )),
         service_files=service_files,
+        endpoint_files=endpoint_files,
         route_files=route_files,
         configmap_files=configmap_files,
         pvc_files=pvc_files,

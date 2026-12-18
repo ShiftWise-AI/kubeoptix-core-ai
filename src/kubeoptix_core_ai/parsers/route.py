@@ -36,6 +36,18 @@ def parse_route(file_path: Path) -> RouteSpec:
         first_ingress = ingress_list[0]
         router_name = first_ingress.get("routerName")
         router_canonical_hostname = first_ingress.get("routerCanonicalHostname")
+    admitted: bool | None = None
+    admission_reason: str | None = None
+    if ingress_list and isinstance(ingress_list[0], dict):
+        conditions = ingress_list[0].get("conditions") or []
+        for condition in conditions:
+            if not isinstance(condition, dict) or condition.get("type") != "Admitted":
+                continue
+            status = str(condition.get("status", "")).lower()
+            admitted = status == "true" if status in {"true", "false"} else None
+            raw_reason = condition.get("reason")
+            admission_reason = str(raw_reason) if raw_reason is not None else None
+            break
 
     return RouteSpec(
         name=str(metadata.get("name", file_path.stem)),
@@ -50,5 +62,7 @@ def parse_route(file_path: Path) -> RouteSpec:
         router_canonical_hostname=str(router_canonical_hostname)
         if router_canonical_hostname
         else None,
+        admitted=admitted,
+        admission_reason=admission_reason,
         source=source,
     )

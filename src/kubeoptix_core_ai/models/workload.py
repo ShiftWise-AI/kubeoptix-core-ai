@@ -12,8 +12,12 @@ from kubeoptix_core_ai.models.inventory import (
     OperatorCSVSpec,
     PodLogSummary,
     RouteSpec,
+    SecretSpec,
     SecretReference,
     ServiceSpec,
+    ServiceEndpointsSpec,
+    DependencyEdge,
+    WorkloadResourceReference,
 )
 from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
@@ -203,6 +207,7 @@ class Workload(BaseModel):
     service_account_name: str | None = None
     automount_service_account_token: bool | None = None
     pod_security_context: PodSecurityContextSpec | None = None
+    resource_references: tuple[WorkloadResourceReference, ...] = ()
     pod_template_labels: dict[str, str] = Field(default_factory=dict)
     match_labels: dict[str, str] = Field(default_factory=dict)
     total_cpu_request_per_pod_millicores: float | None = None
@@ -228,12 +233,15 @@ class NamespaceWorkloadBundle(BaseModel):
     volume_snapshots: tuple[VolumeSnapshotSpec, ...] = ()
     storage_backups: tuple[StorageBackupSpec, ...] = ()
     services: tuple[ServiceSpec, ...] = ()
+    endpoints: tuple[ServiceEndpointsSpec, ...] = ()
     routes: tuple[RouteSpec, ...] = ()
     configmaps: tuple[ConfigMapSpec, ...] = ()
+    secrets: tuple[SecretSpec, ...] = ()
     operators: tuple[OperatorCSVSpec, ...] = ()
     events: tuple[EventSpec, ...] = ()
     pod_logs: tuple[PodLogSummary, ...] = ()
     secret_references: tuple[SecretReference, ...] = ()
+    dependencies: tuple[DependencyEdge, ...] = ()
     certificates: tuple[CertificateSpec, ...] = ()
     rbac_roles: tuple[RBACRoleSpec, ...] = ()
     role_bindings: tuple[RoleBindingSpec, ...] = ()

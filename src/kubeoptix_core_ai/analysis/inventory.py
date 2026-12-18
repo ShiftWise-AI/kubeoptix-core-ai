@@ -352,16 +352,88 @@ def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     ),
                 ),
                 analysis=(
-                    f"A Route `{route.name}` aceita tráfego HTTP inseguro "
-                    f"(`insecureEdgeTerminationPolicy: Allow`) para `{route.host}`."
+                    f"A Route `{route.name}` configura `insecureEdgeTerminationPolicy: Allow` "
+                    f"para `{route.host}`. A política permite HTTP, mas não confirma que "
+                    "a rota esteja admitida ou que o backend esteja efetivamente acessível."
                 ),
-                impact="Dados em trânsito podem ser expostos se clientes usam HTTP.",
+                impact=(
+                    "Dados em trânsito podem ser expostos se clientes usarem HTTP; "
+                    "a conectividade efetiva depende do router, Service e endpoints."
+                ),
                 recommendation=(
                     "Alterar `insecureEdgeTerminationPolicy` para `Redirect` ou "
                     "`None` conforme política de segurança."
                 ),
                 sources=(route.source,),
             )
+
+        if route.admitted is False:
+            builder.add(
+                category="ROUTE",
+                severity=Severity.MEDIUM,
+                confidence=Confidence.HIGH,
+                namespace=namespace,
+                workload=route.target_service,
+                evidence=(
+                    EvidenceItem(
+                        description="Route explicitamente rejeitada pelo router",
+                        value=f"admitted=False, reason={route.admission_reason or 'unknown'}",
+                        file_path=route.source.file_path,
+                    ),
+                ),
+                analysis=(
+                    f"A Route `{route.name}` possui condição de admissão falsa no snapshot."
+                ),
+                impact="O host configurado não deve ser considerado acessível por essa Route.",
+                recommendation=(
+                    "Corrigir a condição de admissão indicada pelo router e validar novamente "
+                    "o fluxo Route → Service → endpoints."
+                ),
+                sources=(route.source,),
+            )
+
+    for service in bundle.services:
+        if service.selector:
+            continue
+        endpoint_sets = tuple(
+            endpoint
+            for endpoint in bundle.endpoints
+            if endpoint.service_name == service.name
+            and endpoint.namespace in {"", service.namespace}
+        )
+        if service.external_name:
+            continue
+        if endpoint_sets and any(endpoint.ready_addresses for endpoint in endpoint_sets):
+            continue
+        builder.add(
+            category="CONFIG",
+            severity=Severity.MEDIUM if endpoint_sets else Severity.INFO,
+            confidence=Confidence.HIGH,
+            namespace=namespace,
+            workload=service.name,
+            evidence=(
+                EvidenceItem(
+                    description="Service sem selector tratado como backend Custom",
+                    value=(
+                        f"service={service.name}, endpoints={len(endpoint_sets)}, "
+                        f"ready={sum(len(endpoint.ready_addresses) for endpoint in endpoint_sets)}"
+                    ),
+                    file_path=service.source.file_path,
+                ),
+            ),
+            analysis=(
+                f"O Service `{service.name}` não possui selector e foi classificado como "
+                "backend Custom. O snapshot não comprova um destino de workload selecionado."
+            ),
+            impact=(
+                "Tráfego pode depender de Endpoints gerenciados externamente ou ficar sem backend pronto."
+            ),
+            recommendation=(
+                "Confirmar os Endpoints/EndpointSlices externos e readiness, ou adicionar um selector "
+                "quando o backend for um workload deste namespace."
+            ),
+            sources=(service.source,) + tuple(endpoint.source for endpoint in endpoint_sets),
+        )
 
     referenced_cm = _all_referenced_configmaps(ctx)
     for cm in bundle.configmaps:
