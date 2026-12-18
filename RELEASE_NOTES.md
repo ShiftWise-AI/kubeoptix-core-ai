@@ -22,6 +22,12 @@
   capacity, access modes, StorageClass, CSI drivers, topology, VolumeSnapshots,
   and backup resources. Event and collection metadata now preserve per-domain
   collection state and explicit temporal limitations. (#67)
+- Effective static security analysis for RBAC, OpenShift SCC, and NetworkPolicy,
+  including authorization and policy chains, wildcard and sensitive RBAC
+  permissions, cluster-wide bindings, observed SCC assignment, container and
+  host security controls, default-deny isolation, Pod and namespace selectors,
+  IP blocks, ports, protocols, and explicit coverage limitations. Sensitive
+  Secret data is never retained. (#69)
 
 ### Fixed
 
