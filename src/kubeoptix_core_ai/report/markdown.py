@@ -1836,10 +1836,11 @@ def _services_table(services: tuple[ServiceSpec, ...]) -> str:
                 svc.cluster_ip or "—",
                 ", ".join(port_parts) if port_parts else "—",
                 selector,
+                svc.backend_kind,
             )
         )
     return _md_table(
-        ("Service", "Tipo", "ClusterIP", "Porta → TargetPort", "Seletor"),
+        ("Service", "Tipo", "ClusterIP", "Porta → TargetPort", "Seletor", "Backend"),
         rows,
     )
 
@@ -1855,10 +1856,25 @@ def _routes_table(routes: tuple[RouteSpec, ...]) -> str:
                 str(route.target_port or "—"),
                 route.tls_termination or "—",
                 route.tls_insecure_policy or "—",
+                (
+                    "Admitted"
+                    if route.admitted is True
+                    else f"Rejected ({route.admission_reason or 'sem motivo'})"
+                    if route.admitted is False
+                    else "Não verificado"
+                ),
             )
         )
     return _md_table(
-        ("Route", "Host", "Serviço destino", "Porta", "Termination", "Política insegura"),
+        (
+            "Route",
+            "Host",
+            "Serviço destino",
+            "Porta",
+            "Termination",
+            "Política insegura",
+            "Status do router",
+        ),
         rows,
     )
 

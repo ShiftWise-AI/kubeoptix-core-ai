@@ -10,6 +10,7 @@ from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.normalize.ownership import parse_owner_references
 from kubeoptix_core_ai.parsers.base import load_yaml_file
 from kubeoptix_core_ai.parsers.workload_common import (
+    extract_workload_resource_refs,
     extract_resource_refs,
     parse_container,
     parse_volume_mounts,
@@ -250,6 +251,9 @@ def parse_workload_controller(
     referenced_configmaps, referenced_secrets, image_pull_secrets = extract_resource_refs(
         template_spec, containers_data
     )
+    resource_references = extract_workload_resource_refs(
+        template_spec, containers_data, source, template_base
+    )
 
     schedule = None
     if kind == "CronJob":
@@ -285,6 +289,7 @@ def parse_workload_controller(
         referenced_configmaps=referenced_configmaps,
         referenced_secrets=referenced_secrets,
         image_pull_secrets=image_pull_secrets,
+        resource_references=resource_references,
         update_strategy=_update_strategy(kind, spec),
         schedule=schedule,
         parent_cronjob=parent_cronjob,

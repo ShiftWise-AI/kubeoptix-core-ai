@@ -14,7 +14,7 @@ from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
-from kubeoptix_core_ai.visualization.datasets.communication import _tls_edge_label
+from kubeoptix_core_ai.visualization.route_labels import tls_edge_label as _tls_edge_label
 from kubeoptix_core_ai.visualization.models import (
     DiagramEdge,
     DiagramNode,

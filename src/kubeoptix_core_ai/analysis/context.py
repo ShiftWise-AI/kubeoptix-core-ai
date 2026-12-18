@@ -55,12 +55,24 @@ class AnalysisContext:
         return self.bundle.services
 
     @property
+    def endpoints(self):
+        return self.bundle.endpoints
+
+    @property
     def routes(self):
         return self.bundle.routes
 
     @property
     def configmaps(self):
         return self.bundle.configmaps
+
+    @property
+    def secrets(self):
+        return self.bundle.secrets
+
+    @property
+    def dependencies(self):
+        return self.bundle.dependencies
 
     @property
     def operators(self):

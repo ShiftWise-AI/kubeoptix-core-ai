@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+from enum import Enum
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from kubeoptix_core_ai.models.evidence import CollectionState
-from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 
 PLATFORM_CA_CONFIGMAPS = frozenset({"kube-root-ca.crt", "openshift-service-ca.crt"})
+
+
+class DependencyStatus(str, Enum):
+    MATCHED = "matched"
+    UNMATCHED = "unmatched"
+    AMBIGUOUS = "ambiguous"
+    STALE = "stale"
 
 
 class ServicePortSpec(BaseModel):
@@ -32,6 +41,82 @@ class ServiceSpec(BaseModel):
     external_name: str | None = None
     source: DataSourceRef
 
+    @property
+    def backend_kind(self) -> str:
+        if self.selector:
+            return "Selector"
+        return "External" if self.external_name else "Custom"
+
+
+class EndpointAddressSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    address: str
+    ready: bool | None = None
+    serving: bool | None = None
+    terminating: bool | None = None
+    hostname: str | None = None
+    node_name: str | None = None
+    target_kind: str | None = None
+    target_name: str | None = None
+    target_namespace: str | None = None
+    target_uid: str | None = None
+    source: FieldRef
+
+
+class EndpointPortSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str | None = None
+    port: int | None = None
+    protocol: str | None = None
+    app_protocol: str | None = None
+    source: FieldRef
+
+
+class ServiceEndpointsSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    namespace: str
+    service_name: str
+    resource_kind: str
+    address_type: str | None = None
+    addresses: tuple[EndpointAddressSpec, ...] = ()
+    ports: tuple[EndpointPortSpec, ...] = ()
+    source: DataSourceRef
+
+    @property
+    def ready_addresses(self) -> tuple[EndpointAddressSpec, ...]:
+        return tuple(address for address in self.addresses if address.ready is not False)
+
+
+class WorkloadResourceReference(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    resource_kind: str
+    name: str
+    usage: str
+    container_name: str | None = None
+    key: str | None = None
+    optional: bool | None = None
+    source: FieldRef
+
+
+class DependencyEdge(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    source_kind: str
+    source_name: str
+    target_kind: str
+    target_name: str
+    relation: str
+    status: DependencyStatus
+    namespace: str | None = None
+    description: str | None = None
+    evidence: tuple[FieldRef, ...] = ()
+    sources: tuple[DataSourceRef, ...] = ()
+
 
 class RouteSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -46,6 +131,8 @@ class RouteSpec(BaseModel):
     wildcard_policy: str | None = None
     router_name: str | None = None
     router_canonical_hostname: str | None = None
+    admitted: bool | None = None
+    admission_reason: str | None = None
     source: DataSourceRef
 
 
@@ -60,13 +147,25 @@ class ConfigMapSpec(BaseModel):
     source: DataSourceRef
 
 
+class SecretSpec(BaseModel):
+    """Secret metadata only; values are intentionally never retained."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    namespace: str
+    secret_type: str | None = None
+    keys: tuple[str, ...] = ()
+    source: DataSourceRef
+
+
 class SecretReference(BaseModel):
     """Referência a Secret inferida de workloads (sem conteúdo)."""
 
     model_config = ConfigDict(frozen=True)
 
     name: str
-    usage: str  # envFrom | volume | imagePullSecrets
+    usage: str
     workload: str
     source: DataSourceRef
 
