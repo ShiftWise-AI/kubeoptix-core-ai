@@ -2139,47 +2139,26 @@ def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
             if node.memory_allocatable
             else "—"
         )
-        mco = "—"
-        if node.mco_state:
-            synced = node.mco_synced
-            extra = ""
-            if synced is True:
-                extra = "/synced"
-            elif synced is False:
-                extra = "/drift"
-            mco = f"{node.mco_state}{extra}"
         rows.append(
             (
                 f"`{node.name}`",
                 node.pool or node.role or "—",
-                node.datacenter or "—",
                 node.region or "—",
                 node.zone or "—",
+                node.datacenter or "—",
                 node_role_label(node),
-                cpu,
-                mem,
-                str(node.max_pods) if node.max_pods is not None else "—",
-                "Ready" if node.ready else ("NotReady" if node.ready is False else "—"),
-                node.kubelet_version or "—",
-                node.os_image or "—",
-                mco,
+                f"CPU {cpu} / Mem {mem}",
             )
         )
     return _md_table(
         (
             "Nó",
             "Pool",
-            "Datacenter",
             "Região",
             "Zona",
+            "Datacenter",
             "Papel",
-            "CPU alloc",
-            "Mem alloc",
-            "Pods",
-            "Ready",
-            "Kubelet",
-            "OS / RHCOS",
-            "MCO",
+            "Recursos alloc",
         ),
         rows,
     )
@@ -2476,6 +2455,9 @@ class MarkdownReportGenerator:
         sections.extend([
             "### 4.1 Computação, réplicas e probes", "", compute_table,
             "### 4.2 Estratégia, escalabilidade, configuração e placement", "", strategy_table,
+            "### 4.3 Worknodes e topologia", "", _worknodes_inventory_table(ctx.nodes),
+            "### 4.4 Distribuição observada por datacenter", "",
+            _dc_placement_table(ctx.workloads, ctx.nodes),
             "### Services", "", _services_table(ctx.services),
             "### Routes (exposição externa)", "", _routes_table(ctx.routes),
             "### Logs de pods (amostra)", "", _pod_logs_table(ctx.pod_logs),

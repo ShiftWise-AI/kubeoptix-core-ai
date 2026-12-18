@@ -129,7 +129,7 @@ def node_affinity_compatibility(node: WorkNode, workload: Workload) -> bool | No
         return True
     terms = required.get("nodeSelectorTerms") or []
     if not isinstance(terms, list) or not terms:
-        return True
+        return False
 
     term_results = [
         _match_affinity_term(node, term)
@@ -171,7 +171,7 @@ def has_required_node_affinity(workload: Workload) -> bool:
     if not isinstance(node_affinity, dict):
         return False
     required = node_affinity.get("requiredDuringSchedulingIgnoredDuringExecution")
-    return isinstance(required, dict) and bool(required.get("nodeSelectorTerms"))
+    return isinstance(required, dict)
 
 
 def scheduling_pool_key(node: WorkNode) -> tuple[str | None, str | None, str | None, str | None]:

@@ -107,8 +107,8 @@ def analyze_scheduling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         )
 
     for workload in ctx.workloads:
-        if _has_scheduling_constraints(workload):
-            pool = compatible_nodes_for_workload(ctx.nodes, workload)
+        pool = compatible_nodes_for_workload(ctx.nodes, workload)
+        if _has_scheduling_constraints(workload) and ctx.nodes:
             if not pool:
                 builder.add(
                     category="SCHED",
@@ -167,12 +167,13 @@ def analyze_scheduling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     sources=(workload.source,),
                 )
 
-            pending = tuple(
-                placement
-                for placement in workload.placements
-                if placement.phase == "Pending"
-            )
-            if pending and pool:
+        pending = tuple(
+            placement
+            for placement in workload.placements
+            if placement.phase == "Pending"
+        )
+        if pending:
+            if ctx.nodes and pool:
                 builder.add(
                     category="SCHED",
                     severity=Severity.HIGH,
@@ -204,6 +205,40 @@ def analyze_scheduling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     limitation=(
                         "Pending é observado no snapshot. Taint sem toleration não é "
                         "inferido como causa."
+                    ),
+                    sources=(pending[0].source, workload.source),
+                )
+            elif not ctx.nodes:
+                builder.add(
+                    category="SCHED",
+                    severity=Severity.MEDIUM,
+                    confidence=Confidence.HIGH,
+                    namespace=namespace,
+                    workload=workload.name,
+                    evidence=(
+                        EvidenceItem(
+                            description="Pods em Pending",
+                            value=", ".join(placement.pod_name for placement in pending),
+                            field_path="status.phase",
+                            file_path=pending[0].source.file_path,
+                        ),
+                        EvidenceItem(
+                            description="Worknodes disponíveis",
+                            value="0",
+                        ),
+                    ),
+                    analysis=(
+                        f"`{workload.name}` possui {len(pending)} pod(s) Pending "
+                        "no snapshot, mas não há worknodes para correlacionar capacidade "
+                        "e restrições de scheduling."
+                    ),
+                    impact="Há risco de indisponibilidade das réplicas ainda não agendadas.",
+                    recommendation=(
+                        "Disponibilizar a coleta de Nodes e investigar os eventos do Pod."
+                    ),
+                    limitation=(
+                        "Pending é observado no snapshot; causa e pool candidato não "
+                        "podem ser determinados sem worknodes."
                     ),
                     sources=(pending[0].source, workload.source),
                 )

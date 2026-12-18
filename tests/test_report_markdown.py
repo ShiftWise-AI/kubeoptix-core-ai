@@ -97,6 +97,9 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "PodMetrics" in md or "uso real" in md.lower()
     assert "Principais achados" in md
     assert "Pool de scheduling relevante" in md
+    assert "### 4.3 Worknodes e topologia" in md
+    assert "| Nó | Pool | Região | Zona | Datacenter | Papel | Recursos alloc |" in md
+    assert "### 4.4 Distribuição observada por datacenter" in md
     assert "Estado da coleta e qualidade da evidência" in md
     assert "### Perfis declarados de containers" in md
     assert "### HPA (Horizontal Pod Autoscaler)" in md

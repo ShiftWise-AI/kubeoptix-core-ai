@@ -161,3 +161,28 @@ def test_taint_without_toleration_is_not_inferred_as_incompatibility() -> None:
     workload = _workload("api", {"pool": "apps"})
 
     assert compatible_nodes_for_workload((node,), workload) == (node,)
+
+
+def test_empty_required_node_affinity_has_no_candidates() -> None:
+    node = WorkNode(
+        name="worker",
+        labels={},
+        source=DataSourceRef(
+            file_path="/tmp/node.yaml",
+            resource_kind="Node",
+            resource_name="worker",
+        ),
+    )
+    workload = _workload("api", {}).model_copy(
+        update={
+            "affinity": {
+                "nodeAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": {
+                        "nodeSelectorTerms": []
+                    }
+                }
+            }
+        }
+    )
+
+    assert compatible_nodes_for_workload((node,), workload) == ()
