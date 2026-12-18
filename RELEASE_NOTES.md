@@ -72,3 +72,6 @@
   available for reference analysis. Reports retain the collected ConfigMap
   inventory and record the assessment limitation, while preserving orphan
   detection when workloads are available. (#91)
+- Pool capacity ratio findings are no longer emitted for namespaces without
+  analyzed workloads. CPU, memory, and percentage calculations remain
+  unchanged when workload data is available. (#92)
