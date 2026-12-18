@@ -14,7 +14,6 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -35,6 +34,7 @@ from kubeoptix_core_ai.analysis.certificates import (
     build_certificate_readiness,
     normalize_algorithm,
 )
+from kubeoptix_core_ai import __build_revision__, __version__
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.models.certificate import (
     CertificateAssessment,
@@ -52,7 +52,6 @@ from kubeoptix_core_ai.errors import AnalyzerError, ConfigurationError
 from kubeoptix_core_ai.visualization.pipeline import report_assets_prefix
 
 DEFAULT_PORT = 8000
-APP_NAME = "kubeoptix-core-ai"
 MARK_DOWN_FILE_ENV = "MARK_DOWN_FILE"
 TMP_DIR = Path("/tmp")
 
@@ -65,14 +64,8 @@ _report_executor = ThreadPoolExecutor(
 )
 
 
-def _resolve_app_version() -> str:
-    try:
-        return version(APP_NAME)
-    except PackageNotFoundError:
-        return os.getenv("APP_VERSION", "0.0.0-dev")
-
-
-APP_VERSION = _resolve_app_version()
+APP_VERSION = __version__
+APP_BUILD_REVISION = __build_revision__
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -124,6 +117,7 @@ class HealthResponse(BaseModel):
     status: str
     timestamp: str
     version: str
+    build_revision: str | None = None
     uptime_seconds: float = Field(ge=0)
     mark_down_file: str | None = None
 
@@ -429,6 +423,7 @@ async def health() -> HealthResponse:
         status="UP",
         timestamp=datetime.now(tz=UTC).isoformat(),
         version=APP_VERSION,
+        build_revision=APP_BUILD_REVISION,
         uptime_seconds=_uptime_seconds(),
         mark_down_file=str(_resolve_mark_down_file()) if _resolve_mark_down_file() else None,
     )

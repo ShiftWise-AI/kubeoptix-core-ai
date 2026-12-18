@@ -6,7 +6,7 @@ This repository is one component of the KubeOptix platform. Use the same branch 
 
 - `develop` is the integration branch for normal work.
 - `main` is the production/release branch and accepts this repository's `develop` or `fix/*`.
-- Create planned features and ordinary fixes as `feature/<short-description>` or `fix/<short-description>` from `develop`.
+- Create evolution issues as `feature/issue-N` and bug issues as `fix/issue-N` from `develop`.
 - There is no `stage` branch in the pipeline.
 
 GitHub records commit ancestry, not the branch a contributor selected when creating a branch. The workflow checks PR names and destinations; creating a branch from the required base remains a contributor responsibility.
@@ -44,8 +44,23 @@ Start a feature from the current `develop`:
 git fetch origin
 git switch develop
 git pull --ff-only origin develop
-git switch -c feature/<short-description>
-git push --set-upstream origin feature/<short-description>
+git switch -c feature/issue-N
+git push --set-upstream origin feature/issue-N
 ```
 
 Open the PRs in the flow above; do not push commits directly to `main` or `develop`.
+
+## Version and image provenance
+
+`pyproject.toml` is the package version source. The release job reserves a
+patch version in a detached tagged commit, installs that exact package version,
+and passes the same value to the container as `KUBEOPTIX_VERSION`. Runtime
+version reporting, including the Python package, CLI, API, and
+`org.opencontainers.image.version`, therefore resolves from the same release
+value.
+
+Local and branch images default to `0.0.0-dev`. Pass the source commit
+separately as `--build-arg KUBEOPTIX_BUILD_REVISION="$(git rev-parse HEAD)"`;
+the revision is retained in `org.opencontainers.image.revision` and reported by
+`GET /health` as `build_revision`. The immutable registry digest remains
+separate from the version and is carried into Operator updates.

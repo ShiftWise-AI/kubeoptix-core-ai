@@ -55,6 +55,9 @@ jobs:
           file: Containerfile
           load: true
           tags: kubeoptix-core-ai:check
+          build-args: |
+            KUBEOPTIX_VERSION=0.0.0-dev
+            KUBEOPTIX_BUILD_REVISION=${{ github.sha }}
       - name: Require non-root runtime
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: |
@@ -129,9 +132,20 @@ jobs:
           SOURCE: ${{ inputs.source || github.sha }}
         run: python scripts/ci_pipeline.py reserve --source "$SOURCE"
       - name: Test exact versioned source
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           python -m pip install -e '.[dev]'
           python -m pytest tests
+          VERSION="$VERSION" python - <<'PY'
+          import os
+          from importlib import metadata
+
+          import kubeoptix_core_ai
+
+          assert metadata.version("kubeoptix-core-ai") == os.environ["VERSION"]
+          assert kubeoptix_core_ai.__version__ == os.environ["VERSION"]
+          PY
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
         with:
@@ -164,15 +178,22 @@ jobs:
           file: Containerfile
           load: true
           tags: quay.io/parraes/kubeoptix-core-ai:${{ steps.release.outputs.version }}
-          labels: |
-            org.opencontainers.image.version=${{ steps.release.outputs.version }}
-            org.opencontainers.image.revision=${{ steps.release.outputs.source }}
+          build-args: |
+            KUBEOPTIX_VERSION=${{ steps.release.outputs.version }}
+            KUBEOPTIX_BUILD_REVISION=${{ steps.release.outputs.source }}
       - name: Require non-root release image
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           user="$(docker image inspect "$IMAGE:$VERSION" --format '{{.Config.User}}')"
           [[ -n "$user" && "${user%%:*}" != 0 && "${user%%:*}" != root ]]
+      - name: Verify exact release version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE: ${{ steps.release.outputs.source }}
+        run: |
+          [[ "$(docker run --rm "$IMAGE:$VERSION" kubeoptix-core-ai --version)" == "kubeoptix-core-ai $VERSION" ]]
+          [[ "$(docker run --rm "$IMAGE:$VERSION" python -c 'import kubeoptix_core_ai; print(kubeoptix_core_ai.__build_revision__)')" == "$SOURCE" ]]
       - name: Scan exact release image
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1
         env:
