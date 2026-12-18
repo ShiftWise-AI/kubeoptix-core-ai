@@ -13,6 +13,7 @@ from kubeoptix_core_ai.models.inventory import (
     PodLogSummary,
     RouteSpec,
     SecretSpec,
+    ExternalSecretSpec,
     SecretReference,
     ServiceSpec,
     ServiceEndpointsSpec,
@@ -21,6 +22,7 @@ from kubeoptix_core_ai.models.inventory import (
 )
 from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
+from kubeoptix_core_ai.models.quota import LimitRangeSpec, ResourceQuotaSpec
 from kubeoptix_core_ai.models.quantities import ResourceQuantity
 from kubeoptix_core_ai.models.security import (
     ContainerSecurityContextSpec,
@@ -37,6 +39,7 @@ from kubeoptix_core_ai.models.storage import (
     PersistentVolumeSpec,
     StorageBackupSpec,
     StorageClassSpec,
+    VolumeAttachmentSpec,
     VolumeMountSpec,
     VolumeSnapshotSpec,
     VolumeSpec,
@@ -232,11 +235,15 @@ class NamespaceWorkloadBundle(BaseModel):
     storage_classes: tuple[StorageClassSpec, ...] = ()
     volume_snapshots: tuple[VolumeSnapshotSpec, ...] = ()
     storage_backups: tuple[StorageBackupSpec, ...] = ()
+    volume_attachments: tuple[VolumeAttachmentSpec, ...] = ()
     services: tuple[ServiceSpec, ...] = ()
     endpoints: tuple[ServiceEndpointsSpec, ...] = ()
     routes: tuple[RouteSpec, ...] = ()
     configmaps: tuple[ConfigMapSpec, ...] = ()
     secrets: tuple[SecretSpec, ...] = ()
+    external_secrets: tuple[ExternalSecretSpec, ...] = ()
+    resource_quotas: tuple[ResourceQuotaSpec, ...] = ()
+    limit_ranges: tuple[LimitRangeSpec, ...] = ()
     operators: tuple[OperatorCSVSpec, ...] = ()
     events: tuple[EventSpec, ...] = ()
     pod_logs: tuple[PodLogSummary, ...] = ()

@@ -16,10 +16,12 @@ from kubeoptix_core_ai.analysis.namespace_partition import analyze_namespace_par
 from kubeoptix_core_ai.analysis.memory import analyze_memory
 from kubeoptix_core_ai.analysis.probes import analyze_probes
 from kubeoptix_core_ai.analysis.qos import analyze_qos
+from kubeoptix_core_ai.analysis.quota import analyze_quota
 from kubeoptix_core_ai.analysis.replicas import analyze_replicas
 from kubeoptix_core_ai.analysis.resources import analyze_resources
 from kubeoptix_core_ai.analysis.scheduling import analyze_scheduling
 from kubeoptix_core_ai.analysis.security import analyze_security
+from kubeoptix_core_ai.analysis.secrets import analyze_secrets
 from kubeoptix_core_ai.analysis.storage import analyze_storage
 from kubeoptix_core_ai.analysis.workload_node import analyze_workload_node
 from kubeoptix_core_ai.config import AnalyzerConfig
@@ -50,7 +52,9 @@ _DETERMINISTIC_ANALYZERS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("autoscaling", analyze_autoscaling),
     ("probes", analyze_probes),
     ("scheduling", analyze_scheduling),
+    ("quotas", analyze_quota),
     ("armazenamento", analyze_storage),
+    ("secrets", analyze_secrets),
     ("inventário", analyze_inventory),
     ("events", analyze_events),
     ("workload-node", analyze_workload_node),
@@ -177,6 +181,16 @@ class AnalysisEngine:
         if bundle.parse_errors:
             limitations.append(
                 f"{len(bundle.parse_errors)} erro(s) de parsing durante ingestão."
+            )
+        if not bundle.resource_quotas:
+            limitations.append(
+                "ResourceQuotas não disponíveis no snapshot: saturação por recurso "
+                "do namespace não avaliada."
+            )
+        if not bundle.limit_ranges:
+            limitations.append(
+                "LimitRanges não disponíveis no snapshot: defaults e restrições "
+                "de admission não avaliados."
             )
         if bundle.configmaps and not bundle.workloads:
             limitations.append(

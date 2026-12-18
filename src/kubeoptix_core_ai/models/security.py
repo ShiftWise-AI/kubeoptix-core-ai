@@ -87,6 +87,7 @@ class ServiceAccountSpec(BaseModel):
     name: str
     namespace: str
     automount_service_account_token: bool | None = None
+    image_pull_secret_names: tuple[str, ...] = ()
     source: DataSourceRef
 
 

@@ -54,12 +54,42 @@ def _pvc_workload_refs(ctx: AnalysisContext) -> dict[str, list[tuple[str, str | 
     return refs
 
 
+def _workload_nodes(ctx: AnalysisContext, pvc_name: str) -> dict[str, set[str]]:
+    result: dict[str, set[str]] = defaultdict(set)
+    for workload in ctx.workloads:
+        if not any(
+            volume.volume_type == "persistentVolumeClaim"
+            and volume.claim_name == pvc_name
+            for volume in workload.volumes
+        ):
+            continue
+        for placement in workload.placements:
+            if placement.node_name:
+                result[workload.name].add(placement.node_name)
+    return result
+
+
+def _topology_matches(node_labels: dict[str, str], topology: tuple[dict[str, str], ...]) -> bool:
+    for term in topology:
+        if all(
+            key in node_labels and node_labels[key] in set(value.split(","))
+            for key, value in term.items()
+        ):
+            return True
+    return False
+
+
 def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     namespace = ctx.namespace
     pvc_by_name = {pvc.name: pvc for pvc in ctx.pvcs}
     pv_by_name = {pv.name: pv for pv in ctx.persistent_volumes}
     sc_by_name = {sc.name: sc for sc in ctx.storage_classes}
     pvc_refs = _pvc_workload_refs(ctx)
+    attachment_by_pv: dict[str, list] = defaultdict(list)
+    for attachment in ctx.volume_attachments:
+        if attachment.persistent_volume_name:
+            attachment_by_pv[attachment.persistent_volume_name].append(attachment)
+    nodes_by_name = {node.name: node for node in ctx.nodes}
     pvc_collection_complete = _resource_collection_complete(
         ctx,
         "persistentvolumeclaims",
@@ -206,7 +236,7 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             recommendation=recommendation,
             limitation=(
                 "Request/status declarados são um snapshot; ausência de métricas de "
-                "volume impede medir uso e espaço livre em tempo real."
+                "volume impede medir usage, espaço livre, IOPS e latência."
             ),
             sources=(pvc.source,),
         )
@@ -268,6 +298,153 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 ),
                 sources=(pvc.source,),
             )
+        pv = pv_by_name.get(pvc.volume_name or "")
+        if pv is not None:
+            workload_names = sorted(
+                {workload for workload, _ in pvc_refs.get(pvc.name, [])}
+            )
+            builder.add(
+                category="STORAGE",
+                severity=Severity.INFO,
+                confidence=Confidence.HIGH,
+                namespace=namespace,
+                evidence=(
+                    EvidenceItem(
+                        description="Correlação PVC, PV e workloads",
+                        value=(
+                            f"pvc={pvc.name}, pv={pv.name}, "
+                            f"workloads={','.join(workload_names) or 'sem referência coletada'}"
+                        ),
+                        file_path=pvc.source.file_path,
+                    ),
+                ),
+                analysis=(
+                    f"PVC `{pvc.name}` está correlacionado ao PV `{pv.name}`"
+                    + (
+                        f" e aos workloads `{', '.join(workload_names)}`."
+                        if workload_names
+                        else "; nenhum workload coletado referencia este PVC."
+                    )
+                ),
+                limitation=(
+                    "A correlação usa binding declarativo; usage, IOPS e latência "
+                    "do backend não foram fornecidos."
+                ),
+                sources=(pvc.source, pv.source)
+                + tuple(
+                    workload.source
+                    for workload in ctx.workloads
+                    if workload.name in workload_names
+                ),
+            )
+
+            attachments = attachment_by_pv.get(pv.name, [])
+            if pv.csi_driver and not attachments:
+                builder.add(
+                    category="STORAGE",
+                    severity=Severity.INFO,
+                    confidence=Confidence.LOW,
+                    namespace=namespace,
+                    evidence=(
+                        EvidenceItem(
+                            description="Attachment CSI ausente no snapshot",
+                            value=f"pv={pv.name}, pvc={pvc.name}, driver={pv.csi_driver}",
+                            file_path=pv.source.file_path,
+                        ),
+                    ),
+                    analysis=(
+                        f"O PV CSI `{pv.name}` foi correlacionado ao PVC `{pvc.name}`, "
+                        "mas nenhum VolumeAttachment foi coletado."
+                    ),
+                    limitation=(
+                        "O volume pode estar montado sem attachment no snapshot, "
+                        "desanexado ou a coleção de VolumeAttachment estar incompleta."
+                    ),
+                    sources=(pvc.source, pv.source),
+                )
+            attachment_nodes = {
+                attachment.node_name
+                for attachment in attachments
+                if attachment.node_name
+            }
+            observed_nodes = {
+                node
+                for values in _workload_nodes(ctx, pvc.name).values()
+                for node in values
+            }
+            if "ReadWriteOnce" in pvc.access_modes and (
+                len(attachment_nodes) > 1
+                or len(observed_nodes) > 1
+                or (attachment_nodes and observed_nodes and attachment_nodes != observed_nodes)
+            ):
+                builder.add(
+                    category="STORAGE",
+                    severity=Severity.HIGH,
+                    confidence=Confidence.HIGH,
+                    namespace=namespace,
+                    evidence=(
+                        EvidenceItem(
+                            description="PVC RWO e nós de attachment divergentes",
+                            value=(
+                                f"pvc={pvc.name}, pv={pv.name}, "
+                                f"attachedNodes={','.join(sorted(attachment_nodes)) or '—'}, "
+                                f"workloadNodes={','.join(sorted(observed_nodes)) or '—'}"
+                            ),
+                            file_path=pv.source.file_path,
+                        ),
+                    ),
+                    analysis=(
+                        f"O PV RWO `{pv.name}` é observado em nós de attachment "
+                        "ou de workload incompatíveis."
+                    ),
+                    impact=(
+                        "A anexação multi-attach pode impedir inicialização ou "
+                        "manutenção dos Pods."
+                    ),
+                    recommendation=(
+                        "Consolidar Pods no mesmo nó/topologia ou usar um modo e "
+                        "backend compatíveis com acesso concorrente."
+                    ),
+                    sources=(pvc.source, pv.source)
+                    + tuple(item.source for item in attachments),
+                )
+
+            topology_nodes = attachment_nodes | observed_nodes
+            if pv.topology and topology_nodes and nodes_by_name:
+                mismatches = sorted(
+                    node_name
+                    for node_name in topology_nodes
+                    if node_name in nodes_by_name
+                    and not _topology_matches(nodes_by_name[node_name].labels, pv.topology)
+                )
+                if mismatches:
+                    builder.add(
+                        category="STORAGE",
+                        severity=Severity.HIGH,
+                        confidence=Confidence.HIGH,
+                        namespace=namespace,
+                        evidence=(
+                            EvidenceItem(
+                                description="Topologia do PV incompatível com nó observado",
+                                value=(
+                                    f"pv={pv.name}, nodes={','.join(mismatches)}, "
+                                    f"topology={pv.topology}"
+                                ),
+                                file_path=pv.source.file_path,
+                            ),
+                        ),
+                        analysis=(
+                            f"O PV `{pv.name}` restringe topologia que não corresponde "
+                            f"aos nós observados `{', '.join(mismatches)}`."
+                        ),
+                        impact="Montagem ou attachment do volume pode ficar bloqueado.",
+                        recommendation=(
+                            "Alinhar node affinity do workload, PV e topologia do provisionador."
+                        ),
+                        sources=(pv.source,)
+                        + tuple(nodes_by_name[node].source for node in mismatches)
+                        + tuple(item.source for item in attachments),
+                    )
         if pvc.storage_class and pvc.storage_class not in sc_by_name and _resource_collection_complete(
             ctx,
             "storageclasses",
@@ -334,6 +511,67 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 "backend não foi coletada."
             ),
             sources=(pv.source,),
+        )
+
+    for attachment in ctx.volume_attachments:
+        pv = pv_by_name.get(attachment.persistent_volume_name or "")
+        pvc = (
+            next(
+                (
+                    item
+                    for item in ctx.pvcs
+                    if item.volume_name == attachment.persistent_volume_name
+                ),
+                None,
+            )
+            if attachment.persistent_volume_name
+            else None
+        )
+        failed = bool(attachment.attach_error or attachment.detach_error)
+        severity = (
+            Severity.HIGH
+            if failed or attachment.attached is False
+            else Severity.INFO
+        )
+        builder.add(
+            category="STORAGE",
+            severity=severity,
+            confidence=Confidence.HIGH,
+            namespace=namespace,
+            evidence=(
+                EvidenceItem(
+                    description="VolumeAttachment CSI",
+                    value=(
+                        f"name={attachment.name}, attached={attachment.attached}, "
+                        f"pv={attachment.persistent_volume_name or '—'}, "
+                        f"node={attachment.node_name or '—'}, "
+                        f"attacher={attachment.attacher or '—'}"
+                    ),
+                    file_path=attachment.source.file_path,
+                ),
+            ),
+            analysis=(
+                f"VolumeAttachment `{attachment.name}` está "
+                f"{'attached' if attachment.attached else 'não attached ou sem status'} "
+                f"ao PV `{attachment.persistent_volume_name or 'não informado'}`."
+            ),
+            impact=(
+                "A anexação CSI pode impedir o volume de ser montado pelo Pod."
+                if failed or attachment.attached is False
+                else None
+            ),
+            recommendation=(
+                "Validar o driver CSI, nó alvo e eventos de attachment."
+                if failed or attachment.attached is False
+                else None
+            ),
+            limitation=(
+                "O VolumeAttachment não mede uso, IOPS nem latência do volume; "
+                "a saúde do backend não é inferida."
+            ),
+            sources=(attachment.source,)
+            + ((pv.source,) if pv is not None else ())
+            + ((pvc.source,) if pvc is not None else ()),
         )
 
     for storage_class in ctx.storage_classes:

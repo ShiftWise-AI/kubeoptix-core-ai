@@ -132,6 +132,11 @@ def parse_service_account(file_path: Path) -> ServiceAccountSpec:
         automount_service_account_token=(
             raw_automount if isinstance(raw_automount, bool) else None
         ),
+        image_pull_secret_names=tuple(
+            str(item["name"])
+            for item in document.get("imagePullSecrets") or []
+            if isinstance(item, dict) and item.get("name") is not None
+        ),
         source=source,
     )
 
