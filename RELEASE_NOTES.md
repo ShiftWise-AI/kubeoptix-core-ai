@@ -68,3 +68,7 @@
   `kubernetes.io/service-name` label. Secret contents are excluded from
   findings, reports, logs, normalized models, and YAML parse errors. Every
   generated dependency edge retains field-level evidence and source files. (#68)
+- ConfigMaps are no longer reported as unreferenced when no workloads were
+  available for reference analysis. Reports retain the collected ConfigMap
+  inventory and record the assessment limitation, while preserving orphan
+  detection when workloads are available. (#91)
