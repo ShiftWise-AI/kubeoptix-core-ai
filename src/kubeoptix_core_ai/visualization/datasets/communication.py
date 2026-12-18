@@ -7,6 +7,10 @@ from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.models import DiagramEdge, DiagramNode, FlowchartDataset
 from kubeoptix_core_ai.visualization.provenance import from_source, matched
+from kubeoptix_core_ai.visualization.route_labels import (
+    route_admission_label,
+    tls_edge_label,
+)
 from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
 
 _RUNTIME_SIGNAL_LABELS: dict[str, str] = {
@@ -44,11 +48,8 @@ def _service_port_label(service: ServiceSpec | None, route: RouteSpec | None) ->
     return None
 
 
-def _tls_edge_label(route: RouteSpec) -> str:
-    termination = route.tls_termination or "none"
-    if route.tls_insecure_policy == "Allow":
-        return f"TLS {termination} (HTTP permitido)"
-    return f"TLS {termination}"
+_tls_edge_label = tls_edge_label
+_route_admission_label = route_admission_label
 
 
 def _external_client_node(route: RouteSpec) -> DiagramNode:
@@ -174,7 +175,7 @@ def build_external_communication_diagrams(
                     source_id=router.id,
                     target_id=f"route_{route.name}",
                     edge_type="router_admitted",
-                    label="Admitted",
+                    label=_route_admission_label(route),
                     evidence=(
                         from_source(
                             route.source,
@@ -242,6 +243,14 @@ def build_external_communication_diagrams(
                         ),
                     )
                 )
+            if not svc.selector:
+                _add_selectorless_backend_nodes(
+                    svc,
+                    bundle.context.endpoints,
+                    nodes,
+                    edges,
+                    _add_node,
+                )
 
         if not edges:
             continue
@@ -273,8 +282,6 @@ def build_internal_communication_diagrams(
 
     for svc in sorted(services, key=lambda s: s.name):
         matched_workloads = workloads_for_service(svc, workloads)
-        if not matched_workloads:
-            continue
 
         port_label = _service_port_label(svc, None)
         nodes = [_service_node(svc, port_hint=port_label)]
@@ -296,6 +303,14 @@ def build_internal_communication_diagrams(
                     ),
                 )
             )
+        if not svc.selector:
+            _add_selectorless_backend_nodes(
+                svc,
+                bundle.context.endpoints,
+                nodes,
+                edges,
+                lambda node: None if node.id in {item.id for item in nodes} else nodes.append(node),
+            )
 
         diagrams.append(
             FlowchartDataset(
@@ -308,6 +323,85 @@ def build_internal_communication_diagrams(
         )
 
     return tuple(diagrams)
+
+
+def _add_selectorless_backend_nodes(
+    service: ServiceSpec,
+    endpoints,
+    nodes: list[DiagramNode],
+    edges: list[DiagramEdge],
+    add_node,
+) -> None:
+    existing_ids = {node.id for node in nodes}
+    candidates = tuple(
+        endpoint
+        for endpoint in endpoints
+        if endpoint.service_name == service.name
+        and endpoint.namespace in {"", service.namespace}
+    )
+    if service.external_name:
+        node = DiagramNode(
+            id=f"external_{service.name}",
+            node_type="external",
+            label=f"External / {service.external_name}",
+            provenance=(from_source(service.source, field_path="spec.externalName"),),
+        )
+        add_node(node)
+        edges.append(
+            DiagramEdge(
+                source_id=f"svc_{service.name}",
+                target_id=node.id,
+                edge_type="external_backend",
+                label="ExternalName",
+                evidence=(
+                    from_source(service.source, field_path="spec.externalName"),
+                ),
+            )
+        )
+    elif candidates:
+        for endpoint in candidates:
+            node = DiagramNode(
+                id=f"endpoint_{endpoint.resource_kind}_{endpoint.name}",
+                node_type="service",
+                label=f"{endpoint.resource_kind}/{endpoint.name}",
+                provenance=(from_source(endpoint.source),),
+            )
+            add_node(node)
+            edges.append(
+                DiagramEdge(
+                    source_id=f"svc_{service.name}",
+                    target_id=node.id,
+                    edge_type="custom_backend",
+                    label="ready" if endpoint.ready_addresses else "no ready endpoint",
+                    evidence=(from_source(endpoint.source),),
+                )
+            )
+    else:
+        node_id = f"custom_{service.name}"
+        if node_id not in existing_ids:
+            add_node(
+                DiagramNode(
+                    id=node_id,
+                    node_type="external",
+                    label="Custom / endpoint not collected",
+                    provenance=(
+                        from_source(
+                            service.source,
+                            field_path="spec.selector",
+                            description="Selectorless Service",
+                        ),
+                    ),
+                )
+            )
+        edges.append(
+            DiagramEdge(
+                source_id=f"svc_{service.name}",
+                target_id=node_id,
+                edge_type="custom_backend",
+                label="selector absent; backend unverified",
+                evidence=(from_source(service.source, field_path="spec.selector"),),
+            )
+        )
 
 
 def build_external_dependencies_diagrams(
@@ -364,24 +458,38 @@ def build_external_dependencies_diagrams(
                 )
             )
 
-        pull_secret_set = set(wl.image_pull_secrets)
-        for secret_name in wl.referenced_secrets:
-            node_id = f"sec_{wl.name}_{secret_name}"
-            if secret_name in pull_secret_set:
-                edge_type = "image_pull_credential"
-                edge_label = "imagePullSecrets"
-                field_path = "spec.template.spec.imagePullSecrets"
-            else:
-                edge_type = "config_injection"
-                edge_label = "envFrom"
-                field_path = "envFrom.secretRef"
+        for reference in wl.resource_references:
+            prefix = {
+                "ConfigMap": "cm",
+                "Secret": "sec",
+                "PersistentVolumeClaim": "pvc",
+            }.get(reference.resource_kind, "ref")
+            node_id = f"{prefix}_{wl.name}_{reference.name}"
+            edge_type = (
+                "image_pull_credential"
+                if reference.usage == "imagePullSecrets"
+                else "storage"
+                if reference.resource_kind == "PersistentVolumeClaim"
+                else "config_injection"
+            )
             if node_id not in seen:
                 nodes.append(
                     DiagramNode(
                         id=node_id,
-                        node_type="secret",
-                        label=f"Secret/{secret_name}",
-                        provenance=(from_source(wl.source, field_path=field_path),),
+                        node_type=(
+                            "secret"
+                            if reference.resource_kind == "Secret"
+                            else "storage"
+                            if reference.resource_kind == "PersistentVolumeClaim"
+                            else "config"
+                        ),
+                        label=f"{reference.resource_kind}/{reference.name}",
+                        provenance=(
+                            from_source(
+                                wl.source,
+                                field_path=reference.source.field_path,
+                            ),
+                        ),
                     )
                 )
                 seen.add(node_id)
@@ -390,8 +498,13 @@ def build_external_dependencies_diagrams(
                     source_id=f"wl_{wl.name}",
                     target_id=node_id,
                     edge_type=edge_type,
-                    label=edge_label,
-                    evidence=(from_source(wl.source, field_path=field_path),),
+                    label=reference.usage,
+                    evidence=(
+                        from_source(
+                            wl.source,
+                            field_path=reference.source.field_path,
+                        ),
+                    ),
                 )
             )
 

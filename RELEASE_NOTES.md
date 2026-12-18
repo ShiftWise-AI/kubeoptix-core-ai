@@ -22,6 +22,11 @@
   capacity, access modes, StorageClass, CSI drivers, topology, VolumeSnapshots,
   and backup resources. Event and collection metadata now preserve per-domain
   collection state and explicit temporal limitations. (#67)
+- Route, Service, workload, and dependency correlation with Endpoints and
+  EndpointSlice support, TLS termination and router admission state, and
+  evidence-backed dependency statuses: matched, unmatched, ambiguous, or stale.
+  Workload references now distinguish ConfigMap, Secret, image pull, environment,
+  projected volume, and PVC usage without retaining Secret values. (#68)
 
 ### Fixed
 
@@ -50,3 +55,9 @@
   remain distinct, and Events are aggregated by reason/resource with
   OOM, probe, HPA, volume, and scheduling correlations. Invalid or incomplete
   Event windows now reduce confidence and retain a snapshot limitation. (#67)
+- A Route configured with `insecureEdgeTerminationPolicy: Allow` no longer proves
+  that HTTP is effectively reachable, and selectorless Services are classified
+  as External or Custom rather than silently matched to workloads. Secret
+  contents are excluded from findings, reports, logs, and normalized models.
+  Every generated dependency edge retains field-level evidence and source files.
+  (#68)
