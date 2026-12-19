@@ -1401,6 +1401,7 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Posicionamiento en la flota (percentiles P10 / P50 / P90)",
         "Posizionamento nella flotta (percentili P10 / P50 / P90)",
     ),
+    "Razão uso/request": ("Usage/request ratio", "Relación uso/request", "Rapporto utilizzo/request"),
     "Workloads contínuos avaliados: {count}.": (
         "Continuous workloads evaluated: {count}.",
         "Workloads continuos evaluados: {count}.",

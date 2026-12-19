@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
@@ -693,6 +694,12 @@ def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_ml_insights_lists_every_workload_and_flags_batch_exclusion(tmp_path: Path, locale: str) -> None:
     workloads = [_workload(name) for name in ("api", "web", "worker", "lonely")] + [_workload("nightly", "CronJob")]
+    for index in (0, 4):
+        workload = workloads[index]
+        container = workload.containers[0].model_copy(update={
+            "cpu_request": parse_cpu_quantity("100m", source=workload.source, field_path="resources.requests.cpu"),
+        })
+        workloads[index] = workload.model_copy(update={"containers": (container,)})
     findings = [
         _finding("MLCLUST", evidence=(("Composição dos grupos", "[api, web]; [worker]"),)),
         _finding("MLFLEET", workload="api", evidence=(("Feature: cpu_request_m", "valor=900m, P10=100m, P50=110m, P90=500m"),)),
@@ -702,10 +709,7 @@ def test_ml_insights_lists_every_workload_and_flags_batch_exclusion(tmp_path: Pa
     texts = [text.text or "" for text in _elements(path, "text")]
     for name in ("api", "web", "worker", "lonely", "nightly"):
         assert f"• {name}" in texts
-    assert any(
-        report_charts._t("Workloads contínuos avaliados: {count}.", locale).format(count=0) in text
-        for text in texts
-    )
+    assert report_charts._t("Workloads contínuos avaliados: {count}.", locale).format(count=1) in texts
     assert any(
         report_charts._t("Clusters de Perfil de Recursos (K-Means & Isolation Forest)", locale) in text
         for text in texts
@@ -732,7 +736,7 @@ def test_ml_insights_renders_anomaly_score_and_each_fleet_metric(tmp_path: Path)
         _finding("MLANOM", workload="api", evidence=(("Isolation Forest", "decision_function=-0.143, contamination=0.1"),)),
         _finding("MLFLEET", workload="api", evidence=(
             ("Feature: cpu_request_m", "valor=900m, P10=100m, P50=300m, P90=700m"),
-            ("Feature: mem_request_mib", "valor=512MiB, P10=128MiB, P50=256MiB, P90=768MiB"),
+            ("Feature: mem_request_mib", "valor=512Mi, P10=128Mi, P50=256Mi, P90=768Mi"),
         )),
     ]
     path = tmp_path / "ml-metrics.png"
@@ -745,13 +749,56 @@ def test_ml_insights_renders_anomaly_score_and_each_fleet_metric(tmp_path: Path)
 
     assert "Anomalia (-0.143)" in texts
     assert "CPU · api" in texts and "Memória · api" in texts
-    assert sum(text.startswith("Workload: api") for text in texts) == 2
-    assert len([
-        rect for rect in _elements(path, "rect")
+    assert {"Workload: api · 900m", "P10 100m", "P50 300m", "P90 700m"} <= set(texts)
+    assert {"Workload: api · 512Mi", "P10 128Mi", "P50 256Mi", "P90 768Mi"} <= set(texts)
+    rects = _elements(path, "rect")
+    panels = [
+        rect for rect in rects
         if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
-    ]) == 4
-    assert any(element.get("stroke") == "#DBEAFE" for element in _elements(path, "path"))
-    assert svg.getroot().get("height", "").isdigit()
+    ]
+    assert len(panels) == 4
+    top, left, right, fleet = panels
+    assert left.get("y") == right.get("y")
+    assert top.get("width") == fleet.get("width")
+    assert float(top.attrib["y"]) + float(top.attrib["height"]) < float(fleet.attrib["y"])
+    assert float(fleet.attrib["y"]) + float(fleet.attrib["height"]) < float(svg.getroot().attrib["height"])
+    assert svg.getroot().get("width") == "1400"
+    assert rects[0].get("fill") == "#FFFFFF"
+    bands = [rect for rect in rects if rect.get("fill") == "#DBEAFE"]
+    pins = [circle for circle in _elements(path, "circle") if circle.get("fill") == "#EA580C"]
+    medians = [line for line in _elements(path, "path") if line.get("stroke") == "#1D4ED8"]
+    for band, pin, median, pin_fraction, median_fraction in zip(
+        bands, pins, medians, (800 / 600, 384 / 640), (200 / 600, 128 / 640), strict=True,
+    ):
+        x, width = float(band.attrib["x"]), float(band.attrib["width"])
+        assert float(pin.attrib["cx"]) == pytest.approx(x + width * pin_fraction)
+        assert float(pin.attrib["cy"]) == pytest.approx(float(band.attrib["y"]) + float(band.attrib["height"]) / 2)
+        median_x = float(re.search(r"-?\d+(?:\.\d+)?", median.attrib["d"])[0])
+        assert median_x == pytest.approx(x + width * median_fraction)
+
+
+def test_ml_insights_keeps_long_anomalous_workload_inside_one_of_three_cards(tmp_path: Path) -> None:
+    workload = "worker-" * 20 + "anomalous"
+    findings = [
+        _finding("MLCLUST", evidence=(("Composição dos grupos", f"[api]; [{workload}]; [web]"),)),
+        _finding("MLANOM", workload=workload, evidence=(("Isolation Forest", "decision_function=-0.221"),)),
+    ]
+    path = tmp_path / "ml-long-name.png"
+    report_charts.render_ml_insights_png(_bundle(findings=findings), path)
+
+    rects = _elements(path, "rect")
+    _, *cards = [rect for rect in rects if rect.get("stroke") == "#E2E8F0"]
+    assert len(cards) == 3 and len({card.get("y") for card in cards}) == 1
+    middle = cards[1]
+    chip = [rect for rect in rects if rect.get("fill") == "#EFF6FF"][1]
+    badge = next(rect for rect in rects if rect.get("fill") == "#FFF7ED")
+    assert float(chip.attrib["height"]) > 25
+    assert float(badge.attrib["x"]) + float(badge.attrib["width"]) < (
+        float(middle.attrib["x"]) + float(middle.attrib["width"])
+    )
+    text = [item.text or "" for item in _elements(path, "text") if item.get("fill") == "#1D4ED8"]
+    assert "".join(text[1:-1]).removeprefix("•").strip() == workload
+    assert "Anomalia (-0.221)" in [item.text for item in _elements(path, "text")]
 
 
 def test_ml_insights_omits_fleet_panel_without_fleet_findings(tmp_path: Path) -> None:
@@ -767,6 +814,17 @@ def test_ml_insights_omits_fleet_panel_without_fleet_findings(tmp_path: Path) ->
         rect for rect in _elements(path, "rect")
         if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
     ]) == 1
+
+
+def test_ml_insights_does_not_plot_malformed_fleet_values(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    path = tmp_path / "ml-invalid-fleet.png"
+    finding = _finding("MLFLEET", workload="api", evidence=(
+        ("Feature: cpu_request_m", "valor=900m, P10=100m, P50=300m, P90=700Mi"),
+    ))
+    report_charts.render_ml_insights_png(_bundle(findings=[finding]), path)
+
+    assert "Evidência MLFLEET inválida para api (cpu_request_m)" in caplog.text
+    assert not _elements(path, "circle")
 
 
 def test_capacity_dataset_treats_best_effort_requests_as_zero() -> None:

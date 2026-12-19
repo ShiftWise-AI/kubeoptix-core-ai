@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import math
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -9,6 +11,7 @@ from contextlib import AbstractContextManager
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
+from textwrap import wrap
 from typing import TYPE_CHECKING, Any
 
 import drawsvg
@@ -45,6 +48,7 @@ if TYPE_CHECKING:
     from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 
 WIDTH = 1400
+logger = logging.getLogger(__name__)
 _THEME = KUBEOPTIX_THEME
 _SEVERITY_COLORS = {
     Severity.CRITICAL: "#DC2626",
@@ -1775,22 +1779,30 @@ def _ml_clusters(findings: tuple[Any, ...]) -> list[list[str]]:
 def _fleet_markers(
     findings: tuple[Any, ...],
 ) -> list[tuple[str, str, dict[str, float], dict[str, str]]]:
-    pattern = re.compile(r"(valor|P10|P50|P90)=(-?\d+(?:\.\d+)?)([A-Za-z]*)")
+    pattern = re.compile(r"(?:^|,\s*)(valor|P10|P50|P90)=(-?\d+(?:\.\d+)?)([A-Za-z]*)(?=\s*(?:,|$))")
     markers = []
     for finding in findings:
         if finding.category != "MLFLEET":
             continue
         for evidence in finding.evidence:
-            if not evidence.description.startswith("Feature:") or not evidence.value:
+            if not evidence.description.startswith("Feature:"):
                 continue
-            matches = {key: (float(number), f"{number}{unit}") for key, number, unit in pattern.findall(evidence.value)}
-            if len(matches) == 4:
-                feature = evidence.description.split(":", 1)[1].strip()
-                markers.append((
-                    finding.workload or "", feature,
-                    {key: value for key, (value, _) in matches.items()},
-                    {key: text for key, (_, text) in matches.items()},
-                ))
+            feature = evidence.description.split(":", 1)[1].strip()
+            matches = pattern.findall(evidence.value or "")
+            values = {key: float(number) for key, number, _ in matches}
+            if (
+                len(matches) != 4
+                or len(values) != 4
+                or len({unit for _, _, unit in matches}) != 1
+                or not all(map(math.isfinite, values.values()))
+                or not values["P10"] <= values["P50"] <= values["P90"]
+            ):
+                logger.warning("Evidência MLFLEET inválida para %s (%s)", finding.workload, feature)
+                continue
+            markers.append((
+                finding.workload or "", feature, values,
+                {key: f"{number}{unit}" for key, number, unit in matches},
+            ))
     return markers
 
 
@@ -1814,8 +1826,8 @@ def render_ml_insights_png(
     locale: str = "pt-BR",
 ) -> None:
     from kubeoptix_core_ai.ml.features import (
-        has_numeric_resource_profile,
         infer_workload_role,
+        is_clustering_eligible,
     )
 
     findings = _bundle_findings(bundle)
@@ -1823,10 +1835,7 @@ def render_ml_insights_png(
     by_name = {workload.name: workload for workload in workloads}
     groups = _ml_clusters(findings)
     clustered = {name for names in groups for name in names}
-    continuous = [
-        workload for workload in workloads
-        if workload.kind not in {"Job", "CronJob"} and has_numeric_resource_profile(workload)
-    ]
+    continuous_count = sum(is_clustering_eligible(workload) for workload in workloads)
     other_names = [workload.name for workload in workloads if workload.name not in clustered]
     anomaly_scores = {
         finding.workload: next(
@@ -1842,19 +1851,34 @@ def render_ml_insights_png(
     subtitle_lines = wrap_text_lines(_t(subtitle, locale), 118, max_lines=2)
     upper_top = 104 + 20 * (len(subtitle_lines) - 1)
     upper_x, panel_w, panel_pad = OUTER_PADDING, WIDTH - OUTER_PADDING * 2, 20
-    cluster_gap, columns = 16, min(3, max(1, len(groups)))
-    card_w = (panel_w - panel_pad * 2 - cluster_gap * (columns - 1)) / columns
-    cluster_rows = [groups[index:index + columns] for index in range(0, len(groups), columns)]
-    row_heights = [
-        58 + 34 * max(len(names) for names in row)
-        for row in cluster_rows
-    ]
-    cursor = upper_top + 58
-    for row_height in row_heights:
-        cursor += row_height + 14
-    if other_names:
-        cursor += 34 + 32 * len(other_names)
-    upper_height = max(124, cursor - upper_top + 34)
+    cluster_gap = 16
+    cluster_rows = [groups[index:index + 3] for index in range(0, len(groups), 3)]
+    if len(cluster_rows) > 1 and len(cluster_rows[-1]) == 1:
+        cluster_rows[-1].insert(0, cluster_rows[-2].pop())
+    content_w = panel_w - panel_pad * 2
+
+    def pills(names: list[str], width: float) -> list[tuple[list[str], str]]:
+        result = []
+        for name in names:
+            score = anomaly_scores.get(name)
+            badge = _t("Anomalia ({score})", locale).format(score=score) if score else ""
+            chip_space = width - (_anomaly_badge_width(badge) + 8 if badge else 0)
+            chars = int((chip_space - 18) / (12 * _MONO_CHAR_W))
+            result.append((wrap(f"• {name}", chars, break_on_hyphens=False), badge))
+        return result
+
+    rows = []
+    for row in cluster_rows:
+        card_w = (content_w - cluster_gap * (len(row) - 1)) / len(row)
+        cards = [(names, pills(names, card_w - 28)) for names in row]
+        row_height = 48 + max(_ml_pills_height(items) for _, items in cards)
+        rows.append((card_w, row_height, cards))
+    other_pills = pills(other_names, content_w)
+    upper_height = max(
+        124,
+        52 + sum(row_height + 14 for _, row_height, _ in rows)
+        + (28 + _ml_pills_height(other_pills) if other_pills else 0) + 34,
+    )
     fleet_markers = _fleet_markers(findings)
     fleet_top = upper_top + upper_height + 18
     fleet_height = 54 + 118 * len(fleet_markers) + 20 if fleet_markers else 0
@@ -1871,32 +1895,24 @@ def render_ml_insights_png(
         font_family="DejaVu Sans", font_weight="bold",
     ))
     y = upper_top + 52
-    for row_index, (row, row_height) in enumerate(zip(cluster_rows, row_heights, strict=True)):
-        for column, names in enumerate(row):
+    cluster_index = 0
+    for card_w, row_height, cards in rows:
+        for column, (names, items) in enumerate(cards):
+            cluster_index += 1
             x = upper_x + panel_pad + column * (card_w + cluster_gap)
             drawing.append(drawsvg.Rectangle(
                 x, y, card_w, row_height, rx=10,
                 fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.2,
             ))
             roles = sorted({infer_workload_role(by_name[name]) for name in names if name in by_name})
-            cluster_label = _t("Cluster {index}", locale).format(index=row_index * columns + column + 1)
+            cluster_label = _t("Cluster {index}", locale).format(index=cluster_index)
             if roles:
                 cluster_label += f" · {'/'.join(roles)}"
             drawing.append(drawsvg.Text(
                 ellipsize(cluster_label, 42), 15, x + 14, y + 27,
                 fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
             ))
-            for name_index, name in enumerate(names):
-                row_y = y + 39 + name_index * 34
-                score = anomaly_scores.get(name)
-                badge_label = _t("Anomalia ({score})", locale).format(score=score) if score else ""
-                badge_w = min(158, len(badge_label) * 6.7 + 18) if score else 0
-                max_chip_w = card_w - 28 - (badge_w + 8 if score else 0)
-                display_name = ellipsize(f"• {name}", max(1, int((max_chip_w - 18) / 7.8)))
-                chip_w = min(max_chip_w, max(92, len(display_name) * 7.8 + 18))
-                _draw_ml_chip(drawing, x + 14, row_y, chip_w, display_name)
-                if score:
-                    _draw_anomaly_badge(drawing, x + 14 + chip_w + 8, row_y, badge_w, badge_label)
+            _draw_ml_pills(drawing, x + 14, y + 39, items)
         y += row_height + 14
 
     if not groups and not other_names:
@@ -1905,28 +1921,16 @@ def render_ml_insights_png(
             upper_x + panel_pad, upper_top + 78, fill=_THEME["text_secondary"],
             font_family="DejaVu Sans",
         ))
-    if other_names:
+    if other_pills:
         other_y = y + 4
         drawing.append(drawsvg.Text(
             _t("Workloads fora dos clusters:", locale), 13, upper_x + panel_pad, other_y,
             fill=_THEME["text_secondary"], font_family="DejaVu Sans", font_weight="bold",
         ))
-        for name_index, name in enumerate(other_names):
-            row_y = other_y + 12 + name_index * 32
-            score = anomaly_scores.get(name)
-            badge_label = _t("Anomalia ({score})", locale).format(score=score) if score else ""
-            badge_w = min(158, len(badge_label) * 6.7 + 18) if score else 0
-            max_chip_w = min(860, panel_w - 2 * panel_pad - (badge_w + 8 if score else 0))
-            display_name = ellipsize(f"• {name}", max(1, int((max_chip_w - 18) / 7.8)))
-            chip_w = min(max_chip_w, max(92, len(display_name) * 7.8 + 18))
-            _draw_ml_chip(drawing, upper_x + panel_pad, row_y, chip_w, display_name)
-            if score:
-                _draw_anomaly_badge(
-                    drawing, upper_x + panel_pad + chip_w + 8, row_y, badge_w, badge_label,
-                )
+        _draw_ml_pills(drawing, upper_x + panel_pad, other_y + 12, other_pills)
     note_y = upper_top + upper_height - 18
     drawing.append(drawsvg.Text(
-        _t("Workloads contínuos avaliados: {count}.", locale).format(count=len(continuous)),
+        _t("Workloads contínuos avaliados: {count}.", locale).format(count=continuous_count),
         12, upper_x + panel_pad, note_y, fill=_THEME["text_muted"], font_family="DejaVu Sans",
     ))
     if fleet_markers:
@@ -1935,26 +1939,38 @@ def render_ml_insights_png(
     save_drawing(drawing, output_path)
 
 
-def _draw_ml_chip(drawing: drawsvg.Drawing, x: float, y: float, width: float, label: str) -> None:
-    drawing.append(drawsvg.Rectangle(
-        x, y, width, 25, rx=12, fill="#EFF6FF",
-    ))
-    drawing.append(drawsvg.Text(
-        label, 12, x + width / 2, centered_text_y(y, 25, 12),
-        fill="#1D4ED8", font_family="DejaVu Sans Mono", text_anchor="middle",
-    ))
+def _ml_pills_height(items: list[tuple[list[str], str]]) -> int:
+    return sum(34 + 16 * (len(lines) - 1) for lines, _ in items)
 
 
-def _draw_anomaly_badge(
-    drawing: drawsvg.Drawing, x: float, y: float, width: float, label: str,
+def _anomaly_badge_width(label: str) -> float:
+    return len(label) * 6.7 + 18
+
+
+def _draw_ml_pills(
+    drawing: drawsvg.Drawing, x: float, y: float, items: list[tuple[list[str], str]],
 ) -> None:
-    drawing.append(drawsvg.Rectangle(
-        x, y, width, 25, rx=12, fill="#FFF7ED", stroke="#EA580C", stroke_width=1,
-    ))
-    drawing.append(drawsvg.Text(
-        label, 11, x + width / 2, centered_text_y(y, 25, 11),
-        fill="#9A3412", font_family="DejaVu Sans", text_anchor="middle",
-    ))
+    for lines, badge in items:
+        height = 25 + 16 * (len(lines) - 1)
+        width = max(92, max(map(len, lines)) * 12 * _MONO_CHAR_W + 18)
+        drawing.append(drawsvg.Rectangle(x, y, width, height, rx=12, fill="#EFF6FF"))
+        for index, line in enumerate(lines):
+            drawing.append(drawsvg.Text(
+                line, 12, x + 9, centered_text_y(y + 16 * index, 25, 12),
+                fill="#1D4ED8", font_family="DejaVu Sans Mono",
+            ))
+        if badge:
+            badge_x, badge_y = x + width + 8, y + (height - 25) / 2
+            badge_w = _anomaly_badge_width(badge)
+            drawing.append(drawsvg.Rectangle(
+                badge_x, badge_y, badge_w, 25, rx=12, fill="#FFF7ED",
+                stroke="#EA580C", stroke_width=1,
+            ))
+            drawing.append(drawsvg.Text(
+                badge, 11, badge_x + badge_w / 2, centered_text_y(badge_y, 25, 11),
+                fill="#9A3412", font_family="DejaVu Sans", text_anchor="middle",
+            ))
+        y += height + 9
 
 
 def _draw_fleet_panel(
@@ -1977,36 +1993,40 @@ def _draw_fleet_panel(
     axis_left, axis_right = panel_x + 300, panel_x + panel_w - panel_pad
     for index, (workload, feature, values, texts) in enumerate(markers):
         row_top = top + 46 + index * 118
-        metric = "CPU" if feature.startswith("cpu_") else "Memória" if feature.startswith("mem_") else feature
+        metric = feature
+        if feature.startswith("cpu_"):
+            metric = "CPU"
+        elif feature.startswith("mem_"):
+            metric = _t("Memória", locale)
         drawing.append(drawsvg.Text(
             ellipsize(f"{metric} · {workload}", 80), 14,
             panel_x + panel_pad, row_top + 20, fill=_THEME["text_primary"],
             font_family="DejaVu Sans", font_weight="bold",
         ))
+        if feature.endswith("_usage_request_ratio"):
+            drawing.append(drawsvg.Text(
+                _t("Razão uso/request", locale), 12, panel_x + panel_pad, row_top + 42,
+                fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+            ))
         low = min(values.values())
         high = max(values.values())
-        span = high - low or 1.0
 
         def scale(value: float) -> float:
-            return axis_left + (axis_right - axis_left) * (value - low) / span
+            fraction = (value - low) / (high - low) if high > low else 0.5
+            return axis_left + (axis_right - axis_left) * fraction
 
         line_y = row_top + 61
         drawing.append(drawsvg.Line(
             axis_left, line_y, axis_right, line_y, stroke="#E2E8F0",
-            stroke_width=8, stroke_linecap="round",
-        ))
-        drawing.append(drawsvg.Line(
-            scale(values["P10"]), line_y, scale(values["P90"]), line_y,
-            stroke="#DBEAFE", stroke_width=12, stroke_linecap="round",
+            stroke_width=2, stroke_linecap="round",
         ))
         keys = ("P10", "P50", "P90")
         positions = [scale(values[key]) for key in keys]
+        p10_x, _, p90_x = positions
+        if p90_x > p10_x:
+            drawing.append(drawsvg.Rectangle(p10_x, line_y - 10, p90_x - p10_x, 20, fill="#DBEAFE"))
         label_x = _spread_labels(positions, 96, axis_left + 40, axis_right - 40)
         for key, x, text_x in zip(keys, positions, label_x, strict=True):
-            drawing.append(drawsvg.Line(
-                x, line_y - 13, x, line_y + 13,
-                stroke="#1D4ED8" if key == "P50" else "#94A3B8", stroke_width=2,
-            ))
             if abs(x - text_x) > 2:
                 drawing.append(drawsvg.Line(
                     x, line_y - 17, text_x, row_top + 29,
@@ -2017,15 +2037,25 @@ def _draw_fleet_panel(
                 fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
                 font_weight="bold", text_anchor="middle",
             ))
+        # Draw P50 last so it stays visible when two or more percentiles coincide.
+        for x, color in ((p10_x, "#94A3B8"), (p90_x, "#94A3B8"), (positions[1], "#1D4ED8")):
+            drawing.append(drawsvg.Line(
+                x, line_y - 13, x, line_y + 13, stroke=color, stroke_width=2,
+            ))
         value_x = scale(values["valor"])
         drawing.append(drawsvg.Line(
             value_x, line_y - 18, value_x, line_y + 18,
             stroke="#EA580C", stroke_width=2,
         ))
         drawing.append(drawsvg.Circle(value_x, line_y, 8, fill="#EA580C", stroke="#FFFFFF", stroke_width=2))
-        value_label = ellipsize(f"Workload: {workload} · {texts['valor']}", 68)
+        value_label = f"Workload: {ellipsize(workload, 52)} · {texts['valor']}"
         half_label = len(value_label) * 11 * _MONO_CHAR_W / 2
         label_value_x = min(max(value_x, axis_left + half_label), axis_right - half_label)
+        if abs(value_x - label_value_x) > 2:
+            drawing.append(drawsvg.Line(
+                value_x, line_y + 18, label_value_x, line_y + 24,
+                stroke="#EA580C", stroke_width=1,
+            ))
         drawing.append(drawsvg.Text(
             value_label, 11, label_value_x, line_y + 36, fill="#9A3412",
             font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
