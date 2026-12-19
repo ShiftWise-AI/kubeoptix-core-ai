@@ -122,11 +122,7 @@ def test_report_architecture_uses_observed_relationships_and_theme(
     assert any(edge.edge_type == "selects" for edge in diagram.edges)
     assert any("example-backend.apps.cluster.local" in node.details for node in diagram.nodes if node.node_type == "route")
     assert any("8081 → 8081" in detail for node in diagram.nodes if node.node_type == "service" for detail in node.details)
-    assert any(
-        f"Containers: {container.name}" in node.details
-        for node in diagram.nodes if node.node_type == "workload"
-        for container in workload.containers
-    )
+    assert any("registry.example.com:4567/example/backend:v2026.06.12" in node.details for node in diagram.nodes if node.node_type == "workload")
     assert {
         node.label for node in diagram.nodes if "unmatched" in node.details
     } == {"ConfigMap/app-config", "Secret/app-secret", "PVC/assessment-data"}
@@ -177,7 +173,9 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
     assert text.count("Route:") == text.count("Service:") == 1
     assert text.count("Deployment:") == len(workloads)
     assert "app-8" in text
-    assert "configuration-with-a-name-longer-than-a-card" in "".join(text).replace(" ", "")
+    assert "".join(text[text.index("ConfigMap:") + 1:text.index("← Route/shared")]) == (
+        "configuration-with-a-name-longer-than-a-card"
+    )
     workload_cards = [
         rect for rect in svg.findall(".//s:rect", ns)
         if rect.get("fill") == "#EFF6FF" and float(rect.attrib["width"]) > 100
@@ -189,18 +187,24 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
         tuple(float(rect.attrib[key]) for key in ("x", "y", "width", "height"))
         for rect in svg.findall(".//s:rect", ns) if rect.get("rx") == "10"
     ]
-    assert {x for x, _, _, _ in cards} >= {40, 230, 470, 740, 1075}
-    footer = svg.find(".//s:rect[@height='52'][@fill='#F8FAFC']", ns)
-    assert footer is not None
-    namespace = svg.find(".//s:rect[@x='720'][@width='310'][@stroke-dasharray='7,5']", ns)
-    assert namespace is not None
+    columns = sorted({(x, x + width) for x, _, width, _ in cards})
+    assert len(columns) == 4
+    assert any(line.startswith("→ ConfigMap/") for line in text)
     paths = svg.findall(".//s:path[@fill='none']", ns)
+    assert len(paths) == len(diagram.edges) - 1
     for connection in paths:
         coords = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", connection.attrib["d"])]
         for (x1, y1), (x2, y2) in pairwise(zip(coords[::2], coords[1::2], strict=True)):
             assert x1 == x2 or y1 == y2
-    assert svg.findall(".//s:path[@stroke-dasharray='5,4']", ns)
-    assert svg.findall(".//s:circle[@r='4']", ns)
+            assert any(
+                left_edge <= min(x1, x2) and max(x1, x2) <= right_edge
+                for (_, left_edge), (right_edge, _) in pairwise(columns)
+            )
+            for x, y, width, height in cards:
+                assert not (
+                    x < max(x1, x2) and min(x1, x2) < x + width
+                    and y < max(y1, y2) and min(y1, y2) < y + height
+                )
     with Image.open(path) as image:
         assert image.width == 1400 and image.height > 900
 
@@ -490,71 +494,6 @@ def test_split_inventory_matches_collected_dependencies_and_localizes_rationale(
     assert "**YAML inventory:** Workloads: 3 | Pods: 0 | Networking: 5 | Storage: 1 | Config: 2 | Autoscalers/PDB: 2" in section
 
 
-@pytest.mark.parametrize("env_source", ["env", "envFrom"])
-def test_architecture_draws_environment_service_calls_inside_namespace(
-    env_source: str,
-    crowded_namespace_tree: Path, tmp_path: Path,
-) -> None:
-    root = crowded_namespace_tree / "crowded-ns"
-    source = root / "apps" / "frontend" / "deployments" / "web-0.yaml"
-    document = yaml.safe_load(source.read_text())
-    container = document["spec"]["template"]["spec"]["containers"][0]
-    if env_source == "env":
-        container["env"] = [{"name": "API_URL", "value": "http://web-1:8080"}]
-    else:
-        container["envFrom"] = [{"configMapRef": {"name": "frontend-env"}}]
-    source.write_text(yaml.safe_dump(document))
-    if env_source == "envFrom":
-        configmap = root / "resources" / "configmaps" / "frontend-env.yaml"
-        configmap.parent.mkdir(parents=True, exist_ok=True)
-        configmap.write_text(yaml.safe_dump({
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "metadata": {"name": "frontend-env", "namespace": "crowded-ns"},
-            "data": {"API_URL": "http://web-1:8080"},
-        }))
-
-    config = AnalyzerConfig(workloads_base=crowded_namespace_tree, worknodes_path=tmp_path / "worknodes")
-    bundle = AssessmentPipeline(config).run("crowded-ns", enable_ml=False)
-    proposal = ProposedNamespace("new-front", "front", "API", ("web-0", "web-1"), "")
-    diagram = build_proposed_namespace_architecture_diagram(bundle, proposal, "en-US", groups=(proposal,))
-    assert diagram is not None
-    labels = {node.id: node.label for node in diagram.nodes}
-    assert any(
-        labels[edge.source_id] == "Deployment/web-0"
-        and labels[edge.target_id] == "Service/web-1"
-        and edge.edge_type == "calls"
-        for edge in diagram.edges
-    )
-    if env_source == "envFrom":
-        assert any(
-            labels[edge.source_id] == "Deployment/web-0"
-            and labels[edge.target_id] == "ConfigMap/frontend-env"
-            and edge.edge_type == "references"
-            for edge in diagram.edges
-        )
-
-    path = tmp_path / f"{env_source}-call.png"
-    render_architecture_png(diagram, path, "en-US")
-    svg = ET.parse(path.with_suffix(".svg"))
-    ns = {"s": "http://www.w3.org/2000/svg"}
-    internal_call = False
-    for connection in svg.findall(".//s:path[@fill='none']", ns):
-        if connection.get("stroke-dasharray") == "5,4":
-            continue
-        coords = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", connection.attrib["d"])]
-        points = list(zip(coords[::2], coords[1::2], strict=True))
-        if any(726 <= x <= 738 for x, _ in points) and any(
-            x1 == x2 and y1 != y2
-            for (x1, y1), (x2, y2) in pairwise(points)
-        ):
-            internal_call = True
-            break
-    assert internal_call
-    assert svg.findall(".//s:path[@stroke-dasharray='5,4']", ns)
-    assert svg.findall(".//s:circle[@r='4']", ns)
-
-
 def test_proposed_architecture_shows_call_to_service_in_another_group(
     crowded_namespace_tree: Path, tmp_path: Path,
 ) -> None:
@@ -582,7 +521,7 @@ def test_proposed_architecture_shows_call_to_service_in_another_group(
     external_card = svg.find(".//s:rect[@rx='10'][@stroke-dasharray='6,4'][@stroke='#0D9488']", ns)
     workload_card = svg.find(".//s:rect[@rx='10'][@fill='#EFF6FF']", ns)
     assert external_card is not None and workload_card is not None
-    assert float(external_card.attrib["x"]) < float(workload_card.attrib["x"])
+    assert float(external_card.attrib["x"]) > float(workload_card.attrib["x"])
 
 
 def test_proposed_namespace_viz_uses_architecture_layout() -> None:

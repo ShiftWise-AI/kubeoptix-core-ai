@@ -61,15 +61,8 @@ class _EntryPoint:
 
 def _entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
     entries = []
-    services = {service.name: service for service in bundle.context.services}
     for route in bundle.context.routes:
         details = [route.host] if route.host else []
-        service = services.get(route.target_service or "")
-        target_port = route.target_port
-        if target_port is None and service and service.ports:
-            target_port = service.ports[0].target_port or service.ports[0].port
-        if target_port is not None:
-            details.append(f"Port {443 if route.tls_termination else 80} → {target_port}")
         if route.tls_termination:
             tls = f"TLS: {route.tls_termination}"
             if route.tls_insecure_policy:
@@ -99,20 +92,9 @@ def _entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
                 name for backend in backends
                 if isinstance(name := (backend.get("service") or {}).get("name") or backend.get("serviceName"), str)
             )
-            hosts = tuple(dict.fromkeys(rule["host"] for rule in rules if rule.get("host")))
-            details = list(hosts)
-            ingress_port = 443 if spec.get("tls") else 80
-            backend_ports = []
-            for backend in backends:
-                configured_port = (backend.get("service") or {}).get("port") or backend.get("servicePort")
-                if isinstance(configured_port, dict):
-                    configured_port = configured_port.get("number") or configured_port.get("name")
-                if isinstance(configured_port, (str, int)) and configured_port not in backend_ports:
-                    backend_ports.append(configured_port)
-            details.extend(f"Port {ingress_port} → {port}" for port in backend_ports)
             entries.append(_EntryPoint(
                 "Ingress", metadata.get("name") or path.stem, source_from_document(path, doc), services,
-                tuple(details),
+                tuple(dict.fromkeys(rule["host"] for rule in rules if rule.get("host"))),
                 tuple(tls["secretName"] for tls in spec.get("tls") or () if tls.get("secretName")),
             ))
     return tuple(entries)
@@ -161,17 +143,9 @@ def build_report_architecture_diagram(
     for workload in workloads:
         node_id = workload_id(workload)
         details = []
-        if workload.replicas_desired is not None:
-            replicas = f"{translate_report('Réplicas', locale)}: {workload.replicas_desired}"
-            if workload.replicas_ready is not None:
-                replicas += f" ({translate_report('prontas', locale)}: {workload.replicas_ready})"
-            details.append(replicas)
-        elif workload.replicas_ready is not None:
-            details.append(f"{translate_report('Réplicas prontas', locale)}: {workload.replicas_ready}")
-        details.extend(
-            f"{translate_report('Containers', locale)}: {container.name}"
-            for container in workload.containers
-        )
+        if workload.replicas_ready is not None and workload.replicas_desired is not None:
+            details.append(f"{translate_report('Réplicas prontas', locale)}: {workload.replicas_ready}/{workload.replicas_desired}")
+        details.extend(dict.fromkeys(container.image for container in workload.containers if container.image))
         linked_sources = (
             *(resource.source for resource in (workload.hpa, workload.vpa, workload.pdb) if resource is not None),
             *(source for pod in workload.placements for source in pod.provenance if source.resource_kind == "Pod"),
@@ -205,11 +179,7 @@ def build_report_architecture_diagram(
         )
         nodes[service_id] = DiagramNode(
             id=service_id, node_type="service", label=f"Service/{service.name}",
-            provenance=(from_source(service.source),),
-            details=tuple(
-                ([f"Type: {service.service_type}"] if service.service_type else [])
-                + [f"Port {port}" for port in ports]
-            ),
+            provenance=(from_source(service.source),), details=ports,
         )
         for workload in targets:
             edges.append(DiagramEdge(
@@ -268,7 +238,7 @@ def build_report_architecture_diagram(
 
     if not nodes:
         return None
-    title = translate_report("Arquitetura declarada do namespace", locale)
+    title = translate_report("Arquitetura do namespace", locale)
     namespace = f"Namespace: {ctx.namespace}"
     if proposal:
         title = f"{translate_report('Arquitetura proposta', locale)} — {proposal.suggested_name}"
@@ -278,9 +248,7 @@ def build_report_architecture_diagram(
         namespace += f"\n{translate_report('Nó observado', locale)}: {next(iter(worker_nodes))}"
     return FlowchartDataset(
         title=title,
-        question=translate_report(
-            "Fluxo de Tráfego de Entrada, Serviços e Dependências de Recursos", locale,
-        ),
+        question=translate_report("Fluxo de entrada, Service e dependências internas", locale),
         direction="LR", locale=locale, nodes=tuple(nodes.values()), edges=tuple(edges),
         subgraphs=(FlowchartSubgraph(id=_SUBGRAPH_CURRENT, title=namespace),),
     )
