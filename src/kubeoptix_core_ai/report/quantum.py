@@ -205,7 +205,7 @@ def render_route_tls_observations(
         f"**{t('Cryptographic parameters and diagnostics')}**",
         "",
         table(tuple(t(k) for k in (
-            "Route", *crypto_headers, "Certificate signature", "Certificate public key", "Verification error",
+            "Route", *crypto_headers, "Certificate signature", "Certificate public key", *diagnostic_headers,
         )), [
             (name, *observation[1:4],
              ", ".join(safe(c.signature_algorithm) for c in certificates
@@ -214,12 +214,12 @@ def render_route_tls_observations(
              ", ".join(safe(c.public_key_algorithm) for c in certificates
                        if c.source.resource_kind == "Route" and c.source.resource_name == route.name
                        and c.resource_key == "certificate") or unknown,
-             observation[4])
+             *observation[4:6])
             for route, name, observation in route_rows
         ]),
     ]
     additional = [
-        (safe(route.name), *fields(route.tls_observation.unverified_observation)[:4])
+        (safe(route.name), *fields(route.tls_observation.unverified_observation)[0:6])
         for index, route in enumerate(evidence.routes)
         if route.tls_observation is not None and route.tls_observation.unverified_observation is not None
     ]
@@ -229,7 +229,7 @@ def render_route_tls_observations(
             "",
             t("This additional observation does not authenticate the server and may reach a different backend."),
             "",
-            table(tuple(t(k) for k in ("Route", "Status", *crypto_headers, "Verification error")), additional),
+            table(tuple(t(k) for k in ("Route", "Status", *crypto_headers, *diagnostic_headers)), additional),
         ])
     return "\n".join(sections)
 
