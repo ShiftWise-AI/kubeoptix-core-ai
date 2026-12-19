@@ -571,6 +571,30 @@ def test_write_assessment_package_contains_report_and_appendix(
         ]
 
 
+def test_write_assessment_package_includes_assets_when_not_inline(
+    analysis_tree: Path,
+    tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
+    output_dir = tmp_path / "output"
+    assets_dir = output_dir / f"ml-{EXAMPLE_NAMESPACE}_assets"
+    assets_dir.mkdir(parents=True)
+    (assets_dir / "chart.png").write_bytes(b"png")
+
+    package = write_assessment_package(
+        bundle,
+        output_dir,
+        inline_images=False,
+    )
+
+    with zipfile.ZipFile(package) as archive:
+        assert f"ml-{EXAMPLE_NAMESPACE}_assets/chart.png" in archive.namelist()
+
+
 def test_write_assessment_report_utf8_encoding(analysis_tree: Path, tmp_path: Path) -> None:
     assert REPORT_FILE_ENCODING == "utf-8"
     assert REPORT_FILE_LANGUAGE == "pt-BR"

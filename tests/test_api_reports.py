@@ -181,6 +181,29 @@ def test_download_reports_prefers_namespace_packages(
         assert archive.namelist() == ["ml-example-ns-prd.zip"]
 
 
+@pytest.mark.parametrize("endpoint", ["/api/reports/download", "/reports/download"])
+def test_download_reports_includes_standalone_appendix(
+    reports_client: TestClient,
+    endpoint: str,
+) -> None:
+    reports_dir = api._get_assessment_service().reports_dir
+    reports_dir.mkdir(parents=True)
+    (reports_dir / "ml-example-ns-prd.md").write_text("# report\n", encoding="utf-8")
+    (reports_dir / "ml-example-ns-prd_appendix.md").write_text(
+        "# Apêndices\n",
+        encoding="utf-8",
+    )
+
+    response = reports_client.get(endpoint)
+
+    assert response.status_code == 200
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        assert archive.namelist() == [
+            "ml-example-ns-prd.md",
+            "ml-example-ns-prd_appendix.md",
+        ]
+
+
 @pytest.mark.parametrize("directory_exists", [False, True])
 def test_download_reports_returns_404_when_no_markdown_exists(
     reports_client: TestClient, directory_exists: bool
@@ -303,6 +326,37 @@ def test_delete_report_removes_markdown_and_assets(
     assert body["deleted_assets"] is True
     assert not report.exists()
     assert not appendix.exists()
+    assert not assets.exists()
+
+
+@pytest.mark.parametrize("filename", [f"ml-{EXAMPLE_NAMESPACE}.md", f"ml-{EXAMPLE_NAMESPACE}.zip"])
+def test_delete_report_removes_package_markdown_appendix_and_assets(
+    reports_client: TestClient,
+    filename: str,
+) -> None:
+    reports_dir = api._get_assessment_service().reports_dir
+    report = reports_dir / f"ml-{EXAMPLE_NAMESPACE}.md"
+    appendix = reports_dir / f"ml-{EXAMPLE_NAMESPACE}_appendix.md"
+    package = reports_dir / f"ml-{EXAMPLE_NAMESPACE}.zip"
+    assets = reports_dir / f"ml-{EXAMPLE_NAMESPACE}_assets"
+    assets.mkdir(parents=True)
+    report.write_text("# report\n", encoding="utf-8")
+    appendix.write_text("# Apêndices\n", encoding="utf-8")
+    with zipfile.ZipFile(package, mode="w") as archive:
+        archive.writestr(report.name, "# report\n")
+        archive.writestr(appendix.name, "# Apêndices\n")
+    (assets / "chart.png").write_bytes(b"png")
+
+    response = reports_client.request(
+        "DELETE",
+        "/api/reports",
+        json={"nome_do_arquivo": filename},
+    )
+
+    assert response.status_code == 200
+    assert not report.exists()
+    assert not appendix.exists()
+    assert not package.exists()
     assert not assets.exists()
 
 

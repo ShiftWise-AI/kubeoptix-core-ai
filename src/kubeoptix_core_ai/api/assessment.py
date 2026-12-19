@@ -176,11 +176,13 @@ class AssessmentService:
             if progress is not None:
                 progress.markdown_started()
             generator = MarkdownReportGenerator(locale)
-            content = generator.generate(bundle, assets_dir=assets_dir)
+            content, appendix = generator.generate_parts(
+                bundle,
+                assets_dir=assets_dir,
+            )
             content = embed_markdown_images(content, markdown_dir=self._reports_dir)
             report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
             appendix_path = self._reports_dir / build_appendix_filename(namespace)
-            appendix = generator.generate_appendix(bundle, assets_dir=assets_dir)
             appendix = embed_markdown_images(
                 appendix,
                 markdown_dir=self._reports_dir,
