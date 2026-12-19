@@ -167,23 +167,122 @@ def render_findings_pareto_png(
     save_drawing(drawing, output_path)
 
 
-def _workload_status(
+_MATURITY_COLORS = {
+    "OK": ("#DCFCE7", "#15803D"),
+    "Parcial": ("#FEF3C7", "#B45309"),
+    "Ausente": ("#FFEDD5", "#C2410C"),
+    "N/A": ("#F1F5F9", "#64748B"),
+}
+
+
+def _finding_status(
     workload: Workload,
     findings: tuple[Any, ...],
-    category: str,
-    locale: str,
-) -> str:
+    categories: tuple[str, ...],
+) -> str | None:
     matching = [
         finding for finding in findings
-        if finding.workload == workload.name and finding.category == category
+        if finding.workload == workload.name and finding.category in categories
     ]
     if not matching:
-        if category == "REPLICA" and workload.is_job_completed:
-            return f"🟢 {_t('Concluído', locale)}"
-        return "🟢"
-    if any(f.severity in (Severity.CRITICAL, Severity.HIGH) for f in matching):
-        return "🔴"
-    return "🟠"
+        return None
+    if any(finding.severity in (Severity.CRITICAL, Severity.HIGH) for finding in matching):
+        return "Ausente"
+    return "Parcial"
+
+
+def _labels_match(labels: dict[str, str], match_labels: dict[str, str]) -> bool:
+    return bool(match_labels) and all(labels.get(key) == value for key, value in match_labels.items())
+
+
+def _workload_maturity_statuses(
+    workload: Workload,
+    findings: tuple[Any, ...],
+    bundle: AssessmentBundle | None,
+) -> tuple[str, ...]:
+    if workload.is_job_completed:
+        return ("N/A",) * 6
+
+    qos_status = _finding_status(workload, findings, ("QOS", "RES"))
+    qos = (workload.qos_class or "").lower()
+    if qos_status is None:
+        if qos == "guaranteed":
+            qos_status = "OK"
+        elif qos in ("burstable", "besteffort"):
+            qos_status = "Parcial" if qos == "burstable" else "Ausente"
+        else:
+            qos_status = "Parcial"
+
+    readiness_status = _finding_status(workload, findings, ("PROBE",))
+    if readiness_status is None:
+        containers = workload.containers
+        if containers:
+            configured = sum(container.readiness_probe is not None for container in containers)
+            readiness_status = "OK" if configured == len(containers) else (
+                "Parcial" if configured else "Ausente"
+            )
+        else:
+            readiness_status = "Ausente"
+
+    liveness_status = _finding_status(workload, findings, ("PROBE",))
+    if liveness_status is None:
+        containers = workload.containers
+        if containers:
+            configured = sum(container.liveness_probe is not None for container in containers)
+            liveness_status = "OK" if configured == len(containers) else (
+                "Parcial" if configured else "Ausente"
+            )
+        else:
+            liveness_status = "Ausente"
+
+    netpol_status = _finding_status(workload, findings, ("NETPOL",))
+    if netpol_status is None:
+        network_policies = bundle.context.bundle.network_policies if bundle is not None else ()
+        matching_policies = [
+            policy for policy in network_policies
+            if not policy.pod_selector.match_labels
+            or _labels_match(workload.pod_template_labels, policy.pod_selector.match_labels)
+        ]
+        netpol_status = "OK" if matching_policies else "Ausente"
+
+    security_status = _finding_status(workload, findings, ("SCC", "SECURITY"))
+    if security_status is None:
+        containers = workload.containers
+        if containers:
+            configured = sum(
+                container.security_context is not None
+                or workload.pod_security_context is not None
+                for container in containers
+            )
+            security_status = "OK" if configured == len(containers) else (
+                "Parcial" if configured else "Ausente"
+            )
+        elif workload.pod_security_context is not None:
+            security_status = "OK"
+        else:
+            security_status = "Ausente"
+
+    anti_affinity_status = _finding_status(workload, findings, ("SCHED", "WNODE"))
+    if anti_affinity_status is None:
+        anti_affinity_status = (
+            "OK" if isinstance(workload.affinity, dict)
+            and isinstance(workload.affinity.get("podAntiAffinity"), dict)
+            else "Ausente"
+        )
+
+    return (
+        qos_status,
+        readiness_status,
+        liveness_status,
+        netpol_status,
+        security_status,
+        anti_affinity_status,
+    )
+
+
+def _maturity_score(statuses: tuple[str, ...]) -> int:
+    weights = {"OK": 1.0, "Parcial": 0.5, "Ausente": 0.0, "N/A": 0.0}
+    return round(sum(weights[status] for status in statuses) * 100 / 6)
 
 
 def render_workload_scorecard_png(
@@ -193,42 +292,178 @@ def render_workload_scorecard_png(
     locale: str = "pt-BR",
 ) -> None:
     workloads = _bundle_workloads(bundle)
-    names = [workload.name for workload in workloads] if workloads else ["Sem workloads"]
-    height = 130 + len(names) * 46 + 56
-    drawing = _canvas("Matriz de maturidade dos workloads", height, locale)
+    names = [workload.name for workload in workloads]
+    if not names:
+        names = ["Sem workloads"]
+
     findings = _bundle_findings(bundle)
-    columns = ("Réplicas", "Sizing", "Probes", "PDB/HPA", "NetPolicy", "Segurança", "Deps")
-    categories = ("REPLICA", "CPU", "PROBE", "REPLICA", "NETPOL", "SCC", "DEP")
-    start_x = 330
-    width = 148
+    statuses = [
+        _workload_maturity_statuses(workload, findings, bundle)
+        for workload in workloads
+    ] if workloads else [("Ausente",) * 6]
+    scores = [_maturity_score(row) for row in statuses]
+    average = round(sum(scores) / len(scores)) if scores else 0
+
+    table_x, table_y = 36, 146
+    table_w = 1328
+    header_h = 48
+    row_h = 78
+    table_h = header_h + len(names) * row_h
+    height = table_y + table_h + 106
+
+    drawing = _canvas("Matriz de maturidade dos workloads", height, locale)
+    subtitle = "Análise de conformidade e boas práticas de Kubernetes"
+    subtitle_y = 66
+    drawing.append(drawsvg.Text(
+        ellipsize(_t(subtitle, locale), 118), 15, OUTER_PADDING, subtitle_y,
+        fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+    ))
+
+    badges = (
+        (f"{len(names)} {_t('Workloads', locale)}", 104),
+        ("6 " + _t("Critérios", locale), 104),
+        (f"{_t('Média Global', locale)}: {average}%", 154),
+    )
+    badge_right = WIDTH - 36
+    for label, badge_w in reversed(badges):
+        badge_x = badge_right - badge_w
+        drawing.append(drawsvg.Rectangle(
+            badge_x, 59, badge_w, 38, rx=19, fill="#F8FAFC",
+            stroke="#E2E8F0", stroke_width=1,
+        ))
+        drawing.append(drawsvg.Text(
+            label, 13, badge_x + badge_w / 2, 84,
+            fill="#0F172A", font_family="DejaVu Sans", font_weight="bold",
+            text_anchor="middle",
+        ))
+        badge_right = badge_x - 8
+
+    drawing.append(drawsvg.Rectangle(
+        table_x, table_y, table_w, table_h, rx=10,
+        fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.5,
+    ))
+    drawing.append(drawsvg.Rectangle(
+        table_x, table_y, table_w, header_h, rx=10, fill="#F8FAFC",
+    ))
+    drawing.append(drawsvg.Rectangle(
+        table_x, table_y + header_h - 10, table_w, 10, fill="#F8FAFC",
+    ))
+    drawing.append(drawsvg.Line(
+        table_x, table_y + header_h, table_x + table_w, table_y + header_h,
+        stroke="#E2E8F0", stroke_width=1,
+    ))
+
+    workload_w = 280
+    score_w = 145
+    criteria_w = (table_w - workload_w - score_w) / 6
+    columns = ("Workload", "QoS", "Readiness", "Liveness", "NetworkPolicy", "SecurityContext", "AntiAffinity", "Score")
+    column_xs = [
+        table_x + 26,
+        *(table_x + workload_w + criteria_w * (index + 0.5) for index in range(6)),
+        table_x + workload_w + criteria_w * 6 + score_w / 2,
+    ]
     for index, label in enumerate(columns):
+        text_anchor = "start" if index == 0 else "middle"
         drawing.append(drawsvg.Text(
-            ellipsize(_t(label, locale), 18), 13,
-            start_x + width * index + width / 2, 112,
-            fill=_THEME["text_muted"], font_family="DejaVu Sans", text_anchor="middle",
+            _t(label, locale), 13,
+            column_xs[index], table_y + centered_text_y(0, header_h, 13) - 2,
+            fill="#334155", font_family="DejaVu Sans", font_weight="bold",
+            text_anchor=text_anchor,
         ))
+
     for row, name in enumerate(names):
-        y = 130 + row * 46
-        drawing.append(drawsvg.Text(
-            ellipsize(name, 30), 13, 32, centered_text_y(y, 32, 13),
-            fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
-        ))
-        for column, category in enumerate(categories):
-            x = start_x + width * column + 8
-            drawing.append(drawsvg.Rectangle(
-                x, y, 132, 28, rx=14, fill="#FFFFFF", stroke=_THEME["border"], stroke_width=1.5,
+        y = table_y + header_h + row * row_h
+        if row:
+            drawing.append(drawsvg.Line(
+                table_x, y, table_x + table_w, y,
+                stroke="#E2E8F0", stroke_width=1,
             ))
-            value = "🟠"
-            if workloads:
-                value = _workload_status(workloads[row], findings, category, locale)
+        drawing.append(drawsvg.Rectangle(
+            table_x + 24, y + row_h / 2 - 8, 16, 16, rx=4,
+            fill="#FFFFFF", stroke="#94A3B8", stroke_width=1,
+        ))
+        drawing.append(drawsvg.Text(
+            ellipsize(name, 28), 14, table_x + 58,
+            centered_text_y(y, row_h, 14),
+            fill="#0F172A", font_family="DejaVu Sans Mono",
+        ))
+
+        row_statuses = statuses[row]
+        for column, status in enumerate(row_statuses):
+            pill_w, pill_h = 86, 24
+            x = table_x + workload_w + criteria_w * (column + 0.5) - pill_w / 2
+            fill, text_fill = _MATURITY_COLORS[status]
+            drawing.append(drawsvg.Rectangle(
+                x, y + (row_h - pill_h) / 2, pill_w, pill_h, rx=12, fill=fill,
+            ))
+            translated_status = _t(status, locale)
             drawing.append(drawsvg.Text(
-                value, 14, x + 66, centered_text_y(y, 28, 14),
-                fill=_THEME["text_primary"], font_family="DejaVu Sans",
+                translated_status, 12, x + pill_w / 2,
+                centered_text_y(y + (row_h - pill_h) / 2, pill_h, 12),
+                fill=text_fill, font_family="DejaVu Sans", font_weight="bold",
                 text_anchor="middle",
             ))
+
+        score = scores[row]
+        score_x = table_x + workload_w + criteria_w * 6
+        drawing.append(drawsvg.Text(
+            f"{score}%", 16, score_x + 28,
+            y + row_h / 2 - 3, fill="#0F172A",
+            font_family="DejaVu Sans", font_weight="bold", text_anchor="start",
+        ))
+        points = sum(
+            1.0 if status == "OK" else 0.5 if status == "Parcial" else 0.0
+            for status in row_statuses
+        )
+        completed_count = sum(status == "N/A" for status in row_statuses)
+        points_text = str(int(points)) if points.is_integer() else f"{points:.1f}"
+        fraction_text = f"{points_text}/{6}" if completed_count == 0 else f"0/{6}"
+        drawing.append(drawsvg.Text(
+            fraction_text, 12, score_x + score_w - 16,
+            y + row_h / 2 - 3, fill="#64748B",
+            font_family="DejaVu Sans", text_anchor="end",
+        ))
+        progress_x = score_x + 28
+        progress_y = y + row_h / 2 + 12
+        drawing.append(drawsvg.Rectangle(
+            progress_x, progress_y, 80, 6, rx=3, fill="#E2E8F0",
+        ))
+        if score:
+            progress_fill = "#10B981" if score >= 67 else "#F59E0B" if score >= 34 else "#EF4444"
+            drawing.append(drawsvg.Rectangle(
+                progress_x, progress_y, 80 * score / 100, 6, rx=3, fill=progress_fill,
+            ))
+
+    legend_y = table_y + table_h + 54
+    legend_items = (
+        ("OK", "Conforme"),
+        ("Parcial", "Atenção"),
+        ("Ausente", "Crítico"),
+        ("N/A", "N/A"),
+    )
+    legend_x = table_x + 24
+    for status, label in legend_items:
+        fill, text_fill = _MATURITY_COLORS[status]
+        drawing.append(drawsvg.Rectangle(
+            legend_x, legend_y - 18, 86, 24, rx=12, fill=fill,
+        ))
+        drawing.append(drawsvg.Text(
+            status, 12, legend_x + 43, legend_y - 2,
+            fill=text_fill, font_family="DejaVu Sans", font_weight="bold",
+            text_anchor="middle",
+        ))
+        label_width = 72 if status != "Ausente" else 86
+        drawing.append(drawsvg.Text(
+            ellipsize(_t(label, locale), 16), 12,
+            legend_x + 94, legend_y - 2,
+            fill="#334155", font_family="DejaVu Sans",
+        ))
+        legend_x += 86 + 94 + label_width
+
     drawing.append(drawsvg.Text(
-        "🟢 sem finding relacionado  ·  🟠 atenção  ·  🔴 alto/crítico",
-        13, OUTER_PADDING, height - 38, fill=_THEME["text_muted"], font_family="DejaVu Sans",
+        f"{_t('Dados registrados no assessment', locale)}",
+        12, WIDTH - 36, legend_y - 2,
+        fill="#64748B", font_family="DejaVu Sans", text_anchor="end",
     ))
     save_drawing(drawing, output_path)
 

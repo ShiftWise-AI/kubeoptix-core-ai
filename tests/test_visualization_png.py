@@ -86,6 +86,18 @@ def test_report_charts_png_renderers(
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
 
 
+def test_workload_maturity_score_and_status_palette() -> None:
+    assert report_charts._maturity_score(("OK", "OK", "OK", "OK", "OK", "OK")) == 100
+    assert report_charts._maturity_score(("OK", "OK", "OK", "OK", "OK", "Parcial")) == 92
+    assert report_charts._maturity_score(("N/A",) * 6) == 0
+    assert report_charts._MATURITY_COLORS == {
+        "OK": ("#DCFCE7", "#15803D"),
+        "Parcial": ("#FEF3C7", "#B45309"),
+        "Ausente": ("#FFEDD5", "#C2410C"),
+        "N/A": ("#F1F5F9", "#64748B"),
+    }
+
+
 def test_render_numeric_png(tmp_path: Path) -> None:
     dataset = ChartDataset(
         title="CPU request",
