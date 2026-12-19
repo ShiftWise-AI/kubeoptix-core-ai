@@ -195,6 +195,11 @@ This check is deterministic and local-only: it measures how close the generated
 Markdown is to the structural reference without relying on any external LLM or
 generative model.
 
+Section 13 uses the same four-column layout for the current namespace and proposed
+groups. It shows declared links, marks referenced resources missing from the
+snapshot, and excludes platform defaults and unused configuration from the diagrams.
+The YAML counts for proposed groups include only collected, linked resources.
+
 Download all Markdown reports in the configured output directory as a ZIP:
 
 ```bash
@@ -235,6 +240,14 @@ The deterministic layer handles verifiable facts such as missing requests,
 usage above request, and missing probes. The ML layer adds relative comparisons
 within the namespace; it **never replaces** simple rules when those are more
 reliable.
+
+Availability findings use collected Pod ownership before name-based fallbacks and
+do not treat completed Jobs as unavailable services. Probe events are attributed
+only to the probe named in the message. HPA events that identify a resource
+metrics API failure point to the cluster's metrics provider, not to resource
+requests. The action plan checks the condition behind each finding (for example,
+PDB disruption headroom), and valid post-quantum certificates receive an
+informational note about end-to-end TLS compatibility.
 
 ### Statistical analysis techniques
 

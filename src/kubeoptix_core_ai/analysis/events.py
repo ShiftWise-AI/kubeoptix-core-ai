@@ -8,7 +8,6 @@ from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.inventory import EventSpec
-from kubeoptix_core_ai.normalize.ownership import workload_name_from_pod
 
 _HIGH_REASONS = frozenset(
     {
@@ -85,27 +84,15 @@ def _severity_for_event(event: EventSpec) -> Severity:
     return Severity.LOW
 
 
-def _event_workload(ctx: AnalysisContext, event: EventSpec) -> str | None:
-    kind = event.involved_kind or ""
-    name = event.involved_name or ""
-    if not name:
-        return None
-    candidates = {workload.name for workload in ctx.workloads}
-    if name in candidates:
-        return name
-    if kind == "Pod":
-        inferred = workload_name_from_pod(name)
-        return inferred if inferred in candidates else inferred
-    if kind in {
-        "ReplicaSet",
-        "Deployment",
-        "HorizontalPodAutoscaler",
-        "StatefulSet",
-        "DaemonSet",
-        "DeploymentConfig",
-    }:
-        return name
-    return None
+def _hpa_failure_cause(event: EventSpec) -> str:
+    if event.reason not in _HPA_REASONS:
+        return ""
+    message = (event.message or "").lower()
+    if "resource metrics api" in message or "pods.metrics.k8s.io" in message:
+        return "metrics-api"
+    if "missing request for " in message:
+        return "missing-request"
+    return ""
 
 
 def analyze_events(ctx: AnalysisContext, builder: FindingBuilder) -> None:
@@ -118,19 +105,20 @@ def analyze_events(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     if not warnings:
         return
 
-    grouped: dict[tuple[str, str, str], list[EventSpec]] = defaultdict(list)
+    grouped: dict[tuple[str, str, str, str], list[EventSpec]] = defaultdict(list)
     for event in warnings:
         key = (
             event.reason or "Unknown",
             event.involved_kind or "—",
             event.involved_name or "—",
+            _hpa_failure_cause(event),
         )
         grouped[key].append(event)
 
-    for (reason, kind, name), events in sorted(grouped.items()):
+    for (reason, kind, name, hpa_cause), events in sorted(grouped.items()):
         total_count = sum(_event_count(event) for event in events)
         sample = events[0]
-        workload = _event_workload(ctx, sample)
+        workload = ctx.event_workload_name(sample)
         message = (sample.message or "").replace("\n", " ")
         if len(message) > 220:
             message = message[:217] + "..."
@@ -139,6 +127,7 @@ def analyze_events(ctx: AnalysisContext, builder: FindingBuilder) -> None:
 
         builder.add(
             category="EVENT",
+            rule_id=f"EVENT-HPA-{hpa_cause.upper()}" if hpa_cause else None,
             severity=_severity_for_event(sample),
             confidence=Confidence.HIGH if temporal_valid else Confidence.LOW,
             namespace=namespace,
@@ -162,16 +151,18 @@ def analyze_events(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 f"{len(events)} Evento(s) Warning `{reason}` em `{kind}/{name}` "
                 f"(contagem acumulada {total_count})."
             ),
-            impact=_impact_for_reason(reason, sample),
-            recommendation=_recommendation_for_reason(reason, sample),
+            impact=_impact_for_reason(reason, sample, hpa_cause),
+            recommendation=_recommendation_for_reason(reason, sample, hpa_cause),
             limitation=" ".join(limitations),
             sources=tuple(event.source for event in events),
         )
 
 
-def _impact_for_reason(reason: str, event: EventSpec) -> str:
+def _impact_for_reason(reason: str, event: EventSpec, hpa_cause: str) -> str:
     signal = _signal_for_event(event)
     if signal == "hpa":
+        if hpa_cause == "metrics-api":
+            return "A falha na API de métricas de recursos pode impedir o HPA de calcular a escala."
         return "HPA pode não escalar por falta de métrica de CPU/memória."
     if signal == "volume":
         return "Pod pode permanecer Pending/não pronto por falha de volume."
@@ -186,10 +177,14 @@ def _impact_for_reason(reason: str, event: EventSpec) -> str:
     return "Evento Warning observado no namespace."
 
 
-def _recommendation_for_reason(reason: str, event: EventSpec) -> str:
+def _recommendation_for_reason(reason: str, event: EventSpec, hpa_cause: str) -> str:
     signal = _signal_for_event(event)
     if signal == "hpa":
-        return "Definir CPU/memory request no container alvo do HPA."
+        if hpa_cause == "metrics-api":
+            return "Verificar a disponibilidade da API `metrics.k8s.io` e do Metrics Server ou adaptador de métricas no cluster."
+        if hpa_cause == "missing-request":
+            return "Definir o request de CPU ou memória indicado na mensagem do HPA, se estiver ausente."
+        return "Investigar a causa da falha de escala nas condições e nos eventos do HPA."
     if signal == "volume":
         return "Verificar PVC, StorageClass e se o volume está montado em um único nó."
     if signal == "probe":

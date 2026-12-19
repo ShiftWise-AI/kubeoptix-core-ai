@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from dataclasses import replace
 from itertools import pairwise
@@ -9,12 +10,16 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
+import yaml
 from PIL import Image
 
 from kubeoptix_core_ai.analysis.namespace_partition import (
+    ProposedNamespace,
     propose_namespace_partition_from_context,
 )
 from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.models.source import FieldRef
+from kubeoptix_core_ai.models.storage import VolumeSpec
 from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
@@ -23,15 +28,14 @@ from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_proposed_namespace_architecture_diagram,
     build_report_architecture_diagram,
 )
+from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
 from kubeoptix_core_ai.visualization.models import (
     DiagramEdge,
     DiagramNode,
     FlowchartDataset,
 )
-from kubeoptix_core_ai.visualization.png.architecture import (
-    _architecture_lanes,
-    render_architecture_png,
-)
+from kubeoptix_core_ai.visualization.pipeline import report_assets_prefix
+from kubeoptix_core_ai.visualization.png.architecture import render_architecture_png
 from kubeoptix_core_ai.visualization.png.export_config import layout_profile_for_viz
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -96,9 +100,14 @@ def test_report_architecture_uses_observed_relationships_and_theme(
 ) -> None:
     config = AnalyzerConfig(workloads_base=architecture_tree, worknodes_path=tmp_path / "worknodes")
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
-    workload = bundle.context.workloads[0].model_copy(update={
-        "referenced_configmaps": ("app-config",),
-        "referenced_secrets": ("app-secret",),
+    original = bundle.context.workloads[0]
+    workload = original.model_copy(update={
+        "referenced_configmaps": ("app-config", "kube-root-ca.crt", "openshift-service-ca.crt"),
+        "referenced_secrets": ("app-secret", "default-token-123", "default-dockercfg-123"),
+        "volumes": (VolumeSpec(
+            name="data", volume_type="persistentVolumeClaim", claim_name="assessment-data",
+            source=FieldRef.from_source(original.source, "spec.template.spec.volumes[0]"),
+        ),),
     })
     inventory = bundle.context.bundle.model_copy(update={"workloads": (workload,)})
     bundle = replace(bundle, context=replace(bundle.context, bundle=inventory))
@@ -116,10 +125,9 @@ def test_report_architecture_uses_observed_relationships_and_theme(
     assert any("registry.example.com:4567/example/backend:v2026.06.12" in node.details for node in diagram.nodes if node.node_type == "workload")
     assert {
         node.label for node in diagram.nodes if "unmatched" in node.details
-    } == {"ConfigMap/app-config", "Secret/app-secret"}
+    } == {"ConfigMap/app-config", "Secret/app-secret", "PVC/assessment-data"}
+    assert not any("-ca.crt" in label or "default-" in label for label in labels.values())
     assert diagram.subgraphs[0].title.endswith("osc3dv0117")
-    lanes = _architecture_lanes(diagram)
-    assert any(lane.route and lane.service and lane.workload and len(lane.configs) == 2 for lane in lanes)
     path = tmp_path / "architecture.png"
     render_architecture_png(diagram, path, locale)
     svg = ET.parse(path.with_suffix(".svg"))
@@ -128,16 +136,15 @@ def test_report_architecture_uses_observed_relationships_and_theme(
         if rect.get("stroke") == "#EA580C"
         and rect.get("stroke-dasharray") == "6,4"
     ]
-    assert unmatched_cards
+    assert len([card for card in unmatched_cards if card.get("rx") == "10"]) == 3
     with Image.open(path) as image:
-        assert image.width == 1600 and 420 <= image.height <= 900
+        assert image.width == 1400 and 420 <= image.height <= 900
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
         colors = {color for _, color in image.convert("RGB").getcolors(image.width * image.height)}
         assert {(245, 243, 255), (240, 253, 250), (239, 246, 255)} <= colors
 
 
 def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: Path) -> None:
-    client = DiagramNode(id="client", node_type="external", label="External client")
     route = DiagramNode(id="route", node_type="route", label="Route/shared")
     service = DiagramNode(id="service", node_type="service", label="Service/shared")
     workloads = tuple(
@@ -149,12 +156,12 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
     )
     diagram = FlowchartDataset(
         title="Namespace architecture", question="Ingress and dependencies",
-        nodes=(client, route, service, *workloads, config),
+        nodes=(route, service, *workloads, config),
         edges=(
-            DiagramEdge(source_id=client.id, target_id=route.id, edge_type="ingress"),
             DiagramEdge(source_id=route.id, target_id=service.id, edge_type="routes_to"),
             *(DiagramEdge(source_id=service.id, target_id=node.id, edge_type="selects") for node in workloads[:-1]),
             DiagramEdge(source_id=workloads[-1].id, target_id=config.id, edge_type="references"),
+            DiagramEdge(source_id=route.id, target_id=config.id, edge_type="references"),
         ),
     )
     path = tmp_path / "fanout.png"
@@ -163,10 +170,10 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
     svg = ET.parse(path.with_suffix(".svg"))
     ns = {"s": "http://www.w3.org/2000/svg"}
     text = [part.text for part in svg.findall(".//s:text", ns)]
-    assert text.count("External client") == text.count("Route:") == text.count("Service:") == 1
+    assert text.count("Route:") == text.count("Service:") == 1
     assert text.count("Deployment:") == len(workloads)
     assert "app-8" in text
-    assert "".join(line for line in text if line and (line.startswith("configuration-") or line.endswith("-a-card"))) == (
+    assert "".join(text[text.index("ConfigMap:") + 1:text.index("← Route/shared")]) == (
         "configuration-with-a-name-longer-than-a-card"
     )
     workload_cards = [
@@ -176,13 +183,30 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
     bounds = [(float(rect.attrib["y"]), float(rect.attrib["height"])) for rect in workload_cards]
     assert len(bounds) == len(workloads)
     assert all(top + height < next_top for (top, height), (next_top, _) in pairwise(bounds))
+    cards = [
+        tuple(float(rect.attrib[key]) for key in ("x", "y", "width", "height"))
+        for rect in svg.findall(".//s:rect", ns) if rect.get("rx") == "10"
+    ]
+    columns = sorted({(x, x + width) for x, _, width, _ in cards})
+    assert len(columns) == 4
+    assert any(line.startswith("→ ConfigMap/") for line in text)
+    paths = svg.findall(".//s:path[@fill='none']", ns)
+    assert len(paths) == len(diagram.edges) - 1
+    for connection in paths:
+        coords = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", connection.attrib["d"])]
+        for (x1, y1), (x2, y2) in pairwise(zip(coords[::2], coords[1::2], strict=True)):
+            assert x1 == x2 or y1 == y2
+            assert any(
+                left_edge <= min(x1, x2) and max(x1, x2) <= right_edge
+                for (_, left_edge), (right_edge, _) in pairwise(columns)
+            )
+            for x, y, width, height in cards:
+                assert not (
+                    x < max(x1, x2) and min(x1, x2) < x + width
+                    and y < max(y1, y2) and min(y1, y2) < y + height
+                )
     with Image.open(path) as image:
-        assert image.width == 1600 and image.height > 900
-        top, height = bounds[-2]
-        assert image.getpixel((922, round(top + height / 2))) == (100, 116, 139)
-        top, height = bounds[-1]
-        # The orphan workload only has an outbound ConfigMap reference.
-        assert image.getpixel((922, round(top + height / 2))) == (248, 250, 252)
+        assert image.width == 1400 and image.height > 900
 
 
 def test_architecture_section_in_namespace_overview(
@@ -339,6 +363,12 @@ def crowded_namespace_tree(tmp_path: Path) -> Path:
 def test_architecture_section_suggests_namespace_split(
     crowded_namespace_tree: Path, tmp_path: Path
 ) -> None:
+    root = crowded_namespace_tree / "crowded-ns" / "apps"
+    for index in range(7):
+        name = f"standalone-{index}"
+        _write_deployment(root / name / "deployments" / f"{name}.yaml", name, "crowded-ns")
+    _write_service(root / "standalone-0" / "services" / "standalone-0.yaml", "standalone-0", "crowded-ns")
+    _write_route(root / "standalone-0" / "routes" / "public.yaml", "public", "crowded-ns", "standalone-0")
     config = AnalyzerConfig(
         workloads_base=crowded_namespace_tree,
         worknodes_path=tmp_path / "worknodes",
@@ -348,7 +378,7 @@ def test_architecture_section_suggests_namespace_split(
     assert partition.should_split is True
     assert any(f.category == "ARCH" for f in bundle.analysis.findings)
 
-    assets = tmp_path / "assets"
+    assets = tmp_path / report_assets_prefix("crowded-ns")
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets)
     overview_start = md.index("## 13. Arquitetura e dependências")
     cpu_start = md.index("## 14. Findings priorizados")
@@ -356,12 +386,21 @@ def test_architecture_section_suggests_namespace_split(
     assert "### Redistribuição sugerida do namespace" in overview or "Namespace sugerido" in overview
     assert "Grupo de aplicação" in overview
     assert "Namespace sugerido" in overview
+    assert "Os números nas setas" not in overview
+    assert "aparecem apenas na tabela" in overview
+    assert len(partition.groups) > 6
+    embedded = embed_markdown_images(md, markdown_dir=assets.parent)
+    assert "[fig-arch]: data:image/png;base64," in embedded
     for group in partition.groups:
         assert f"`{group.suggested_name}`" in overview
         png = assets / f"proposed_ns_{group.slug}.png"
-        assert png.name in overview
-        assert png.is_file()
-        assert png.with_suffix(".svg").is_file()
+        has_diagram = len(group.workload_names) > 1 or group.workload_names == ("standalone-0",)
+        assert (png.name in overview) == has_diagram
+        assert png.is_file() == has_diagram
+        assert (f"[fig-proposed-ns-{group.slug}]: data:image/png;base64," in embedded) == has_diagram
+        if has_diagram:
+            with Image.open(png) as image:
+                assert image.width == 1400
 
 
 @pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
@@ -395,9 +434,94 @@ def test_proposed_architecture_diagram_keeps_group_workloads(
     proposal = partition.groups[0]
     diagram = build_proposed_namespace_architecture_diagram(bundle, proposal)
     assert diagram is not None
-    pod_labels = [node.label for node in diagram.nodes if node.label.startswith("Pod/")]
-    assert len(pod_labels) == len(proposal.workload_names)
-    assert all(any(name in label for label in pod_labels) for name in proposal.workload_names)
+    assert {node.label for node in diagram.nodes if node.node_type == "workload"} == {
+        f"Deployment/{name}" for name in proposal.workload_names
+    }
+
+
+def test_split_inventory_matches_collected_dependencies_and_localizes_rationale(
+    crowded_namespace_tree: Path, tmp_path: Path,
+) -> None:
+    root = crowded_namespace_tree / "crowded-ns"
+    for index in (0, 1):
+        workload = root / "apps" / "frontend" / "deployments" / f"web-{index}.yaml"
+        document = yaml.safe_load(workload.read_text())
+        spec = document["spec"]["template"]["spec"]
+        spec["volumes"] = [
+            {"name": "data", "persistentVolumeClaim": {"claimName": "web-data"}},
+            {"name": "config", "configMap": {"name": "web-config"}},
+            {"name": "missing", "secret": {"secretName": "missing-secret"}},
+        ]
+        workload.write_text(yaml.safe_dump(document))
+
+    def write(directory: str, kind: str, name: str, api: str, spec: dict) -> None:
+        path = root / "resources" / directory / f"{name}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump({
+            "apiVersion": api, "kind": kind, "metadata": {"name": name, "namespace": "crowded-ns"}, "spec": spec,
+        }))
+
+    write("persistentvolumeclaims", "PersistentVolumeClaim", "web-data", "v1", {})
+    write("configmaps", "ConfigMap", "web-config", "v1", {})
+    write("secrets", "Secret", "ingress-tls", "v1", {})
+    write("secrets", "Secret", "orphan", "v1", {})
+    write("horizontalpodautoscalers.autoscaling", "HorizontalPodAutoscaler", "web", "autoscaling/v2", {
+        "scaleTargetRef": {"kind": "Deployment", "name": "web-0"}, "minReplicas": 1, "maxReplicas": 3,
+    })
+    write("poddisruptionbudgets.policy", "PodDisruptionBudget", "web", "policy/v1", {
+        "selector": {"matchLabels": {"app": "web-0"}}, "minAvailable": 1,
+    })
+    write("ingresses.networking.k8s.io", "Ingress", "web", "networking.k8s.io/v1", {
+        "defaultBackend": {"service": {"name": "web-0", "port": {"number": 8080}}},
+        "tls": [{"secretName": "ingress-tls"}],
+    })
+    config = AnalyzerConfig(workloads_base=crowded_namespace_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run("crowded-ns", enable_ml=False)
+    partition = propose_namespace_partition_from_context(bundle.context)
+    group = next(group for group in partition.groups if "web-0" in group.workload_names)
+    diagram = build_proposed_namespace_architecture_diagram(bundle, group)
+    assert diagram is not None
+    labels = {node.id: node.label for node in diagram.nodes}
+    pairs = {(labels[edge.source_id], labels[edge.target_id]) for edge in diagram.edges}
+    assert ("Ingress/web", "Secret/ingress-tls") in pairs
+    assert ("Ingress/web", "Service/web-0") in pairs
+    assert "Secret/orphan" not in labels.values()
+    assert {node.label for node in diagram.nodes if "unmatched" in node.details} == {"Secret/missing-secret"}
+
+    md = MarkdownReportGenerator("en-US").generate(bundle, assets_dir=tmp_path / "assets")
+    section = md.split(f"#### Proposed architecture — `{group.suggested_name}`", 1)[1].split("\n#### ", 1)[0]
+    assert "shared PVC" in section and "shared_pvc" not in md
+    assert "**YAML inventory:** Workloads: 3 | Pods: 0 | Networking: 5 | Storage: 1 | Config: 2 | Autoscalers/PDB: 2" in section
+
+
+def test_proposed_architecture_shows_call_to_service_in_another_group(
+    crowded_namespace_tree: Path, tmp_path: Path,
+) -> None:
+    source = crowded_namespace_tree / "crowded-ns" / "apps" / "frontend" / "deployments" / "web-0.yaml"
+    document = yaml.safe_load(source.read_text())
+    document["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {"name": "API_URL", "value": "http://web-1:8080"},
+    ]
+    source.write_text(yaml.safe_dump(document))
+    config = AnalyzerConfig(workloads_base=crowded_namespace_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run("crowded-ns", enable_ml=False)
+    caller = ProposedNamespace("new-front", "front", "API", ("web-0",), "")
+    target = ProposedNamespace("new-back", "back", "API", ("web-1",), "")
+    diagram = build_proposed_namespace_architecture_diagram(bundle, caller, "en-US", groups=(caller, target))
+    assert diagram is not None
+    external = next(node for node in diagram.nodes if node.node_type == "external_service")
+    assert external.label == "Service/web-1"
+    assert external.details == ("Namespace: new-back", "Cross-namespace call")
+    assert any(edge.target_id == external.id and edge.communication_scope == "cross_namespace" for edge in diagram.edges)
+    assert not any(node.label == "Deployment/web-1" for node in diagram.nodes)
+    path = tmp_path / "cross-namespace.png"
+    render_architecture_png(diagram, path, "en-US")
+    svg = ET.parse(path.with_suffix(".svg"))
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    external_card = svg.find(".//s:rect[@rx='10'][@stroke-dasharray='6,4'][@stroke='#0D9488']", ns)
+    workload_card = svg.find(".//s:rect[@rx='10'][@fill='#EFF6FF']", ns)
+    assert external_card is not None and workload_card is not None
+    assert float(external_card.attrib["x"]) > float(workload_card.attrib["x"])
 
 
 def test_proposed_namespace_viz_uses_architecture_layout() -> None:

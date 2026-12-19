@@ -27,6 +27,7 @@ def parse_route(file_path: Path) -> RouteSpec:
 
     tls = spec.get("tls") or {}
     to_spec = spec.get("to") or {}
+    external_certificate = tls.get("externalCertificate") or {}
 
     status = document.get("status") or {}
     ingress_list = status.get("ingress") or []
@@ -54,9 +55,14 @@ def parse_route(file_path: Path) -> RouteSpec:
         namespace=str(metadata.get("namespace", "")),
         host=spec.get("host"),
         target_service=to_spec.get("name"),
+        alternate_services=tuple(
+            backend["name"] for backend in spec.get("alternateBackends") or ()
+            if isinstance(backend, dict) and isinstance(backend.get("name"), str)
+        ),
         target_port=target_port,
         tls_termination=tls.get("termination"),
         tls_insecure_policy=tls.get("insecureEdgeTerminationPolicy"),
+        tls_secret=external_certificate.get("name"),
         wildcard_policy=spec.get("wildcardPolicy"),
         router_name=str(router_name) if router_name else None,
         router_canonical_hostname=str(router_canonical_hostname)

@@ -12,6 +12,9 @@ from kubeoptix_core_ai.visualization.models import (
 )
 from kubeoptix_core_ai.visualization.png.assets import safe_asset_filename
 from kubeoptix_core_ai.visualization.png.composition import render_composition_png, render_qos_png
+from kubeoptix_core_ai.visualization.png.export_config import (
+    NAMESPACE_ARCHITECTURE_VIZ_ID,
+)
 from kubeoptix_core_ai.visualization.png.flowchart import render_flowchart_png
 from kubeoptix_core_ai.visualization.png.numeric import render_capacity_png, render_numeric_png
 
@@ -50,10 +53,13 @@ class PngRenderer:
         render_flowchart_png(dataset, self._output_path(viz_id))
         return self._relative_path(viz_id)
 
-    def render_report_architecture(self, dataset: FlowchartDataset, locale: str) -> str:
-        from kubeoptix_core_ai.visualization.png.architecture import render_architecture_png
+    def render_report_architecture(
+        self, dataset: FlowchartDataset, locale: str, *, viz_id: str = NAMESPACE_ARCHITECTURE_VIZ_ID,
+    ) -> str:
+        from kubeoptix_core_ai.visualization.png.architecture import (
+            render_architecture_png,
+        )
 
-        viz_id = "namespace_architecture"
         render_architecture_png(dataset, self._output_path(viz_id), locale)
         return self._relative_path(viz_id)
 

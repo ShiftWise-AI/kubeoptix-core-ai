@@ -17,6 +17,7 @@ from kubeoptix_core_ai.discovery.scanner import discover_namespace
 from kubeoptix_core_ai.errors import ParseError
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.analysis.certificates import (
+    analyze_certificates,
     assess_certificate,
     build_certificate_readiness,
     detailed_lifecycle_status,
@@ -24,6 +25,8 @@ from kubeoptix_core_ai.analysis.certificates import (
     lifecycle_status,
     quantum_resistance,
 )
+from kubeoptix_core_ai.analysis.context import AnalysisContext
+from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.certificate import (
     CertificateLifecycleStatus,
     CertificateRisk,
@@ -32,6 +35,7 @@ from kubeoptix_core_ai.models.certificate import (
 )
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.inventory import SecretReference
+from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
 from kubeoptix_core_ai.parsers.certificate import (
     parse_certificate_metadata,
     parse_certificate_secret,
@@ -352,6 +356,29 @@ def test_post_quantum_component_and_unknown_metadata() -> None:
     assert assess_certificate(pq).risk == CertificateRisk.LOW
     assert quantum_resistance(unknown) == QuantumResistance.QUANTUM_UNKNOWN
     assert assess_certificate(unknown).risk == CertificateRisk.UNKNOWN
+
+
+@pytest.mark.parametrize("algorithm", ["ML-DSA-65", "SLH-DSA-SHA2-128s"])
+def test_valid_quantum_safe_certificate_only_notes_tls_compatibility(algorithm: str) -> None:
+    now = datetime.now(timezone.utc)
+    pq = certificate(
+        public_key_algorithm=algorithm, signature_algorithm=algorithm,
+        not_before=now - timedelta(days=1), not_after=now + timedelta(days=120),
+    )
+    builder = FindingBuilder()
+    analyze_certificates(AnalysisContext(
+        bundle=NamespaceWorkloadBundle(namespace=pq.namespace, workloads=(), certificates=(pq,)),
+        nodes=(),
+    ), builder)
+
+    finding, = builder.findings
+    assert finding.severity.value == "INFO"
+    assert finding.impact is None
+    assert finding.recommendation is None
+    assert finding.remediation_priority is None
+    assert "end-to-end TLS compatibility" in (finding.limitation or "")
+    assert all("Shor" not in item.description and "insufficient" not in item.description
+               for item in finding.evidence)
 
 
 def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:

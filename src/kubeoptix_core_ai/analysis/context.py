@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.certificate import CertificateSpec
-from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS
+from kubeoptix_core_ai.models.inventory import EventSpec, PLATFORM_CA_CONFIGMAPS
 from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec
 from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, Workload
+from kubeoptix_core_ai.normalize.ownership import workload_name_from_pod
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,49 @@ class AnalysisContext:
     @property
     def workloads(self) -> tuple[Workload, ...]:
         return self.bundle.workloads
+
+    @cached_property
+    def _pod_workloads(self) -> dict[str, str]:
+        return {
+            placement.pod_name: workload.name
+            for workload in self.workloads
+            for placement in workload.placements
+        }
+
+    @cached_property
+    def _workload_names(self) -> set[str]:
+        return {workload.name for workload in self.workloads}
+
+    @cached_property
+    def _job_targets(self) -> dict[str, str]:
+        return {workload.name: workload.name for workload in self.workloads if workload.kind == "Job"}
+
+    @cached_property
+    def _hpa_targets(self) -> dict[str, str]:
+        return {
+            workload.hpa.name: workload.name
+            for workload in self.workloads
+            if workload.hpa is not None
+        }
+
+    def event_workload_name(self, event: EventSpec) -> str | None:
+        name = event.involved_name
+        if not name:
+            return None
+        kind = event.involved_kind
+        if kind == "Pod":
+            return self._pod_workloads.get(name) or (
+                name if name in self._workload_names
+                else workload_name_from_pod(name, job_targets=self._job_targets)
+            )
+        if kind == "HorizontalPodAutoscaler":
+            return self._hpa_targets.get(name, name)
+        if name in self._workload_names or kind in {
+            "ReplicaSet", "Deployment", "StatefulSet", "DaemonSet",
+            "DeploymentConfig", "Job", "CronJob", "ReplicationController",
+        }:
+            return name
+        return None
 
     @property
     def pvcs(self) -> tuple[PersistentVolumeClaimSpec, ...]:

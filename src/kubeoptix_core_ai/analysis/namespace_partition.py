@@ -16,7 +16,13 @@ from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_servi
 
 MIN_WORKLOADS_FOR_SPLIT = 6
 MIN_GROUPS_FOR_SPLIT = 2
-MAX_ARCHITECTURE_DIAGRAMS = 6
+_COUPLING_LABELS = {
+    "env_call": "chamada a Service via env",
+    "service_selector": "seletor de Service compartilhado",
+    "shared_pvc": "PVC compartilhado",
+    "shared_secret": "Secret compartilhado",
+    "shared_configmap": "ConfigMap compartilhado",
+}
 _PLATFORM_SECRET_MARKERS = ("-token-", "-dockercfg", "-token")
 _JOB_KINDS = frozenset({"Job", "CronJob"})
 _STATEFUL_KINDS = frozenset({"StatefulSet"})
@@ -181,7 +187,7 @@ def _rationale(
         for edge in edges
         if edge.left in names and edge.right in names
     ]
-    kinds = sorted({edge.kind for edge in internal})
+    kinds = [_COUPLING_LABELS[kind] for kind in sorted({edge.kind for edge in internal})]
     if internal:
         return (
             f"{len(workloads)} workload(s) com papel de {role}; "

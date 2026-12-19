@@ -125,9 +125,11 @@ class RouteSpec(BaseModel):
     namespace: str
     host: str | None = None
     target_service: str | None = None
+    alternate_services: tuple[str, ...] = ()
     target_port: int | str | None = None
     tls_termination: str | None = None
     tls_insecure_policy: str | None = None
+    tls_secret: str | None = None
     wildcard_policy: str | None = None
     router_name: str | None = None
     router_canonical_hostname: str | None = None

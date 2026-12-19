@@ -17,6 +17,7 @@ from kubeoptix_core_ai.models.node import WorkNodeBundle
 from kubeoptix_core_ai.models.source import FieldRef
 from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, ProbeSpec
 from kubeoptix_core_ai.parsers.deployment import parse_deployment
+from kubeoptix_core_ai.report.markdown import _action_plan_table
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -106,3 +107,52 @@ def test_probe_failures_are_correlated_with_events(backend_workload) -> None:
     assert "path=/readyz" in (correlated.evidence[1].value or "")
     assert "failureThreshold=3" in (correlated.evidence[1].value or "")
     assert "4 falha(s)" in correlated.analysis
+
+
+@pytest.mark.parametrize(
+    ("message", "probe_type"),
+    [
+        ("Startup probe failed: readiness probe returned 503", "startupProbe"),
+        ("Readiness probe failed: HTTP 503", "readinessProbe"),
+        ("Liveness probe failed: HTTP 503", "livenessProbe"),
+        ("Health endpoint failed without identifying the probe", None),
+    ],
+)
+def test_unhealthy_event_does_not_fan_out_to_other_probes(
+    backend_workload, message: str, probe_type: str | None,
+) -> None:
+    container = backend_workload.containers[0].model_copy(update={
+        f"{kind}_probe": ProbeSpec(
+            probe_type=f"{kind}Probe", handler_type="httpGet",
+            source=FieldRef(file_path=backend_workload.source.file_path,
+                            field_path=f"spec.template.spec.containers[0].{kind}Probe"),
+        )
+        for kind in ("startup", "readiness", "liveness")
+    })
+    workload = backend_workload.model_copy(update={
+        "containers": (container,),
+    })
+    event = EventSpec(
+        name="unhealthy", namespace=workload.namespace, event_type="Warning",
+        reason="Unhealthy", message=message, involved_kind="Pod",
+        involved_name="backend-acesso-app-7dd76c8686-g7z2n", source=workload.source,
+    )
+    builder = FindingBuilder()
+
+    analyze_probes(AnalysisContext(
+        bundle=NamespaceWorkloadBundle(
+            namespace=workload.namespace, workloads=(workload,), events=(event,),
+        ),
+        nodes=(),
+    ), builder)
+
+    if probe_type is None:
+        assert builder.findings == ()
+    else:
+        finding, = builder.findings
+        assert finding.evidence[1].description == f"Configuração de {probe_type}"
+        action_plan = _action_plan_table((finding,), {})
+        assert "nós distintos" not in action_plan
+        if probe_type == "readinessProbe":
+            assert "endpoints" in action_plan
+            assert "reinicia" not in action_plan

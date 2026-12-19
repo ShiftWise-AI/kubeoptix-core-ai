@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING, Any
 import drawsvg
 
 from kubeoptix_core_ai.models.finding import Severity
-from kubeoptix_core_ai.report.i18n import translate_report
+from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
+from kubeoptix_core_ai.report.i18n_report_messages import REPORT_MESSAGES
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.png._drawsvg import (
     OUTER_PADDING,
@@ -36,16 +37,24 @@ _SEVERITY_COLORS = {
 }
 
 
+def _t(text: str, locale: str) -> str:
+    """Exact catalog lookup first, so substring patterns cannot split a phrase."""
+    locale = validate_locale(locale)
+    if locale != "pt-BR" and text in REPORT_MESSAGES:
+        return REPORT_MESSAGES[text][("en-US", "es-ES", "it-IT").index(locale)]
+    return translate_report(text, locale)
+
+
 def _canvas(title: str, height: int, locale: str, subtitle: str | None = None) -> drawsvg.Drawing:
     drawing = drawsvg.Drawing(WIDTH, max(height, 260), origin=(0, 0))
     drawing.append(drawsvg.Rectangle(0, 0, WIDTH, max(height, 260), fill="#FFFFFF"))
     drawing.append(drawsvg.Text(
-        ellipsize(translate_report(title, locale), 74), 30, OUTER_PADDING, 38,
+        ellipsize(_t(title, locale), 74), 30, OUTER_PADDING, 38,
         fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
     ))
     if subtitle:
         drawing.append(drawsvg.Text(
-            wrap_text_lines(translate_report(subtitle, locale), 118, max_lines=2),
+            wrap_text_lines(_t(subtitle, locale), 118, max_lines=2),
             15, OUTER_PADDING, 66, fill=_THEME["text_secondary"],
             font_family="DejaVu Sans", line_offset=1.35,
         ))
@@ -54,7 +63,7 @@ def _canvas(title: str, height: int, locale: str, subtitle: str | None = None) -
 
 def _footer(drawing: drawsvg.Drawing, text: str, locale: str) -> None:
     drawing.append(drawsvg.Text(
-        ellipsize(translate_report(text, locale), 120), 14, OUTER_PADDING,
+        ellipsize(_t(text, locale), 120), 14, OUTER_PADDING,
         float(drawing.height) - 24, fill=_THEME["text_muted"], font_family="DejaVu Sans",
     ))
 
@@ -67,24 +76,52 @@ def _bundle_workloads(bundle: AssessmentBundle | None) -> tuple[Workload, ...]:
     return tuple(bundle.context.workloads) if bundle is not None else ()
 
 
+_SEVERITY_WEIGHTS = {
+    Severity.CRITICAL: 8,
+    Severity.HIGH: 4,
+    Severity.MEDIUM: 2,
+    Severity.LOW: 1,
+    Severity.INFO: 0.5,
+}
+PARETO_MAX_BARS = 10
+PARETO_MAX_HEIGHT = 560
+
+
+def pareto_rows(findings: tuple[Any, ...], locale: str) -> list[tuple[str, Counter[Severity]]]:
+    """Top categories by severity weight; the tail is merged into one bar."""
+    counts: dict[str, Counter[Severity]] = {}
+    for finding in findings:
+        counts.setdefault(finding.category, Counter())[finding.severity] += 1
+
+    def weight(item: tuple[str, Counter[Severity]]) -> tuple[float, int, str]:
+        category, severities = item
+        score = sum(_SEVERITY_WEIGHTS[severity] * count for severity, count in severities.items())
+        return (-score, -sum(severities.values()), category)
+
+    ranked = sorted(counts.items(), key=weight)
+    if len(ranked) <= PARETO_MAX_BARS:
+        return ranked
+    head, tail = ranked[: PARETO_MAX_BARS - 1], ranked[PARETO_MAX_BARS - 1:]
+    merged: Counter[Severity] = Counter()
+    for _, severities in tail:
+        merged.update(severities)
+    label = _t("Outras ({count})", locale).format(count=len(tail))
+    return [*head, (label, merged)]
+
+
 def render_findings_pareto_png(
     bundle: AssessmentBundle | None,
     output_path: Path,
     *,
     locale: str = "pt-BR",
 ) -> None:
-    findings = _bundle_findings(bundle)
-    categories = sorted({finding.category for finding in findings})
-    if not categories:
-        categories = ["NETPOL", "PROBE", "SECRET", "RBAC", "SCC", "CERT"]
-    counts = {
-        category: Counter(f.severity for f in findings if f.category == category)
-        for category in categories
-    }
-    totals = [sum(counts[category].values()) for category in categories]
+    rows = pareto_rows(_bundle_findings(bundle), locale)
+    if not rows:
+        rows = [(category, Counter()) for category in ("NETPOL", "PROBE", "SECRET", "RBAC", "SCC", "CERT")]
+    totals = [sum(counts.values()) for _, counts in rows]
     max_total = max(totals, default=1) or 1
-    row_h = 44
-    height = 130 + len(categories) * row_h + 72
+    top, row_h, bar_h = 104, 38, 26
+    height = top + len(rows) * row_h + 56
     drawing = _canvas("Distribuição de findings por categoria e severidade", height, locale)
     legend_x, legend_y = 900, 78
     for index, severity in enumerate(Severity):
@@ -95,35 +132,35 @@ def render_findings_pareto_png(
             fill=_THEME["text_secondary"], font_family="DejaVu Sans",
         ))
     bar_x, bar_max_w = 212, 1080
-    for index, category in enumerate(categories):
-        y = 115 + index * row_h
+    for index, (category, counts) in enumerate(rows):
+        y = top + index * row_h
         total = totals[index]
         total_width = bar_max_w * total / max_total
         drawing.append(drawsvg.Text(
-            ellipsize(category, 18), 13, 196, y + 14 + 4.55,
+            ellipsize(category, 18), 13, 196, centered_text_y(y, bar_h, 13),
             fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
             font_weight="bold", text_anchor="end",
         ))
-        drawing.append(drawsvg.Rectangle(bar_x, y, bar_max_w, 28, rx=14, fill=_THEME["track_bg"]))
+        drawing.append(drawsvg.Rectangle(bar_x, y, bar_max_w, bar_h, rx=13, fill=_THEME["track_bg"]))
         current_x = bar_x
         for severity in Severity:
-            count = counts[category][severity]
+            count = counts[severity]
             if not count:
                 continue
             segment_w = total_width * count / total if total else 0
             drawing.append(drawsvg.Rectangle(
-                current_x, y, segment_w, 28, rx=4, fill=_SEVERITY_COLORS[severity],
+                current_x, y, segment_w, bar_h, rx=4, fill=_SEVERITY_COLORS[severity],
             ))
             if segment_w >= 34:
                 drawing.append(drawsvg.Text(
                     str(count), 12, current_x + segment_w / 2,
-                    centered_text_y(y, 28, 12), fill="#FFFFFF",
+                    centered_text_y(y, bar_h, 12), fill="#FFFFFF",
                     font_family="DejaVu Sans", font_weight="bold", text_anchor="middle",
                 ))
             current_x += segment_w
         drawing.append(drawsvg.Text(
-            str(total), 13, bar_x + total_width + 12,
-            centered_text_y(y, 28, 13), fill=_THEME["text_primary"],
+            str(total), 13, min(bar_x + total_width + 12, WIDTH - OUTER_PADDING - 30),
+            centered_text_y(y, bar_h, 13), fill=_THEME["text_primary"],
             font_family="DejaVu Sans", font_weight="bold", text_anchor="start",
         ))
     _footer(drawing, "Dados registrados no assessment", locale)
@@ -159,7 +196,7 @@ def render_workload_scorecard_png(
     width = 148
     for index, label in enumerate(columns):
         drawing.append(drawsvg.Text(
-            ellipsize(translate_report(label, locale), 18), 13,
+            ellipsize(_t(label, locale), 18), 13,
             start_x + width * index + width / 2, 112,
             fill=_THEME["text_muted"], font_family="DejaVu Sans", text_anchor="middle",
         ))
@@ -394,7 +431,7 @@ def _three_column_chart(
             stroke=_THEME["border"], stroke_width=2,
         ))
         drawing.append(drawsvg.Text(
-            ellipsize(translate_report(heading, locale), 38), 17, x + 18, y + 30,
+            ellipsize(_t(heading, locale), 38), 17, x + 18, y + 30,
             fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
         ))
         for line_index, line in enumerate(lines[:10]):
@@ -450,46 +487,179 @@ def warning_reason_counts(bundle: AssessmentBundle | None) -> Counter[str]:
     return counts
 
 
+_EVENT_CAUSES = {
+    "oom": "Memória esgotada (OOM)",
+    "hpa:metrics-api": "Resource Metrics API indisponível para o HPA",
+    "hpa:missing-request": "HPA sem request declarado no container",
+    "hpa": "Falha de métrica do HPA",
+    "volume": "Falha de anexação ou montagem de volume",
+    "probe": "Falha de probe de saúde",
+    "scheduling": "Falha de agendamento do pod",
+    "restart": "Reinício em loop do container (BackOff)",
+    "image": "Falha ao obter a imagem do container",
+}
+_RESTART_REASONS = {"BackOff", "CrashLoopBackOff"}
+_IMAGE_REASONS = {"ErrImagePull", "ImagePullBackOff", "InspectFailed", "ErrImageNeverPull"}
+_MONO_CHAR_W = 0.61  # DejaVu Sans Mono advance width per font-size unit.
+
+
+def _event_cause(event: Any) -> str:
+    from kubeoptix_core_ai.analysis.events import _hpa_failure_cause, _signal_for_event
+
+    signal = _signal_for_event(event)
+    if signal == "hpa":
+        cause = _hpa_failure_cause(event)
+        return _EVENT_CAUSES.get(f"hpa:{cause}", _EVENT_CAUSES["hpa"])
+    if signal in _EVENT_CAUSES:
+        return _EVENT_CAUSES[signal]
+    message_lower = (event.message or "").lower()
+    if event.reason in _IMAGE_REASONS or "pulling image" in message_lower:
+        return _EVENT_CAUSES["image"]
+    if event.reason in _RESTART_REASONS or "back-off restarting" in message_lower:
+        return _EVENT_CAUSES["restart"]
+    message = re.split(r"(?<=[.;])\s", (event.message or "").strip(), maxsplit=1)[0]
+    message = re.sub(r"\d+", "N", message).rstrip(".;")
+    return ellipsize(message, 90) if message else f"Warning {event.reason}"
+
+
+def _event_impact(bundle: AssessmentBundle, event: Any) -> str | None:
+    if not event.involved_name:
+        return None
+    resolver = getattr(bundle.context, "event_workload_name", None)
+    name = resolver(event) if resolver is not None else None
+    if name is not None:
+        kind = next((w.kind for w in bundle.context.workloads if w.name == name), None)
+        if kind:
+            return f"{kind}/{name}"
+    return f"{event.involved_kind or '?'}/{event.involved_name}"
+
+
+def event_chain_rows(
+    bundle: AssessmentBundle | None, *, limit: int = 6,
+) -> list[tuple[str, str, int, list[str]]]:
+    """Warning events grouped by ``(reason, summarized cause)``."""
+    if bundle is None:
+        return []
+    groups: dict[tuple[str, str], tuple[int, set[str]]] = {}
+    for event in bundle.context.events:
+        if (event.event_type or "").lower() != "warning" or not event.reason:
+            continue
+        key = (event.reason, _event_cause(event))
+        count, impacts = groups.get(key, (0, set()))
+        impact = _event_impact(bundle, event)
+        groups[key] = (count + (event.count or 1), impacts | ({impact} if impact else set()))
+    ranked = sorted(groups.items(), key=lambda item: (-item[1][0], item[0]))
+    return [(reason, cause, count, sorted(impacts)) for (reason, cause), (count, impacts) in ranked[:limit]]
+
+
 def render_event_chain_png(
     bundle: AssessmentBundle | None,
     output_path: Path,
     *,
     locale: str = "pt-BR",
 ) -> None:
-    reasons = warning_reason_counts(bundle)
-    causes = []
-    events = []
-    impacts = []
-    for reason, count in reasons.most_common(6):
-        matching = [
-            event for event in bundle.context.events
-            if (event.event_type or "").lower() == "warning" and event.reason == reason
-        ] if bundle is not None else []
-        involved = sorted({f"{event.involved_kind}/{event.involved_name}" for event in matching if event.involved_kind and event.involved_name})
-        causes.append("Eventos " + reason.lower())
-        events.append(f"{reason}: {count}")
-        impacts.append(", ".join(involved) if involved else "Impacto operacional a validar")
-    if not events:
-        events = ["Nenhum Warning agregado"]
-    _three_column_chart(
-        "Cadeia causal de eventos",
-        (("Causa Detectada", causes), ("Evento Warning + Count", events), ("Impacto Operacional / Workload", impacts)),
-        output_path, locale=locale, arrow_color=_THEME["high"], footer="Eventos agregados por domínio",
-    )
+    rows = event_chain_rows(bundle)
+    headings = ("Causa Detectada", "Evento Warning + Count", "Impacto Operacional / Workload")
+    gap, arrow_w = 16, 44
+    col_w = (WIDTH - OUTER_PADDING * 2 - 2 * arrow_w) / 3
+    xs = [OUTER_PADDING + index * (col_w + arrow_w) for index in range(3)]
+    font, line_h, pad = 13, 19, 14
+    max_chars = int((col_w - pad * 2) / (font * _MONO_CHAR_W))
+
+    table: list[list[list[str]]] = []
+    for reason, cause, count, impacts in rows or [("", "", 0, [])]:
+        if not reason:
+            cells = [[_t("Nenhum Warning agregado", locale)], [], []]
+        else:
+            cells = [
+                [_t(cause, locale)],
+                [f"{reason}: {count}"],
+                impacts or [_t("Impacto operacional a validar", locale)],
+            ]
+        table.append([
+            [line for item in cell for line in wrap_text_lines(item, max_chars, max_lines=3)]
+            for cell in cells
+        ])
+    row_heights = [max(max(len(cell), 1) for cell in row) * line_h + pad * 2 - 6 for row in table]
+    header_top, header_h = 90, 40
+    body_top = header_top + header_h + gap
+    height = int(body_top + sum(row_heights) + gap * (len(row_heights) - 1) + 60)
+    drawing = _canvas("Cadeia causal de eventos", height, locale)
+    for x, heading in zip(xs, headings, strict=True):
+        drawing.append(drawsvg.Rectangle(x, header_top, col_w, header_h, rx=10, fill=_THEME["surface"], stroke=_THEME["border"], stroke_width=1.5))
+        drawing.append(drawsvg.Text(
+            ellipsize(_t(heading, locale), int((col_w - pad * 2) / (16 * 0.6))), 16, x + pad,
+            centered_text_y(header_top, header_h, 16), fill=_THEME["text_primary"],
+            font_family="DejaVu Sans", font_weight="bold",
+        ))
+    y = body_top
+    for row, row_h in zip(table, row_heights, strict=True):
+        for column, (x, lines) in enumerate(zip(xs, row, strict=True)):
+            drawing.append(drawsvg.Rectangle(x, y, col_w, row_h, rx=10, fill="#FFFFFF", stroke=_THEME["border"], stroke_width=1.2))
+            for index, line in enumerate(lines):
+                drawing.append(drawsvg.Text(
+                    line, font, x + pad, y + pad + font + index * line_h - 4,
+                    fill=_THEME["text_primary"] if column == 1 else _THEME["text_secondary"],
+                    font_family="DejaVu Sans Mono", font_weight="bold" if column == 1 else "normal",
+                ))
+        if any(row[1]):
+            arrow_y = y + row_h / 2
+            for x in (xs[0] + col_w, xs[1] + col_w):
+                x1, x2 = x + 8, x + arrow_w - 8
+                drawing.append(drawsvg.Line(x1, arrow_y, x2 - 6, arrow_y, stroke=_THEME["high"], stroke_width=3))
+                drawing.append(drawsvg.Lines(x2 - 9, arrow_y - 6, x2, arrow_y, x2 - 9, arrow_y + 6, close=True, fill=_THEME["high"]))
+        y += row_h + gap
+    _footer(drawing, "Eventos agregados por (Reason, causa resumida)", locale)
+    save_drawing(drawing, output_path)
 
 
-def _ml_clusters(findings: tuple[Any, ...]) -> list[tuple[str, list[str]]]:
+def _ml_clusters(findings: tuple[Any, ...]) -> list[list[str]]:
+    groups: list[list[str]] = []
     for finding in findings:
         if finding.category != "MLCLUST":
             continue
         for evidence in finding.evidence:
             if evidence.description != "Composição dos grupos" or not evidence.value:
                 continue
-            return [
-                (f"Grupo {index + 1}", [name.strip() for name in group.split(",") if name.strip()])
-                for index, group in enumerate(evidence.value.strip("[]").split("]; ["))
-            ]
-    return [("Clusters", [finding.workload for finding in findings if finding.category == "MLSIM" and finding.workload])]
+            for group in evidence.value.strip("[]").split("]; ["):
+                names = [name.strip() for name in group.split(",") if name.strip()]
+                if names:
+                    groups.append(names)
+    return groups
+
+
+def _fleet_marker(findings: tuple[Any, ...]) -> tuple[str, str, dict[str, float], dict[str, str]] | None:
+    pattern = re.compile(r"(valor|P10|P50|P90)=(-?\d+(?:\.\d+)?)([A-Za-z]*)")
+    for finding in findings:
+        if finding.category != "MLFLEET":
+            continue
+        for evidence in finding.evidence:
+            if not evidence.description.startswith("Feature:") or not evidence.value:
+                continue
+            matches = {key: (float(number), f"{number}{unit}") for key, number, unit in pattern.findall(evidence.value)}
+            if len(matches) == 4:
+                feature = evidence.description.split(":", 1)[1].strip()
+                return (
+                    finding.workload or "", feature,
+                    {key: value for key, (value, _) in matches.items()},
+                    {key: text for key, (_, text) in matches.items()},
+                )
+    return None
+
+
+def _spread_labels(positions: list[float], min_gap: float, low: float, high: float) -> list[float]:
+    """Shift label centres apart so neighbouring labels never overlap."""
+    order = sorted(range(len(positions)), key=positions.__getitem__)
+    placed = list(positions)
+    for previous, current in zip(order, order[1:]):
+        placed[current] = max(placed[current], placed[previous] + min_gap)
+    overflow = placed[order[-1]] - high if order else 0
+    if overflow > 0:
+        for index in order:
+            placed[index] -= overflow
+    for previous, current in zip(order, order[1:]):
+        placed[current] = max(placed[current], placed[previous] + min_gap)
+    return [max(low, value) for value in placed]
 
 
 def render_ml_insights_png(
@@ -498,62 +668,148 @@ def render_ml_insights_png(
     *,
     locale: str = "pt-BR",
 ) -> None:
+    from kubeoptix_core_ai.ml.features import infer_workload_role
+
     findings = _bundle_findings(bundle)
-    clusters = [(label, [name for name in names if name]) for label, names in _ml_clusters(findings)]
-    clusters = [(label, names) for label, names in clusters if names]
-    has_fleet = any(finding.category == "MLFLEET" for finding in findings)
-    card_h = 80 + max((len(names) for _, names in clusters), default=1) * 23
-    height = 120 + card_h + (145 if has_fleet else 50)
-    drawing = _canvas(
-        "Insights estatísticos e ML", height, locale,
-        "Grupos K-Means e sinais estatísticos; hipóteses para investigação, não defeitos confirmados.",
+    workloads = _bundle_workloads(bundle)
+    by_name = {workload.name: workload for workload in workloads}
+    groups = _ml_clusters(findings)
+    clustered = {name for names in groups for name in names}
+    cards: list[tuple[str, list[str]]] = []
+    for index, names in enumerate(groups):
+        roles = sorted({infer_workload_role(by_name[name]) for name in names if name in by_name})
+        label = _t("Grupo {index}", locale).format(index=index + 1)
+        cards.append((f"{label} · {'/'.join(roles)}" if roles else label, names))
+    unclustered = [workload for workload in workloads if workload.name not in clustered]
+    batch = [workload for workload in unclustered if workload.kind in {"Job", "CronJob"}]
+    others = [workload for workload in unclustered if workload.kind not in {"Job", "CronJob"}]
+    if others:
+        cards.append((_t("Sem cluster (amostra insuficiente)", locale), [w.name for w in others]))
+    if batch:
+        cards.append((_t("Jobs/CronJobs (fora do K-Means)", locale), [w.name for w in batch]))
+    if not cards:
+        cards.append((_t("Clusters", locale), [
+            finding.workload for finding in findings if finding.category == "MLSIM" and finding.workload
+        ] or ["—"]))
+
+    subtitle = _t(
+        "Grupos K-Means e sinais estatísticos; hipóteses para investigação, não defeitos confirmados.", locale,
     )
+    if batch:
+        subtitle += " " + _t(
+            "Jobs/CronJobs excluídos das features numéricas do K-Means: {count}.", locale,
+        ).format(count=len(batch))
+
+    per_row, card_gap, font, line_h = 4, 18, 13, 20
+    card_w = (WIDTH - OUTER_PADDING * 2 - card_gap * (per_row - 1)) / per_row
+    max_chars = int((card_w - 32) / (font * _MONO_CHAR_W)) - 2
+    wrapped = [
+        (label, [line for name in names for line in wrap_text_lines(f"• {name}", max_chars, max_lines=3)])
+        for label, names in cards
+    ]
+    card_rows = [wrapped[index:index + per_row] for index in range(0, len(wrapped), per_row)]
+    anomalous = {f.workload for f in findings if f.category == "MLANOM"}
+    label_lines = {
+        label: wrap_text_lines(
+            label, int((card_w - 32 - (92 if anomalous & set(names) else 0)) / (15 * 0.62)), max_lines=2,
+        )
+        for label, names in cards
+    }
+    row_offsets = [20 * (max(len(label_lines[label]) for label, _ in row) - 1) for row in card_rows]
+    row_heights = [
+        64 + offset + max(len(lines) for _, lines in row) * line_h
+        for row, offset in zip(card_rows, row_offsets, strict=True)
+    ]
+    marker = _fleet_marker(findings)
+    cards_top = 104 + 20 * (len(wrap_text_lines(subtitle, 118, max_lines=2)) - 1)
+    fleet_top = cards_top + sum(row_heights) + card_gap * len(row_heights) + 8
+    height = fleet_top + (150 if marker else 0) + 44
+    drawing = _canvas("Insights estatísticos e ML", height, locale, subtitle)
     drawing.append(drawsvg.Text(
         "🔵 K-Means  ·  🟠 Isolation Forest", 13, WIDTH - OUTER_PADDING, 36,
         fill=_THEME["text_secondary"], font_family="DejaVu Sans", text_anchor="end",
     ))
-    card_gap = 18
-    card_w = min(420, (WIDTH - OUTER_PADDING * 2 - card_gap * max(len(clusters) - 1, 0)) / max(len(clusters), 1))
-    for index, (label, names) in enumerate(clusters):
-        x = OUTER_PADDING + index * (card_w + card_gap)
-        drawing.append(drawsvg.Rectangle(
-            x, 118, card_w, card_h, rx=18, fill=_THEME["surface"],
-            stroke=_THEME["border"], stroke_width=2,
-        ))
-        drawing.append(drawsvg.Text(
-            ellipsize(label, 32), 16, x + 16, 148,
-            fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
-        ))
-        for line_index, name in enumerate(names):
-            drawing.append(drawsvg.Text(
-                f"• {ellipsize(name, 28)}", 13, x + 16, 176 + line_index * 23,
-                fill=_THEME["text_secondary"], font_family="DejaVu Sans Mono",
-            ))
-        anomalies = [f for f in findings if f.workload in names and f.category == "MLANOM"]
-        if anomalies:
+    y = cards_top
+    for row, row_h, offset in zip(card_rows, row_heights, row_offsets, strict=True):
+        for column, (label, lines) in enumerate(row):
+            x = OUTER_PADDING + column * (card_w + card_gap)
+            names = next(names for card_label, names in cards if card_label == label)
             drawing.append(drawsvg.Rectangle(
-                x + card_w - 118, 132, 102, 26, rx=13, fill="#FFF7ED", stroke="#EA580C",
+                x, y, card_w, row_h, rx=16, fill=_THEME["surface"],
+                stroke=_THEME["border"], stroke_width=2,
             ))
-            score = next(
-                (item.value.split(",")[0] for item in anomalies[0].evidence if item.value),
-                "anomalia",
-            )
-            drawing.append(drawsvg.Text(
-                ellipsize(score or "anomalia", 14), 10, x + card_w - 67,
-                centered_text_y(132, 26, 10), fill="#9A3412",
-                font_family="DejaVu Sans Mono", text_anchor="middle",
-            ))
-    if has_fleet:
-        line_y = height - 92
-        drawing.append(drawsvg.Line(90, line_y, 1310, line_y, stroke=_THEME["track_bg"], stroke_width=14))
-        for label, marker in (("P10", 210), ("P50", 700), ("P90", 1190)):
-            drawing.append(drawsvg.Lines(
-                marker - 7, line_y - 12, marker + 7, line_y - 12, marker, line_y,
-                close=True, fill=_THEME["cpu_fill"],
-            ))
-            drawing.append(drawsvg.Text(
-                label, 13, marker, line_y - 24, fill=_THEME["text_primary"],
-                font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
-            ))
+            anomalies = [f for f in findings if f.workload in names and f.category == "MLANOM"]
+            badge_w = 92 if anomalies else 0
+            for label_index, label_line in enumerate(label_lines[label]):
+                drawing.append(drawsvg.Text(
+                    label_line, 15, x + 16, y + 30 + label_index * 20,
+                    fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+                ))
+            for line_index, line in enumerate(lines):
+                drawing.append(drawsvg.Text(
+                    line, font, x + 16, y + 56 + offset + line_index * line_h,
+                    fill=_THEME["text_secondary"], font_family="DejaVu Sans Mono",
+                ))
+            if anomalies:
+                score = next(
+                    (item.value.split(",")[0] for item in anomalies[0].evidence if item.value),
+                    "anomalia",
+                )
+                drawing.append(drawsvg.Rectangle(
+                    x + card_w - badge_w - 12, y + 12, badge_w, 24, rx=12, fill="#FFF7ED", stroke="#EA580C",
+                ))
+                drawing.append(drawsvg.Text(
+                    ellipsize(score or "anomalia", 12), 10, x + card_w - 12 - badge_w / 2,
+                    centered_text_y(y + 12, 24, 10), fill="#9A3412",
+                    font_family="DejaVu Sans Mono", text_anchor="middle",
+                ))
+        y += row_h + card_gap
+    if marker:
+        _draw_fleet_panel(drawing, fleet_top, marker, locale)
     _footer(drawing, "Análise estatística local", locale)
     save_drawing(drawing, output_path)
+
+
+def _draw_fleet_panel(
+    drawing: drawsvg.Drawing,
+    top: float,
+    marker: tuple[str, str, dict[str, float], dict[str, str]],
+    locale: str,
+) -> None:
+    workload, feature, values, texts = marker
+    left, right = 120, WIDTH - 120
+    drawing.append(drawsvg.Text(
+        ellipsize(f"MLFLEET · {workload} · {feature}", 110), 15, OUTER_PADDING, top + 4,
+        fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+    ))
+    low = min(values.values())
+    high = max(values.values())
+    span = high - low or 1.0
+
+    def scale(value: float) -> float:
+        return left + (right - left) * (value - low) / span
+
+    line_y = top + 76
+    drawing.append(drawsvg.Line(left, line_y, right, line_y, stroke=_THEME["track_bg"], stroke_width=12, stroke_linecap="round"))
+    drawing.append(drawsvg.Line(
+        scale(values["P10"]), line_y, scale(values["P90"]), line_y,
+        stroke="#BFDBFE", stroke_width=12,
+    ))
+    keys = ("P10", "P50", "P90")
+    positions = [scale(values[key]) for key in keys]
+    label_x = _spread_labels(positions, 96, OUTER_PADDING + 40, WIDTH - OUTER_PADDING - 40)
+    for key, x, text_x in zip(keys, positions, label_x, strict=True):
+        drawing.append(drawsvg.Lines(x - 7, line_y - 14, x + 7, line_y - 14, x, line_y - 4, close=True, fill=_THEME["cpu_fill"]))
+        drawing.append(drawsvg.Text(
+            f"{key} {texts[key]}", 12, text_x, line_y - 24, fill=_THEME["text_primary"],
+            font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
+        ))
+    value_x = scale(values["valor"])
+    drawing.append(drawsvg.Circle(value_x, line_y, 11, fill="#EA580C", stroke="#FFFFFF", stroke_width=3))
+    drawing.append(drawsvg.Line(value_x, line_y + 12, value_x, line_y + 24, stroke="#EA580C", stroke_width=2))
+    label = f"{_t('Workload avaliado', locale)}: {texts['valor']}"
+    half = len(label) * 12 * _MONO_CHAR_W / 2
+    drawing.append(drawsvg.Text(
+        label, 12, min(max(value_x, OUTER_PADDING + half), WIDTH - OUTER_PADDING - half), line_y + 40,
+        fill="#9A3412", font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
+    ))

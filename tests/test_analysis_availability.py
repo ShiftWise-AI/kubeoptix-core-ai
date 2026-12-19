@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.replicas import analyze_replicas
@@ -14,6 +18,8 @@ from kubeoptix_core_ai.models.workload import (
     PodPlacement,
     Workload,
 )
+from kubeoptix_core_ai.parsers.workload_controller import parse_workload_controller
+from kubeoptix_core_ai.report.markdown import _action_plan_table
 
 _SOURCE = DataSourceRef(
     file_path="/tmp/api.yaml",
@@ -100,6 +106,10 @@ def test_pdb_zero_disruptions_and_missing_pdb_are_contextual() -> None:
 
     assert blocked.severity in (Severity.MEDIUM, Severity.HIGH)
     assert "disruptionsAllowed=0" in (blocked.evidence[0].value or "")
+    action_plan = _action_plan_table((blocked,), {})
+    assert "`disruptionsAllowed >= 1`" in action_plan
+    assert "minAvailable" in action_plan and "maxUnavailable" in action_plan
+    assert "nós distintos" not in action_plan
     assert missing.severity == Severity.INFO
     assert missing.limitation
 
@@ -159,3 +169,50 @@ def test_pod_not_ready_is_distinct_from_stuck_container() -> None:
     )
     assert not_ready_finding.container is None
     assert stuck_finding.container == "api"
+
+
+@pytest.mark.parametrize("completion_evidence", ["pod", "condition", "status", "active"])
+def test_job_replica_findings_respect_batch_completion(
+    tmp_path: Path, completion_evidence: str,
+) -> None:
+    job_path = tmp_path / "batch-job.yaml"
+    job_path.write_text(
+        "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: batch-job\n"
+        "  namespace: payments\nspec:\n  completions: 1\nstatus:\n  ready: 0\n"
+        + {
+            "pod": "",
+            "condition": '  conditions:\n  - type: Complete\n    status: "True"\n',
+            "status": "  active: 0\n  succeeded: 1\n",
+            "active": "  active: 1\n",
+        }[completion_evidence],
+        encoding="utf-8",
+    )
+    workload = parse_workload_controller(job_path)
+    if completion_evidence in {"pod", "active"}:
+        pod = PodPlacement(
+            pod_name="batch-job-6g4nz", namespace="payments",
+            phase="Succeeded" if completion_evidence == "pod" else "Running",
+            ready=False,
+            source=DataSourceRef(
+                file_path="/tmp/batch-job-pod.yaml", resource_kind="Pod",
+                resource_name="batch-job-6g4nz",
+            ),
+        )
+        placements = (pod,)
+        if completion_evidence == "active":
+            placements += (pod.model_copy(update={
+                "pod_name": "previous-success",
+                "phase": "Succeeded",
+            }),)
+        workload = workload.model_copy(update={"placements": placements})
+
+    findings = _analyze(workload)
+
+    if completion_evidence == "active":
+        not_ready, = [f for f in findings if "explicitamente não ready" in f.analysis]
+        assert "batch-job-6g4nz" in not_ready.analysis
+        action_plan = _action_plan_table(findings, {})
+        assert "`Complete=True`" in action_plan
+        assert "nós distintos" not in action_plan
+    else:
+        assert findings == ()

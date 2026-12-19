@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.events import analyze_events
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.inventory import analyze_inventory
 from kubeoptix_core_ai.models.inventory import EventSpec, OperatorCSVSpec
 from kubeoptix_core_ai.models.source import DataSourceRef
-from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
+from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, PodPlacement, Workload
 from kubeoptix_core_ai.parsers.csv import (
     catalog_keys_for_packagemanifest,
     packagemanifest_lookup_stems,
@@ -94,6 +96,46 @@ def test_analyze_events_aggregates_warnings() -> None:
     assert findings[0].category == "EVENT"
     assert "Unhealthy" in findings[0].analysis
     assert "27" in findings[0].evidence[0].value
+
+
+@pytest.mark.parametrize(
+    ("pod_name", "workload_name", "use_inventory"),
+    [
+        ("kubeoptix-configurations-0", "kubeoptix-configurations", False),
+        ("kubeoptix-core-ai-10", "kubeoptix-core-ai", False),
+        ("kubeoptix-core-ai-2-0", "kubeoptix-core-ai-2", False),
+        ("kubeoptix-harvester-0", "kubeoptix-harvester", True),
+        ("backend-acesso-app-7dd76c8686-g7z2n", "backend-acesso-app", False),
+        ("standalone-pod-with-hyphens", "standalone-pod-with-hyphens", False),
+        ("batch-reports-export-4-55r2h", "batch-reports-export", False),
+    ],
+)
+def test_warning_resolves_pod_workload(
+    pod_name: str, workload_name: str, use_inventory: bool,
+) -> None:
+    expected = "canonical-controller" if use_inventory else workload_name
+    kind = "Job" if workload_name == "batch-reports-export" else "StatefulSet"
+    workload = Workload(
+        namespace="ns-test", name=expected, app_group=expected, kind=kind,
+        source=_SRC,
+        placements=(
+            PodPlacement(pod_name=pod_name, namespace="ns-test", source=_SRC),
+        ) if use_inventory else (),
+    )
+    event = EventSpec(
+        name="e", namespace="ns-test", event_type="Warning", reason="Unhealthy",
+        involved_kind="Pod", involved_name=pod_name, source=_SRC,
+    )
+    builder = FindingBuilder()
+    analyze_events(AnalysisContext(
+        bundle=NamespaceWorkloadBundle(
+            namespace="ns-test", workloads=(workload,) if use_inventory or kind == "Job" else (),
+            events=(event,),
+        ),
+        nodes=(),
+    ), builder)
+
+    assert builder.findings[0].workload == expected
 
 
 def test_parse_events_v1_series_and_temporal_window(tmp_path: Path) -> None:

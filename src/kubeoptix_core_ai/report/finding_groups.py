@@ -26,7 +26,12 @@ def _normalize_analysis(text: str) -> str:
 
 def res_finding_group_key(finding: Finding) -> tuple[object, ...]:
     """Chave de equivalência por regra/template, severidade e status da evidência."""
-    rule_template = finding.rule_id or _normalize_analysis(finding.analysis)
+    analysis_template = _normalize_analysis(finding.analysis)
+    rule_template = (
+        (finding.rule_id, analysis_template)
+        if finding.category in {"PROBE", "REPLICA"}
+        else finding.rule_id or analysis_template
+    )
     return (
         finding.category,
         finding.severity,

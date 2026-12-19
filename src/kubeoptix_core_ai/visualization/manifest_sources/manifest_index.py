@@ -173,7 +173,3 @@ def collect_paths(index: ManifestIndex, *lookups: tuple[str, str]) -> tuple[Path
         seen.add(key)
         result.append(path)
     return tuple(result)
-
-
-def merge_manifest_paths(*groups: tuple[Path, ...]) -> tuple[Path, ...]:
-    return merge_file_lists(*groups)

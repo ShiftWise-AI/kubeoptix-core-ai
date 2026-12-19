@@ -35,7 +35,6 @@ from kubeoptix_core_ai.analysis.helpers import (
     pool_memory_allocatable_bytes,
 )
 from kubeoptix_core_ai.analysis.namespace_partition import (
-    MAX_ARCHITECTURE_DIAGRAMS,
     propose_namespace_partition_from_context,
 )
 from kubeoptix_core_ai.analysis.report import evidence_status_label
@@ -80,22 +79,18 @@ from kubeoptix_core_ai.report.i18n import (
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
-from kubeoptix_core_ai.visualization.builders import localize_flowchart
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     build_proposed_namespace_architecture_diagram,
     build_report_architecture_diagram,
 )
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
-from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
-    manifests_for_namespace_architecture,
-    manifests_for_proposed_namespace,
-)
 from kubeoptix_core_ai.visualization.markdown import (
     _markdown_architecture_image,
     _markdown_image,
     embed_markdown_images,
     render_section_visualizations,
 )
+from kubeoptix_core_ai.visualization.models import FlowchartDataset
 from kubeoptix_core_ai.visualization.pipeline import (
     VisualizationPipeline,
     create_renderers,
@@ -1145,74 +1140,25 @@ def _runtime_metrics_table(workloads: tuple[Workload, ...]) -> str:
 def _architecture_legend() -> str:
     return (
         "**Diagrama gerado a partir dos manifests YAML do namespace.**\n\n"
-        "No diagrama principal, Routes aparecem em lilás, Services em verde, "
-        "Workloads em azul e ConfigMaps e Secrets em cinza.\n\n"
-        "Na redistribuição sugerida, as setas mostram relações comprováveis no inventário. "
-        "Os números nas setas remetem às descrições no rodapé do diagrama.\n"
+        "As setas representam vínculos declarados nos manifests, não tráfego observado.\n"
     )
 
 
-def _architecture_manifest_breakdown(manifests: tuple[Path, ...]) -> str:
-    counts = {
-        "workloads": 0,
-        "pods": 0,
-        "networking": 0,
-        "storage": 0,
-        "config": 0,
-        "autoscalers": 0,
+def _architecture_inventory(diagram: FlowchartDataset) -> tuple[tuple[Path, ...], str]:
+    sources = {
+        (ref.resource_kind, ref.resource_name): Path(ref.file_path)
+        for node in diagram.nodes for ref in node.provenance if ref.file_path
     }
-    for manifest in manifests:
-        text = str(manifest).lower()
-        if "/routes/" in text or "/routes.route.openshift.io/" in text:
-            counts["networking"] += 1
-        elif "/services/" in text:
-            counts["networking"] += 1
-        elif "/ingresses.networking.k8s.io/" in text or "/ingresses/" in text:
-            counts["networking"] += 1
-        elif "/networkpolicies" in text:
-            counts["networking"] += 1
-        elif (
-            "/deployments/" in text
-            or "/deployments.apps/" in text
-            or "/statefulsets/" in text
-            or "/statefulsets.apps/" in text
-            or "/daemonsets/" in text
-            or "/daemonsets.apps/" in text
-            or "/deploymentconfigs/" in text
-            or "/deploymentconfigs.apps.openshift.io/" in text
-            or "/jobs/" in text
-            or "/jobs.batch/" in text
-            or "/cronjobs/" in text
-            or "/cronjobs.batch/" in text
-            or "/replicationcontrollers/" in text
-            or "/replicasets/" in text
-        ):
-            counts["workloads"] += 1
-        elif "/pods/" in text:
-            counts["pods"] += 1
-        elif (
-            "/horizontalpodautoscalers.autoscaling/" in text
-            or "/hpa/" in text
-            or "/verticalpodautoscalers.autoscaling.k8s.io/" in text
-            or "/vpa/" in text
-            or "/poddisruptionbudgets.policy/" in text
-            or "/pdb/" in text
-        ):
-            counts["autoscalers"] += 1
-        elif "/configmaps/" in text or "/secrets/" in text or "/serviceaccounts/" in text:
-            counts["config"] += 1
-        elif (
-            "/persistentvolumeclaims/" in text
-            or "/pvc/" in text
-            or "/persistentvolumes/" in text
-            or "/storageclasses" in text
-        ):
-            counts["storage"] += 1
-    return (
-        f"Workloads: {counts['workloads']} | Pods: {counts['pods']} | "
-        f"Networking: {counts['networking']} | Storage: {counts['storage']} | "
-        f"Config: {counts['config']} | "
-        f"Autoscalers/PDB: {counts['autoscalers']}"
+
+    def count(*kinds: str) -> int:
+        return sum(kind in kinds for kind, _ in sources)
+
+    workload_count = sum(node.node_type == "workload" and bool(node.provenance) for node in diagram.nodes)
+    return tuple(sorted(set(sources.values()))), (
+        f"Workloads: {workload_count} | Pods: {count('Pod')} | "
+        f"Networking: {count('Route', 'Ingress', 'Service')} | "
+        f"Storage: {count('PersistentVolumeClaim')} | Config: {count('ConfigMap', 'Secret')} | "
+        f"Autoscalers/PDB: {count('HorizontalPodAutoscaler', 'VerticalPodAutoscaler', 'PodDisruptionBudget')}"
     )
 
 
@@ -1221,18 +1167,18 @@ def _append_architecture_image_block(
     *,
     title: str,
     image_path: str | None,
-    manifests: tuple[Path, ...],
+    inventory: str,
     yaml_sources: tuple[str, ...],
     include_sources: bool = True,
 ) -> None:
+    lines.append(f"**Inventário YAML:** {inventory}")
+    lines.append("")
     if image_path is None:
         lines.append(
             "> Diagrama de arquitetura indisponível: não foi possível gerar a "
             "visualização a partir dos manifests YAML do inventário.\n"
         )
         return
-    lines.append(f"**Inventário YAML:** {_architecture_manifest_breakdown(manifests)}")
-    lines.append("")
     if include_sources and yaml_sources:
         lines.append("**Manifests YAML utilizados:**")
         for source in yaml_sources[:12]:
@@ -1255,15 +1201,25 @@ def _proposed_namespaces_section(
     if not partition.groups:
         return ""
 
+    diagrams = {
+        group.slug: build_proposed_namespace_architecture_diagram(
+            bundle, group, locale, groups=partition.groups,
+        )
+        for group in partition.groups if partition.should_split
+    }
+    outbound = {
+        slug: tuple(sorted({
+            node.subgraph for node in diagram.nodes
+            if node.node_type == "external_service" and node.subgraph is not None
+        }))
+        for slug, diagram in diagrams.items() if diagram is not None
+    }
+    incoming = {namespace for names in outbound.values() for namespace in names}
     rows: list[tuple[str, ...]] = []
     for group in partition.groups:
         apps = ", ".join(f"`{name}`" for name in group.app_groups) or "—"
         workloads = ", ".join(f"`{name}`" for name in group.workload_names)
-        residual = (
-            ", ".join(f"`{name}`" for name in group.outbound_to)
-            if group.outbound_to
-            else "nenhuma evidenciada"
-        )
+        residual = ", ".join(f"`{name}`" for name in outbound.get(group.slug, ())) or "nenhuma evidenciada"
         rows.append(
             (
                 apps,
@@ -1312,45 +1268,57 @@ def _proposed_namespaces_section(
         "Tráfego real (service mesh) não está no dump — validar antes de migrar.\n",
     ]
 
-    render_diagrams = (
-        partition.should_split and len(partition.groups) <= MAX_ARCHITECTURE_DIAGRAMS
-    )
-    if not render_diagrams:
+    if not partition.should_split:
         return "\n".join(lines)
 
-    by_name = {wl.name: wl for wl in bundle.context.workloads}
+    isolated = False
     for group in partition.groups:
-        selected = tuple(by_name[name] for name in group.workload_names if name in by_name)
+        diagram = diagrams[group.slug]
+        if diagram is None:
+            continue
+        if (
+            len(group.workload_names) == 1
+            and group.suggested_name not in incoming
+            and not any(node.node_type in {"route", "config", "external_service"} for node in diagram.nodes)
+            and not any(edge.edge_type == "calls" for edge in diagram.edges)
+            and not any(
+                ref.resource_kind in {"HorizontalPodAutoscaler", "VerticalPodAutoscaler", "PodDisruptionBudget"}
+                for node in diagram.nodes for ref in node.provenance
+            )
+        ):
+            isolated = True
+            continue
         lines.append(f"#### Arquitetura proposta — `{group.suggested_name}`")
         lines.append("")
         lines.append(group.rationale)
-        if group.residual_calls:
+        if outbound.get(group.slug):
+            nodes = {node.id: node for node in diagram.nodes}
+            calls = sorted({
+                f"`{nodes[edge.source_id].label}` → `{nodes[edge.target_id].subgraph}/{nodes[edge.target_id].label}`"
+                for edge in diagram.edges if edge.communication_scope == "cross_namespace"
+            })
             lines.append("")
             lines.append("**Chamadas que passariam a ser entre namespaces:**")
-            for call in group.residual_calls[:8]:
-                lines.append(f"- {call}")
-            if len(group.residual_calls) > 8:
-                lines.append(f"- _… e mais {len(group.residual_calls) - 8}_")
+            lines.extend(f"- {call}" for call in calls)
         lines.append("")
-        diagram = build_proposed_namespace_architecture_diagram(bundle, group)
-        manifests = manifests_for_proposed_namespace(selected, bundle)
+        manifests, inventory = _architecture_inventory(diagram)
         result = (
-            diagram_renderer.render_flowchart(
-                f"{PROPOSED_NAMESPACE_VIZ_PREFIX}{group.slug}",
-                manifests,
-                localize_flowchart(diagram, locale),
+            diagram_renderer.render_report_architecture(
+                manifests, diagram, locale, viz_id=f"{PROPOSED_NAMESPACE_VIZ_PREFIX}{group.slug}",
             )
-            if diagram_renderer is not None and diagram is not None
+            if diagram_renderer is not None
             else None
         )
         _append_architecture_image_block(
             lines,
             title=f"Arquitetura proposta — {group.suggested_name}",
             image_path=result.image_relpath if result else None,
-            manifests=manifests,
+            inventory=inventory,
             yaml_sources=result.yaml_sources if result else (),
             include_sources=include_sources,
         )
+    if isolated:
+        lines.append("_Grupos com um único workload sem vínculos adicionais aparecem apenas na tabela._")
     return "\n".join(lines)
 
 
@@ -1409,15 +1377,15 @@ def _namespace_architecture_section(
 ) -> str:
     """Diagrama de arquitetura do namespace e alternativa textual local."""
     diagram = build_report_architecture_diagram(bundle, locale)
-    manifests = manifests_for_namespace_architecture(bundle)
 
-    if not manifests and diagram is None:
+    if diagram is None:
         return (
             "> Não foram identificadas relações de comunicação suficientes no "
             "inventário YAML para representar a arquitetura deste namespace.\n"
         )
 
-    if diagram_renderer is not None and diagram is not None:
+    if diagram_renderer is not None:
+        manifests, _ = _architecture_inventory(diagram)
         result = diagram_renderer.render_report_architecture(manifests, diagram, locale)
         image_path = result.image_relpath
     else:
@@ -1761,14 +1729,40 @@ def _severity_priority(severity: Severity) -> str:
 
 def _acceptance_criterion(finding: Finding) -> str:
     category = finding.category
+    rule = finding.rule_id or ""
     if category in ("MEM",):
         return "Uso de memória confortavelmente abaixo do novo request em métricas de 7 dias"
-    if category in ("PROBE",):
-        return "Probes respondem OK em ambiente saudável; pod reinicia em falha simulada"
+    if category == "PROBE":
+        if rule.startswith("PROBE-READINESS-"):
+            return "Pods prontos recebem tráfego; falha simulada de readiness retira o Pod dos endpoints prontos"
+        if rule.startswith("PROBE-STARTUP-"):
+            return "A aplicação inicializa dentro da janela da startupProbe antes de executar as demais probes"
+        if rule.startswith("PROBE-LIVENESS-"):
+            return "Container saudável não reinicia; falha persistente de liveness reinicia o container"
+        return "Probes respondem OK em ambiente saudável; validar o comportamento esperado em falha simulada"
     if category in ("CPU", "RES"):
         return "Validar com métricas históricas de 7–30 dias antes de promover a produção"
-    if category in ("SCHED", "WNODE", "REPLICA"):
+    if rule == "REPLICA-PDB-BLOCKED":
+        return "Validar `disruptionsAllowed >= 1` ou a adequação de `minAvailable`/`maxUnavailable` à contagem de réplicas"
+    if rule == "REPLICA-PDB-MISSING":
+        return "Confirmar que o seletor do PDB cobre os Pods e preserva a disponibilidade planejada durante evictions"
+    if category in {"REPLICA", "SCHED", "WNODE"} and any(
+        source.resource_kind == "Job" and source.resource_name == finding.workload
+        for source in finding.sources
+    ):
+        return "Confirmar que o Job atinge as conclusões esperadas e registra `Complete=True`"
+    if rule == "REPLICA-SINGLE":
+        return "Validar o mínimo de réplicas prontas definido para alta disponibilidade durante rollout ou manutenção"
+    if rule in {"REPLICA-READY-MISMATCH", "REPLICA-POD-NOT-READY", "REPLICA-DAEMONSET-READY"}:
+        return "Confirmar que os Pods esperados estão prontos (`Ready=True`)"
+    if rule == "REPLICA-CURRENT-MISMATCH":
+        return "Confirmar que a contagem de réplicas atuais converge para a desejada após o rollout"
+    if rule == "REPLICA-CONTAINER-WAITING":
+        return "Confirmar que o container inicia sem permanecer em `waiting` ou acumular reinícios"
+    if category in ("SCHED", "WNODE") or rule == "REPLICA-NODE-CONCENTRATION":
         return "Réplicas distribuídas em nós distintos (`oc get pods -o wide`)"
+    if rule == "EVENT-HPA-METRICS-API":
+        return "Confirmar que `metrics.k8s.io` retorna métricas dos Pods e o HPA calcula a escala"
     if category == "EVENT":
         return "Warning deixou de se repetir em `oc get events` após a correção"
     if category == "OPER":
@@ -1791,9 +1785,10 @@ def _action_plan_table(
     actionable.sort(key=lambda f: (order.get(f.severity, 5), f.id))
 
     rows: list[tuple[str, ...]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for finding in actionable:
-        key = finding.recommendation or ""
+        criterion = _acceptance_criterion(finding)
+        key = (finding.recommendation or "", criterion)
         if key in seen:
             continue
         seen.add(key)
@@ -1803,7 +1798,7 @@ def _action_plan_table(
                 finding.recommendation or "—",
                 _finding_link(finding.id, section_ids),
                 "—",
-                _acceptance_criterion(finding),
+                criterion,
             )
         )
     return _md_table(

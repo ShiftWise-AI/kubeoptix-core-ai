@@ -5,9 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from kubeoptix_core_ai.visualization.manifest_sources.manifest_index import ManifestIndex
+from kubeoptix_core_ai.visualization.manifest_sources.manifest_index import (
+    ManifestIndex,
+)
 from kubeoptix_core_ai.visualization.models import FlowchartDataset
 from kubeoptix_core_ai.visualization.png import PngRenderer
+from kubeoptix_core_ai.visualization.png.export_config import (
+    NAMESPACE_ARCHITECTURE_VIZ_ID,
+)
+
 
 @dataclass(frozen=True)
 class DiagramRenderResult:
@@ -43,9 +49,10 @@ class DiagramRenderer:
 
     def render_report_architecture(
         self, manifests: tuple[Path, ...], dataset: FlowchartDataset, locale: str,
+        *, viz_id: str = NAMESPACE_ARCHITECTURE_VIZ_ID,
     ) -> DiagramRenderResult:
         return DiagramRenderResult(
-            image_relpath=self._png.render_report_architecture(dataset, locale),
+            image_relpath=self._png.render_report_architecture(dataset, locale, viz_id=viz_id),
             engine="drawsvg",
             yaml_sources=self._index.relative_sources(manifests) if manifests else (),
         )

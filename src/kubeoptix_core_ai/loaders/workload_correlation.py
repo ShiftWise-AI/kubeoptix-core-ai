@@ -120,6 +120,8 @@ def correlate_pod_placements(
 def correlate_metrics_by_workload(
     metrics_by_pod: dict[str, list],
     placements: list[PodPlacement],
+    *,
+    job_targets: dict[str, str],
 ) -> dict[str, list]:
     """Mapeia métricas de pod para workload canônico."""
     pod_to_workload: dict[str, str] = {}
@@ -131,7 +133,7 @@ def correlate_metrics_by_workload(
     for pod_name, snapshots in metrics_by_pod.items():
         workload_name = pod_to_workload.get(pod_name)
         if workload_name is None:
-            workload_name = workload_name_from_pod(pod_name)
+            workload_name = workload_name_from_pod(pod_name, job_targets=job_targets)
         by_workload.setdefault(workload_name, []).extend(snapshots)
     return by_workload
 

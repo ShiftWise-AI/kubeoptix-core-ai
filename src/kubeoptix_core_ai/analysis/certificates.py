@@ -183,7 +183,9 @@ def classify_risk(
         evidence.append("A legacy cryptographic algorithm is identified.")
     if resistance == QuantumResistance.QUANTUM_VULNERABLE:
         evidence.append("The certificate includes a signature or public-key mechanism vulnerable to Shor's algorithm.")
-    elif resistance == QuantumResistance.QUANTUM_RESISTANT_COMPONENT:
+    elif resistance in (
+        QuantumResistance.QUANTUM_SAFE, QuantumResistance.QUANTUM_RESISTANT_COMPONENT,
+    ):
         evidence.append("A standardized post-quantum cryptographic component is identified.")
     elif resistance == QuantumResistance.QUANTUM_HYBRID:
         evidence.append("A hybrid traditional/post-quantum configuration is identified.")
@@ -576,6 +578,12 @@ def analyze_certificates(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     detected_at = datetime.now(timezone.utc).isoformat()
     for assessment in assessments:
         certificate = assessment.certificate
+        quantum_safe = (
+            assessment.quantum_resistance == QuantumResistance.QUANTUM_SAFE
+            and assessment.lifecycle_status == CertificateLifecycleStatus.VALID
+            and assessment.risk == CertificateRisk.LOW
+            and certificate.chain_verified is not False
+        )
         severity = {
             CertificateRisk.CRITICAL: Severity.CRITICAL,
             CertificateRisk.HIGH: Severity.HIGH,
@@ -589,7 +597,10 @@ def analyze_certificates(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             for item in assessment.evidence
         )
         certificate_id = certificate.fingerprint or certificate.name
-        if assessment.risk == CertificateRisk.CRITICAL:
+        if quantum_safe:
+            rule_id = "CERT-QUANTUM-SAFE"
+            priority = None
+        elif assessment.risk == CertificateRisk.CRITICAL:
             rule_id = "CERT-LIFECYCLE-CRITICAL"
             priority = "IMMEDIATE"
         elif assessment.risk == CertificateRisk.HIGH:
@@ -608,7 +619,7 @@ def analyze_certificates(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             rule_version=CERTIFICATE_RULE_VERSION,
             remediation_priority=priority,
             detected_at=detected_at,
-            severity=severity,
+            severity=Severity.INFO if quantum_safe else severity,
             confidence=(
                 Confidence.HIGH
                 if certificate.public_key_algorithm or certificate.signature_algorithm
@@ -622,15 +633,17 @@ def analyze_certificates(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 f"{assessment.risk.value} risk, with quantum resistance "
                 f"{assessment.quantum_resistance.value}."
             ),
-            impact=(
+            impact=None if quantum_safe else (
                 "Current cryptographic compromise or delayed quantum-safe migration "
                 "may expose affected services and long-lived confidential data."
             ),
-            recommendation=(
+            recommendation=None if quantum_safe else (
                 "Renew or replace the certificate, modernize the PKI and TLS stack, "
                 "and evaluate standardized ML-DSA, SLH-DSA and ML-KEM migration options."
             ),
             limitation=(
+                "Validate end-to-end TLS compatibility, including clients, servers and the trust chain."
+                if quantum_safe else
                 "X.509 certificate metadata alone does not prove TLS protocol, "
                 "client, server, library or PKI quantum readiness."
             ),

@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from kubeoptix_core_ai.models.workload import OwnerReference
+
+_POD_ORDINAL = re.compile(r"-[0-9]+\Z")
+_REPLICASET_POD_SUFFIX = re.compile(
+    r"-(?:[456789bcdf]{6,10}|(?=[a-f0-9]*[0-9])[a-f0-9]{6,10})-[a-z0-9]{5,6}\Z"
+)
+_GENERATED_POD_SUFFIX = re.compile(r"[a-z0-9]{5}\Z")
 
 
 @dataclass
@@ -138,9 +146,18 @@ def parse_owner_references(metadata: dict) -> tuple[OwnerReference, ...]:
     return tuple(result)
 
 
-def workload_name_from_pod(pod_name: str) -> str:
-    """Fallback: <workload>-<rs-hash>-<pod-suffix> → workload."""
-    parts = pod_name.split("-")
-    if len(parts) >= 3:
-        return "-".join(parts[:-2])
-    return pod_name
+def workload_name_from_pod(
+    pod_name: str, *, job_targets: Mapping[str, str] | None = None,
+) -> str:
+    """Remove somente sufixos reconhecíveis quando o owner não foi coletado."""
+    prefix, _, suffix = pod_name.rpartition("-")
+    if job_targets and _GENERATED_POD_SUFFIX.fullmatch(suffix):
+        if prefix in job_targets:
+            return job_targets[prefix]
+        if (index := _POD_ORDINAL.search(prefix)) is not None:
+            job_name = prefix[:index.start()]
+            if job_name in job_targets:
+                return job_targets[job_name]
+    if (ordinal := _POD_ORDINAL.search(pod_name)) is not None:
+        return pod_name[:ordinal.start()]
+    return _REPLICASET_POD_SUFFIX.sub("", pod_name)
