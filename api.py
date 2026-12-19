@@ -804,7 +804,9 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
         )
 
     namespace_stem = report_path.stem
-    markdown_path = report_path
+    if namespace_stem.endswith("_appendix"):
+        namespace_stem = namespace_stem.removesuffix("_appendix")
+    markdown_path = reports_dir / f"{namespace_stem}.md"
     package_path = reports_dir / f"{namespace_stem}.zip"
     appendix_path = reports_dir / build_appendix_filename(namespace_stem)
     if report_path.suffix.lower() == ".zip":

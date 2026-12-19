@@ -3367,6 +3367,9 @@ def write_assessment_report(
     assets_prefix = report_assets_prefix(bundle.analysis.namespace)
     assets_dir = output_dir / assets_prefix
     path = output_dir / f"ml-{clean_namespace}.md"
+    package_path = output_dir / build_package_filename(bundle.analysis.namespace)
+    if package_path.is_file():
+        package_path.unlink()
     generator = MarkdownReportGenerator(locale)
     content, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
     if inline_images:

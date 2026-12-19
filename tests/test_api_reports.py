@@ -329,7 +329,14 @@ def test_delete_report_removes_markdown_and_assets(
     assert not assets.exists()
 
 
-@pytest.mark.parametrize("filename", [f"ml-{EXAMPLE_NAMESPACE}.md", f"ml-{EXAMPLE_NAMESPACE}.zip"])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        f"ml-{EXAMPLE_NAMESPACE}.md",
+        f"ml-{EXAMPLE_NAMESPACE}_appendix.md",
+        f"ml-{EXAMPLE_NAMESPACE}.zip",
+    ],
+)
 def test_delete_report_removes_package_markdown_appendix_and_assets(
     reports_client: TestClient,
     filename: str,

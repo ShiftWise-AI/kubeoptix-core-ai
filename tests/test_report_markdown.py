@@ -595,6 +595,24 @@ def test_write_assessment_package_includes_assets_when_not_inline(
         assert f"ml-{EXAMPLE_NAMESPACE}_assets/chart.png" in archive.namelist()
 
 
+def test_write_assessment_report_invalidates_existing_package(
+    analysis_tree: Path,
+    tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
+    output_dir = tmp_path / "output"
+    package = write_assessment_package(bundle, output_dir)
+    assert package.is_file()
+
+    write_assessment_report(bundle, output_dir)
+
+    assert not package.exists()
+
+
 def test_write_assessment_report_utf8_encoding(analysis_tree: Path, tmp_path: Path) -> None:
     assert REPORT_FILE_ENCODING == "utf-8"
     assert REPORT_FILE_LANGUAGE == "pt-BR"
