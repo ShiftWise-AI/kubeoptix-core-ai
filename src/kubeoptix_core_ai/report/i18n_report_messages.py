@@ -1261,6 +1261,33 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Eventi aggregati per (Reason, causa sintetizzata)",
     ),
     "Grupo {index}": ("Group {index}", "Grupo {index}", "Gruppo {index}"),
+    "Cluster {index}": ("Cluster {index}", "Clúster {index}", "Cluster {index}"),
+    "Clusters de Perfil de Recursos (K-Means & Isolation Forest)": (
+        "Resource Profile Clusters (K-Means & Isolation Forest)",
+        "Clústeres de perfiles de recursos (K-Means & Isolation Forest)",
+        "Cluster di profili di risorse (K-Means & Isolation Forest)",
+    ),
+    "Posicionamento na Frota (Percentis P10 / P50 / P90)": (
+        "Fleet Positioning (P10 / P50 / P90 Percentiles)",
+        "Posicionamiento en la flota (percentiles P10 / P50 / P90)",
+        "Posizionamento nella flotta (percentili P10 / P50 / P90)",
+    ),
+    "Workloads contínuos avaliados: {count}.": (
+        "Continuous workloads evaluated: {count}.",
+        "Workloads continuos evaluados: {count}.",
+        "Workload continui valutati: {count}.",
+    ),
+    "Workloads fora dos clusters:": (
+        "Workloads outside clusters:",
+        "Workloads fuera de los clústeres:",
+        "Workload fuori dai cluster:",
+    ),
+    "Nenhum workload agrupado por K-Means.": (
+        "No workloads grouped by K-Means.",
+        "Ningún workload agrupado por K-Means.",
+        "Nessun workload raggruppato da K-Means.",
+    ),
+    "Anomalia ({score})": ("Anomaly ({score})", "Anomalía ({score})", "Anomalia ({score})"),
     "Sem cluster (amostra insuficiente)": (
         "No cluster (insufficient sample)",
         "Sin clúster (muestra insuficiente)",

@@ -29,7 +29,7 @@ from kubeoptix_core_ai.visualization.models import (
     PieSlice,
 )
 from kubeoptix_core_ai.visualization.datasets.numeric import build_namespace_requests_vs_allocatable
-from kubeoptix_core_ai.visualization.png import PngRenderer, composition, issue106, numeric
+from kubeoptix_core_ai.visualization.png import PngRenderer, composition, numeric, report_charts
 from kubeoptix_core_ai.visualization.png.assets import safe_asset_filename
 
 
@@ -42,7 +42,7 @@ def test_safe_asset_filename() -> None:
     assert safe_asset_filename("ext_comm/route-a") == "ext_comm_route-a.png"
 
 
-def test_issue106_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
+def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
     renderer = PngRenderer(tmp_path)
     for method_name in (
         "render_findings_pareto",
@@ -73,7 +73,7 @@ def test_issue106_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
         ("render_ml_insights", "ml_insights.png"),
     ),
 )
-def test_issue106_png_renderers(
+def test_report_charts_png_renderers(
     tmp_path: Path, method_name: str, filename: str,
 ) -> None:
     renderer = PngRenderer(tmp_path)
@@ -304,7 +304,7 @@ def test_completed_job_scorecard_shows_completed_state(locale: str, expected: st
         "replicas_current": 0,
     })
 
-    assert issue106._workload_status(job, (), "REPLICA", locale) == expected
+    assert report_charts._workload_status(job, (), "REPLICA", locale) == expected
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
@@ -312,14 +312,14 @@ def test_findings_pareto_keeps_top_nine_and_merges_tail(tmp_path: Path, locale: 
     findings = [_finding("CRIT", Severity.CRITICAL)] + [
         _finding(f"CAT{index:02d}", Severity.LOW) for index in range(11)
     ]
-    rows = issue106.pareto_rows(tuple(findings), locale)
+    rows = report_charts.pareto_rows(tuple(findings), locale)
     others = {"pt-BR": "Outras (3)", "en-US": "Others (3)", "es-ES": "Otras (3)", "it-IT": "Altre (3)"}
     assert len(rows) == 10 and rows[0][0] == "CRIT" and rows[-1][0] == others[locale]
     assert sum(rows[-1][1].values()) == 3
     path = tmp_path / "pareto.png"
-    issue106.render_findings_pareto_png(_bundle(findings=findings), path, locale=locale)
+    report_charts.render_findings_pareto_png(_bundle(findings=findings), path, locale=locale)
     with Image.open(path) as image:
-        assert image.width == 1400 and image.height <= issue106.PARETO_MAX_HEIGHT
+        assert image.width == 1400 and image.height <= report_charts.PARETO_MAX_HEIGHT
 
 
 def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) -> None:
@@ -333,10 +333,10 @@ def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) 
     ]
     bundle = _bundle(workloads=[_workload(long_name, "StatefulSet")], events=events)
     bundle.context.event_workload_name = lambda event: long_name
-    rows = issue106.event_chain_rows(bundle)
+    rows = report_charts.event_chain_rows(bundle)
     assert rows == [("FailedMount", "Falha de anexação ou montagem de volume", 4, [f"StatefulSet/{long_name}"])]
     path = tmp_path / "events.png"
-    issue106.render_event_chain_png(bundle, path)
+    report_charts.render_event_chain_png(bundle, path)
     lines = [text.text or "" for text in _elements(path, "text") if text.get("font-family") == "DejaVu Sans Mono"]
     assert "".join(lines).count(long_name) == 1 and "…" not in "".join(lines)
     assert max(len(line) for line in lines) * 13 * 0.61 < (1400 - 64 - 88) / 3 - 28
@@ -350,18 +350,75 @@ def test_ml_insights_lists_every_workload_and_flags_batch_exclusion(tmp_path: Pa
         _finding("MLFLEET", workload="api", evidence=(("Feature: cpu_request_m", "valor=900m, P10=100m, P50=110m, P90=500m"),)),
     ]
     path = tmp_path / "ml.png"
-    issue106.render_ml_insights_png(_bundle(findings=findings, workloads=workloads), path, locale=locale)
+    report_charts.render_ml_insights_png(_bundle(findings=findings, workloads=workloads), path, locale=locale)
     texts = [text.text or "" for text in _elements(path, "text")]
     for name in ("api", "web", "worker", "lonely", "nightly"):
         assert f"• {name}" in texts
-    subtitle = " ".join(span.text or "" for span in _elements(path, "tspan"))
-    assert "K-Means" in subtitle and ": 1." in subtitle and not any("…" in text for text in texts)
+    assert any(
+        report_charts._t("Workloads contínuos avaliados: {count}.", locale).format(count=0) in text
+        for text in texts
+    )
+    assert any(
+        report_charts._t("Clusters de Perfil de Recursos (K-Means & Isolation Forest)", locale) in text
+        for text in texts
+    )
+    assert any(
+        report_charts._t("Posicionamento na Frota (Percentis P10 / P50 / P90)", locale) in text
+        for text in texts
+    )
+    assert not any("…" in text for text in texts)
     labels = [text for text in _elements(path, "text") if (text.text or "").startswith(("P10 ", "P50 ", "P90 "))]
     xs = sorted(float(text.get("x", "0")) for text in labels)
     assert len(xs) == 3 and all(b - a >= 96 for a, b in zip(xs, xs[1:]))
-    cards = [rect for rect in _elements(path, "rect") if rect.get("rx") == "16"]
-    assert len({rect.get("height") for rect in cards}) == 1
+    panels = [
+        rect for rect in _elements(path, "rect")
+        if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
+    ]
+    assert len(panels) == 4
     assert any(circle.get("fill") == "#EA580C" for circle in _elements(path, "circle"))
+
+
+def test_ml_insights_renders_anomaly_score_and_each_fleet_metric(tmp_path: Path) -> None:
+    findings = [
+        _finding("MLCLUST", evidence=(("Composição dos grupos", "[api, worker]; [web]"),)),
+        _finding("MLANOM", workload="api", evidence=(("Isolation Forest", "decision_function=-0.143, contamination=0.1"),)),
+        _finding("MLFLEET", workload="api", evidence=(
+            ("Feature: cpu_request_m", "valor=900m, P10=100m, P50=300m, P90=700m"),
+            ("Feature: mem_request_mib", "valor=512MiB, P10=128MiB, P50=256MiB, P90=768MiB"),
+        )),
+    ]
+    path = tmp_path / "ml-metrics.png"
+    report_charts.render_ml_insights_png(
+        _bundle(findings=findings, workloads=[_workload("api"), _workload("worker"), _workload("web")]),
+        path,
+    )
+    texts = [text.text or "" for text in _elements(path, "text")]
+    svg = ET.parse(path.with_suffix(".svg"))
+
+    assert "Anomalia (-0.143)" in texts
+    assert "CPU · api" in texts and "Memória · api" in texts
+    assert sum(text.startswith("Workload: api") for text in texts) == 2
+    assert len([
+        rect for rect in _elements(path, "rect")
+        if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
+    ]) == 4
+    assert any(element.get("stroke") == "#DBEAFE" for element in _elements(path, "path"))
+    assert svg.getroot().get("height", "").isdigit()
+
+
+def test_ml_insights_omits_fleet_panel_without_fleet_findings(tmp_path: Path) -> None:
+    path = tmp_path / "ml-no-fleet.png"
+    report_charts.render_ml_insights_png(
+        _bundle(findings=(), workloads=[_workload("api")]),
+        path,
+    )
+
+    texts = [text.text or "" for text in _elements(path, "text")]
+    assert not any("Posicionamento na Frota" in text for text in texts)
+    assert len([
+        rect for rect in _elements(path, "rect")
+        if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
+    ]) == 1
 
 
 def test_capacity_dataset_treats_best_effort_requests_as_zero() -> None:

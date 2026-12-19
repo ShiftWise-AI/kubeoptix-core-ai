@@ -66,7 +66,7 @@ class PngRenderer:
     def render_findings_pareto(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_findings_pareto_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_findings_pareto_png
 
         viz_id = "findings_pareto"
         render_findings_pareto_png(bundle, self._output_path(viz_id), locale=locale)
@@ -75,7 +75,7 @@ class PngRenderer:
     def render_workload_scorecard(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_workload_scorecard_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_workload_scorecard_png
 
         viz_id = "workload_scorecard"
         render_workload_scorecard_png(bundle, self._output_path(viz_id), locale=locale)
@@ -84,7 +84,7 @@ class PngRenderer:
     def render_workload_sizing(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_workload_sizing_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_workload_sizing_png
 
         viz_id = "workload_sizing"
         render_workload_sizing_png(bundle, self._output_path(viz_id), locale=locale)
@@ -93,7 +93,7 @@ class PngRenderer:
     def render_quota_saturation(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_quota_saturation_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_quota_saturation_png
 
         viz_id = "quota_saturation"
         render_quota_saturation_png(bundle, self._output_path(viz_id), locale=locale)
@@ -102,7 +102,7 @@ class PngRenderer:
     def render_network_exposure(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_network_exposure_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_network_exposure_png
 
         viz_id = "network_exposure"
         render_network_exposure_png(bundle, self._output_path(viz_id), locale=locale)
@@ -111,7 +111,7 @@ class PngRenderer:
     def render_event_chain(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_event_chain_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_event_chain_png
 
         viz_id = "event_chain"
         render_event_chain_png(bundle, self._output_path(viz_id), locale=locale)
@@ -120,7 +120,7 @@ class PngRenderer:
     def render_ml_insights(
         self, locale: str = "pt-BR", *, bundle: AssessmentBundle | None = None,
     ) -> str:
-        from kubeoptix_core_ai.visualization.png.issue106 import render_ml_insights_png
+        from kubeoptix_core_ai.visualization.png.report_charts import render_ml_insights_png
 
         viz_id = "ml_insights"
         render_ml_insights_png(bundle, self._output_path(viz_id), locale=locale)

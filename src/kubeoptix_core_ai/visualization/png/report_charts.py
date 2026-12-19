@@ -1,4 +1,4 @@
-"""Editorial report charts rendered with a fixed 1400px canvas."""
+"""Report charts rendered with a fixed 1400px canvas."""
 
 from __future__ import annotations
 
@@ -635,8 +635,11 @@ def _ml_clusters(findings: tuple[Any, ...]) -> list[list[str]]:
     return groups
 
 
-def _fleet_marker(findings: tuple[Any, ...]) -> tuple[str, str, dict[str, float], dict[str, str]] | None:
+def _fleet_markers(
+    findings: tuple[Any, ...],
+) -> list[tuple[str, str, dict[str, float], dict[str, str]]]:
     pattern = re.compile(r"(valor|P10|P50|P90)=(-?\d+(?:\.\d+)?)([A-Za-z]*)")
+    markers = []
     for finding in findings:
         if finding.category != "MLFLEET":
             continue
@@ -646,27 +649,25 @@ def _fleet_marker(findings: tuple[Any, ...]) -> tuple[str, str, dict[str, float]
             matches = {key: (float(number), f"{number}{unit}") for key, number, unit in pattern.findall(evidence.value)}
             if len(matches) == 4:
                 feature = evidence.description.split(":", 1)[1].strip()
-                return (
+                markers.append((
                     finding.workload or "", feature,
                     {key: value for key, (value, _) in matches.items()},
                     {key: text for key, (_, text) in matches.items()},
-                )
-    return None
+                ))
+    return markers
 
 
 def _spread_labels(positions: list[float], min_gap: float, low: float, high: float) -> list[float]:
     """Shift label centres apart so neighbouring labels never overlap."""
     order = sorted(range(len(positions)), key=positions.__getitem__)
-    placed = list(positions)
+    placed = [min(high, max(low, value)) for value in positions]
     for previous, current in zip(order, order[1:]):
         placed[current] = max(placed[current], placed[previous] + min_gap)
-    overflow = placed[order[-1]] - high if order else 0
-    if overflow > 0:
-        for index in order:
-            placed[index] -= overflow
-    for previous, current in zip(order, order[1:]):
-        placed[current] = max(placed[current], placed[previous] + min_gap)
-    return [max(low, value) for value in placed]
+    if order and placed[order[-1]] > high:
+        placed[order[-1]] = high
+        for previous, current in zip(reversed(order[:-1]), reversed(order[1:])):
+            placed[previous] = min(placed[previous], placed[current] - min_gap)
+    return placed
 
 
 def render_ml_insights_png(
@@ -685,158 +686,210 @@ def render_ml_insights_png(
     by_name = {workload.name: workload for workload in workloads}
     groups = _ml_clusters(findings)
     clustered = {name for names in groups for name in names}
-    cards: list[tuple[str, list[str]]] = []
-    for index, names in enumerate(groups):
-        roles = sorted({infer_workload_role(by_name[name]) for name in names if name in by_name})
-        label = _t("Grupo {index}", locale).format(index=index + 1)
-        cards.append((f"{label} · {'/'.join(roles)}" if roles else label, names))
-    unclustered = [workload for workload in workloads if workload.name not in clustered]
-    batch = [workload for workload in unclustered if workload.kind in {"Job", "CronJob"}]
-    without_profile = [
-        workload
-        for workload in unclustered
-        if workload.kind not in {"Job", "CronJob"}
-        and not has_numeric_resource_profile(workload)
+    continuous = [
+        workload for workload in workloads
+        if workload.kind not in {"Job", "CronJob"} and has_numeric_resource_profile(workload)
     ]
-    excluded_names = {workload.name for workload in (*batch, *without_profile)}
-    others = [workload for workload in unclustered if workload.name not in excluded_names]
-    if others:
-        cards.append((_t("Sem cluster (amostra insuficiente)", locale), [w.name for w in others]))
-    if batch:
-        cards.append((_t("Jobs/CronJobs (fora do K-Means)", locale), [w.name for w in batch]))
-    if without_profile:
-        cards.append((
-            _t("Sem requests/limits numéricos (fora do K-Means)", locale),
-            [workload.name for workload in without_profile],
-        ))
-    if not cards:
-        cards.append((_t("Clusters", locale), [
-            finding.workload for finding in findings if finding.category == "MLSIM" and finding.workload
-        ] or ["—"]))
-
-    subtitle = _t(
-        "Grupos K-Means e sinais estatísticos; hipóteses para investigação, não defeitos confirmados.", locale,
-    )
-    if batch:
-        subtitle += " " + _t(
-            "Jobs/CronJobs excluídos das features numéricas do K-Means: {count}.", locale,
-        ).format(count=len(batch))
-    if without_profile:
-        subtitle += " " + _t(
-            "Workloads sem requests/limits numéricos excluídos do K-Means: {count}.",
-            locale,
-        ).format(count=len(without_profile))
-
-    per_row, card_gap, font, line_h = 4, 18, 13, 20
-    card_w = (WIDTH - OUTER_PADDING * 2 - card_gap * (per_row - 1)) / per_row
-    max_chars = int((card_w - 32) / (font * _MONO_CHAR_W)) - 2
-    wrapped = [
-        (label, [line for name in names for line in wrap_text_lines(f"• {name}", max_chars, max_lines=3)])
-        for label, names in cards
-    ]
-    card_rows = [wrapped[index:index + per_row] for index in range(0, len(wrapped), per_row)]
-    anomalous = {f.workload for f in findings if f.category == "MLANOM"}
-    label_lines = {
-        label: wrap_text_lines(
-            label, int((card_w - 32 - (92 if anomalous & set(names) else 0)) / (15 * 0.62)), max_lines=2,
+    other_names = [workload.name for workload in workloads if workload.name not in clustered]
+    anomaly_scores = {
+        finding.workload: next(
+            (match.group(1) for item in finding.evidence if item.value
+             if (match := re.search(r"decision_function=(-?\d+(?:\.\d+)?)", item.value))),
+            "n/d",
         )
-        for label, names in cards
+        for finding in findings
+        if finding.category == "MLANOM" and finding.workload
     }
-    row_offsets = [20 * (max(len(label_lines[label]) for label, _ in row) - 1) for row in card_rows]
+
+    subtitle = "Grupos K-Means e sinais estatísticos; hipóteses para investigação, não defeitos confirmados."
+    subtitle_lines = wrap_text_lines(_t(subtitle, locale), 118, max_lines=2)
+    upper_top = 104 + 20 * (len(subtitle_lines) - 1)
+    upper_x, panel_w, panel_pad = OUTER_PADDING, WIDTH - OUTER_PADDING * 2, 20
+    cluster_gap, columns = 16, min(3, max(1, len(groups)))
+    card_w = (panel_w - panel_pad * 2 - cluster_gap * (columns - 1)) / columns
+    cluster_rows = [groups[index:index + columns] for index in range(0, len(groups), columns)]
     row_heights = [
-        64 + offset + max(len(lines) for _, lines in row) * line_h
-        for row, offset in zip(card_rows, row_offsets, strict=True)
+        58 + 34 * max(len(names) for names in row)
+        for row in cluster_rows
     ]
-    marker = _fleet_marker(findings)
-    cards_top = 104 + 20 * (len(wrap_text_lines(subtitle, 118, max_lines=2)) - 1)
-    fleet_top = cards_top + sum(row_heights) + card_gap * len(row_heights) + 8
-    height = fleet_top + (150 if marker else 0) + 44
+    cursor = upper_top + 58
+    for row_height in row_heights:
+        cursor += row_height + 14
+    if other_names:
+        cursor += 34 + 32 * len(other_names)
+    upper_height = max(124, cursor - upper_top + 34)
+    fleet_markers = _fleet_markers(findings)
+    fleet_top = upper_top + upper_height + 18
+    fleet_height = 54 + 118 * len(fleet_markers) + 20 if fleet_markers else 0
+    height = (fleet_top + fleet_height if fleet_markers else upper_top + upper_height) + 44
     drawing = _canvas("Insights estatísticos e ML", height, locale, subtitle)
-    drawing.append(drawsvg.Text(
-        "🔵 K-Means  ·  🟠 Isolation Forest", 13, WIDTH - OUTER_PADDING, 36,
-        fill=_THEME["text_secondary"], font_family="DejaVu Sans", text_anchor="end",
+
+    drawing.append(drawsvg.Rectangle(
+        upper_x, upper_top, panel_w, upper_height, rx=10,
+        fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.5,
     ))
-    y = cards_top
-    for row, row_h, offset in zip(card_rows, row_heights, row_offsets, strict=True):
-        for column, (label, lines) in enumerate(row):
-            x = OUTER_PADDING + column * (card_w + card_gap)
-            names = next(names for card_label, names in cards if card_label == label)
+    drawing.append(drawsvg.Text(
+        _t("Clusters de Perfil de Recursos (K-Means & Isolation Forest)", locale),
+        19, upper_x + panel_pad, upper_top + 34, fill=_THEME["text_primary"],
+        font_family="DejaVu Sans", font_weight="bold",
+    ))
+    y = upper_top + 52
+    for row_index, (row, row_height) in enumerate(zip(cluster_rows, row_heights, strict=True)):
+        for column, names in enumerate(row):
+            x = upper_x + panel_pad + column * (card_w + cluster_gap)
             drawing.append(drawsvg.Rectangle(
-                x, y, card_w, row_h, rx=16, fill=_THEME["surface"],
-                stroke=_THEME["border"], stroke_width=2,
+                x, y, card_w, row_height, rx=10,
+                fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.2,
             ))
-            anomalies = [f for f in findings if f.workload in names and f.category == "MLANOM"]
-            badge_w = 92 if anomalies else 0
-            for label_index, label_line in enumerate(label_lines[label]):
-                drawing.append(drawsvg.Text(
-                    label_line, 15, x + 16, y + 30 + label_index * 20,
-                    fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
-                ))
-            for line_index, line in enumerate(lines):
-                drawing.append(drawsvg.Text(
-                    line, font, x + 16, y + 56 + offset + line_index * line_h,
-                    fill=_THEME["text_secondary"], font_family="DejaVu Sans Mono",
-                ))
-            if anomalies:
-                score = next(
-                    (item.value.split(",")[0] for item in anomalies[0].evidence if item.value),
-                    "anomalia",
+            roles = sorted({infer_workload_role(by_name[name]) for name in names if name in by_name})
+            cluster_label = _t("Cluster {index}", locale).format(index=row_index * columns + column + 1)
+            if roles:
+                cluster_label += f" · {'/'.join(roles)}"
+            drawing.append(drawsvg.Text(
+                ellipsize(cluster_label, 42), 15, x + 14, y + 27,
+                fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+            ))
+            for name_index, name in enumerate(names):
+                row_y = y + 39 + name_index * 34
+                score = anomaly_scores.get(name)
+                badge_label = _t("Anomalia ({score})", locale).format(score=score) if score else ""
+                badge_w = min(158, len(badge_label) * 6.7 + 18) if score else 0
+                max_chip_w = card_w - 28 - (badge_w + 8 if score else 0)
+                display_name = ellipsize(f"• {name}", max(1, int((max_chip_w - 18) / 7.8)))
+                chip_w = min(max_chip_w, max(92, len(display_name) * 7.8 + 18))
+                _draw_ml_chip(drawing, x + 14, row_y, chip_w, display_name)
+                if score:
+                    _draw_anomaly_badge(drawing, x + 14 + chip_w + 8, row_y, badge_w, badge_label)
+        y += row_height + 14
+
+    if not groups and not other_names:
+        drawing.append(drawsvg.Text(
+            _t("Nenhum workload agrupado por K-Means.", locale), 14,
+            upper_x + panel_pad, upper_top + 78, fill=_THEME["text_secondary"],
+            font_family="DejaVu Sans",
+        ))
+    if other_names:
+        other_y = y + 4
+        drawing.append(drawsvg.Text(
+            _t("Workloads fora dos clusters:", locale), 13, upper_x + panel_pad, other_y,
+            fill=_THEME["text_secondary"], font_family="DejaVu Sans", font_weight="bold",
+        ))
+        for name_index, name in enumerate(other_names):
+            row_y = other_y + 12 + name_index * 32
+            score = anomaly_scores.get(name)
+            badge_label = _t("Anomalia ({score})", locale).format(score=score) if score else ""
+            badge_w = min(158, len(badge_label) * 6.7 + 18) if score else 0
+            max_chip_w = min(860, panel_w - 2 * panel_pad - (badge_w + 8 if score else 0))
+            display_name = ellipsize(f"• {name}", max(1, int((max_chip_w - 18) / 7.8)))
+            chip_w = min(max_chip_w, max(92, len(display_name) * 7.8 + 18))
+            _draw_ml_chip(drawing, upper_x + panel_pad, row_y, chip_w, display_name)
+            if score:
+                _draw_anomaly_badge(
+                    drawing, upper_x + panel_pad + chip_w + 8, row_y, badge_w, badge_label,
                 )
-                drawing.append(drawsvg.Rectangle(
-                    x + card_w - badge_w - 12, y + 12, badge_w, 24, rx=12, fill="#FFF7ED", stroke="#EA580C",
-                ))
-                drawing.append(drawsvg.Text(
-                    ellipsize(score or "anomalia", 12), 10, x + card_w - 12 - badge_w / 2,
-                    centered_text_y(y + 12, 24, 10), fill="#9A3412",
-                    font_family="DejaVu Sans Mono", text_anchor="middle",
-                ))
-        y += row_h + card_gap
-    if marker:
-        _draw_fleet_panel(drawing, fleet_top, marker, locale)
+    note_y = upper_top + upper_height - 18
+    drawing.append(drawsvg.Text(
+        _t("Workloads contínuos avaliados: {count}.", locale).format(count=len(continuous)),
+        12, upper_x + panel_pad, note_y, fill=_THEME["text_muted"], font_family="DejaVu Sans",
+    ))
+    if fleet_markers:
+        _draw_fleet_panel(drawing, fleet_top, fleet_height, fleet_markers, locale)
     _footer(drawing, "Análise estatística local", locale)
     save_drawing(drawing, output_path)
+
+
+def _draw_ml_chip(drawing: drawsvg.Drawing, x: float, y: float, width: float, label: str) -> None:
+    drawing.append(drawsvg.Rectangle(
+        x, y, width, 25, rx=12, fill="#EFF6FF",
+    ))
+    drawing.append(drawsvg.Text(
+        label, 12, x + width / 2, centered_text_y(y, 25, 12),
+        fill="#1D4ED8", font_family="DejaVu Sans Mono", text_anchor="middle",
+    ))
+
+
+def _draw_anomaly_badge(
+    drawing: drawsvg.Drawing, x: float, y: float, width: float, label: str,
+) -> None:
+    drawing.append(drawsvg.Rectangle(
+        x, y, width, 25, rx=12, fill="#FFF7ED", stroke="#EA580C", stroke_width=1,
+    ))
+    drawing.append(drawsvg.Text(
+        label, 11, x + width / 2, centered_text_y(y, 25, 11),
+        fill="#9A3412", font_family="DejaVu Sans", text_anchor="middle",
+    ))
 
 
 def _draw_fleet_panel(
     drawing: drawsvg.Drawing,
     top: float,
-    marker: tuple[str, str, dict[str, float], dict[str, str]],
+    height: float,
+    markers: list[tuple[str, str, dict[str, float], dict[str, str]]],
     locale: str,
 ) -> None:
-    workload, feature, values, texts = marker
-    left, right = 120, WIDTH - 120
+    panel_x, panel_w, panel_pad = OUTER_PADDING, WIDTH - OUTER_PADDING * 2, 20
+    drawing.append(drawsvg.Rectangle(
+        panel_x, top, panel_w, height, rx=10,
+        fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.5,
+    ))
     drawing.append(drawsvg.Text(
-        ellipsize(f"MLFLEET · {workload} · {feature}", 110), 15, OUTER_PADDING, top + 4,
+        _t("Posicionamento na Frota (Percentis P10 / P50 / P90)", locale),
+        19, panel_x + panel_pad, top + 34,
         fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
     ))
-    low = min(values.values())
-    high = max(values.values())
-    span = high - low or 1.0
-
-    def scale(value: float) -> float:
-        return left + (right - left) * (value - low) / span
-
-    line_y = top + 76
-    drawing.append(drawsvg.Line(left, line_y, right, line_y, stroke=_THEME["track_bg"], stroke_width=12, stroke_linecap="round"))
-    drawing.append(drawsvg.Line(
-        scale(values["P10"]), line_y, scale(values["P90"]), line_y,
-        stroke="#BFDBFE", stroke_width=12,
-    ))
-    keys = ("P10", "P50", "P90")
-    positions = [scale(values[key]) for key in keys]
-    label_x = _spread_labels(positions, 96, OUTER_PADDING + 40, WIDTH - OUTER_PADDING - 40)
-    for key, x, text_x in zip(keys, positions, label_x, strict=True):
-        drawing.append(drawsvg.Lines(x - 7, line_y - 14, x + 7, line_y - 14, x, line_y - 4, close=True, fill=_THEME["cpu_fill"]))
+    axis_left, axis_right = panel_x + 300, panel_x + panel_w - panel_pad
+    for index, (workload, feature, values, texts) in enumerate(markers):
+        row_top = top + 46 + index * 118
+        metric = "CPU" if feature.startswith("cpu_") else "Memória" if feature.startswith("mem_") else feature
         drawing.append(drawsvg.Text(
-            f"{key} {texts[key]}", 12, text_x, line_y - 24, fill=_THEME["text_primary"],
+            ellipsize(f"{metric} · {workload}", 80), 14,
+            panel_x + panel_pad, row_top + 20, fill=_THEME["text_primary"],
+            font_family="DejaVu Sans", font_weight="bold",
+        ))
+        low = min(values.values())
+        high = max(values.values())
+        span = high - low or 1.0
+
+        def scale(value: float) -> float:
+            return axis_left + (axis_right - axis_left) * (value - low) / span
+
+        line_y = row_top + 61
+        drawing.append(drawsvg.Line(
+            axis_left, line_y, axis_right, line_y, stroke="#E2E8F0",
+            stroke_width=8, stroke_linecap="round",
+        ))
+        drawing.append(drawsvg.Line(
+            scale(values["P10"]), line_y, scale(values["P90"]), line_y,
+            stroke="#DBEAFE", stroke_width=12, stroke_linecap="round",
+        ))
+        keys = ("P10", "P50", "P90")
+        positions = [scale(values[key]) for key in keys]
+        label_x = _spread_labels(positions, 96, axis_left + 40, axis_right - 40)
+        for key, x, text_x in zip(keys, positions, label_x, strict=True):
+            drawing.append(drawsvg.Line(
+                x, line_y - 13, x, line_y + 13,
+                stroke="#1D4ED8" if key == "P50" else "#94A3B8", stroke_width=2,
+            ))
+            if abs(x - text_x) > 2:
+                drawing.append(drawsvg.Line(
+                    x, line_y - 17, text_x, row_top + 29,
+                    stroke="#94A3B8", stroke_width=1,
+                ))
+            drawing.append(drawsvg.Text(
+                f"{key} {texts[key]}", 11, text_x, row_top + 28,
+                fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
+                font_weight="bold", text_anchor="middle",
+            ))
+        value_x = scale(values["valor"])
+        drawing.append(drawsvg.Line(
+            value_x, line_y - 18, value_x, line_y + 18,
+            stroke="#EA580C", stroke_width=2,
+        ))
+        drawing.append(drawsvg.Circle(value_x, line_y, 8, fill="#EA580C", stroke="#FFFFFF", stroke_width=2))
+        value_label = ellipsize(f"Workload: {workload} · {texts['valor']}", 68)
+        half_label = len(value_label) * 11 * _MONO_CHAR_W / 2
+        label_value_x = min(max(value_x, axis_left + half_label), axis_right - half_label)
+        drawing.append(drawsvg.Text(
+            value_label, 11, label_value_x, line_y + 36, fill="#9A3412",
             font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
         ))
-    value_x = scale(values["valor"])
-    drawing.append(drawsvg.Circle(value_x, line_y, 11, fill="#EA580C", stroke="#FFFFFF", stroke_width=3))
-    drawing.append(drawsvg.Line(value_x, line_y + 12, value_x, line_y + 24, stroke="#EA580C", stroke_width=2))
-    label = f"{_t('Workload avaliado', locale)}: {texts['valor']}"
-    half = len(label) * 12 * _MONO_CHAR_W / 2
-    drawing.append(drawsvg.Text(
-        label, 12, min(max(value_x, OUTER_PADDING + half), WIDTH - OUTER_PADDING - half), line_y + 40,
-        fill="#9A3412", font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
-    ))
