@@ -2810,7 +2810,7 @@ def _prepare_report_content(content: str) -> str:
 
 
 class MarkdownReportGenerator:
-    """Monta relatório Markdown completo a partir de um ``AssessmentBundle``."""
+    """Monta o relatório principal e o apêndice a partir de um ``AssessmentBundle``."""
 
     def __init__(self, locale: str | None = None) -> None:
         self._locale = validate_locale(
@@ -2823,6 +2823,24 @@ class MarkdownReportGenerator:
         *,
         assets_dir: Path | None = None,
     ) -> str:
+        main, _ = self._generate_parts(bundle, assets_dir=assets_dir)
+        return main
+
+    def generate_appendix(
+        self,
+        bundle: AssessmentBundle,
+        *,
+        assets_dir: Path | None = None,
+    ) -> str:
+        _, appendix = self._generate_parts(bundle, assets_dir=assets_dir)
+        return appendix
+
+    def _generate_parts(
+        self,
+        bundle: AssessmentBundle,
+        *,
+        assets_dir: Path | None = None,
+    ) -> tuple[str, str]:
         report = bundle.analysis
         ctx = bundle.context
         diag = bundle.diagnostic
@@ -3213,6 +3231,14 @@ class MarkdownReportGenerator:
             "",
             "---",
             "",
+            (
+                f"## {translate_report('Apêndice', self._locale)}"
+                f"\n\n"
+                f"- {translate_report('Apêndice', self._locale)}:"
+                f" `{build_appendix_filename(report.namespace)}`"
+            ),
+        ]
+        appendix_sections = [
             "# Apêndices",
             "",
             "## Apêndice A — Registro de fontes e evidências",
@@ -3290,22 +3316,41 @@ class MarkdownReportGenerator:
             "",
             _acronyms_legend(),
         ]
-        content = translate_report("\n".join(sections) + "\n", self._locale)
+        main_content = translate_report("\n".join(sections) + "\n", self._locale)
+        appendix_content = translate_report(
+            "\n".join(appendix_sections) + "\n",
+            self._locale,
+        )
         if ctx.quantum_evidence is not None:
             from kubeoptix_core_ai.report.quantum import render_route_tls_observations
 
             certificate += "\n\n" + render_route_tls_observations(
                 ctx.quantum_evidence, self._locale, ctx.assessment_certificates,
             )
-        content = content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
+        main_content = main_content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
 
         navigation = [f"### {translate_report('Navegação do relatório', self._locale)}", ""]
         navigation.extend(
             f"- {_section_link(title, title)}"
-            for title in re.findall(r"^## (.+)$", content, re.MULTILINE)
+            for title in re.findall(r"^## (.+)$", main_content, re.MULTILINE)
         )
-        content = content.replace("{REPORT_NAVIGATION}", "\n".join(navigation))
-        return embed_markdown_images(_prepare_report_content(content), markdown_dir=None)
+        main_content = main_content.replace(
+            "{REPORT_NAVIGATION}", "\n".join(navigation)
+        )
+        main_content = embed_markdown_images(
+            _prepare_report_content(main_content),
+            markdown_dir=None,
+        )
+        appendix_content = embed_markdown_images(
+            _prepare_report_content(appendix_content),
+            markdown_dir=None,
+        )
+        return main_content, appendix_content
+
+
+def build_appendix_filename(namespace: str) -> str:
+    clean_namespace = namespace.removeprefix("ml-")
+    return f"ml-{clean_namespace}_appendix.md"
 
 
 def write_assessment_report(
@@ -3321,10 +3366,16 @@ def write_assessment_report(
     assets_prefix = report_assets_prefix(bundle.analysis.namespace)
     assets_dir = output_dir / assets_prefix
     path = output_dir / f"ml-{clean_namespace}.md"
-    content = MarkdownReportGenerator(locale).generate(bundle, assets_dir=assets_dir)
+    generator = MarkdownReportGenerator(locale)
+    content = generator.generate(bundle, assets_dir=assets_dir)
     if inline_images:
         content = embed_markdown_images(content, markdown_dir=output_dir)
     path.write_bytes(content.encode(REPORT_FILE_ENCODING))
+    appendix_path = output_dir / build_appendix_filename(bundle.analysis.namespace)
+    appendix = generator.generate_appendix(bundle, assets_dir=assets_dir)
+    if inline_images:
+        appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
+    appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
     return path
 
 

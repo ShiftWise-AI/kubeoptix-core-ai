@@ -39,6 +39,16 @@ def _read_text(path: Path) -> str:
 def benchmark_report_structure(generated_path: Path, reference_path: Path) -> dict[str, object]:
     generated = _read_text(generated_path)
     reference = _read_text(reference_path)
+    generated_appendix = generated_path.with_name(
+        generated_path.stem + "_appendix.md"
+    )
+    reference_appendix = reference_path.with_name(
+        reference_path.stem + "_appendix.md"
+    )
+    if generated_appendix.is_file():
+        generated += "\n" + _read_text(generated_appendix)
+    if reference_appendix.is_file():
+        reference += "\n" + _read_text(reference_appendix)
 
     hit_count = 0
     missing: list[str] = []

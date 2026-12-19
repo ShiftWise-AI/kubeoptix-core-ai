@@ -256,9 +256,11 @@ def test_delete_report_removes_markdown_and_assets(
 ) -> None:
     reports_dir = api._get_assessment_service().reports_dir
     report = reports_dir / f"ml-{EXAMPLE_NAMESPACE}.md"
+    appendix = reports_dir / f"ml-{EXAMPLE_NAMESPACE}_appendix.md"
     assets = reports_dir / f"ml-{EXAMPLE_NAMESPACE}_assets"
     assets.mkdir(parents=True)
     report.write_text("# report\n", encoding="utf-8")
+    appendix.write_text("# Apêndices\n", encoding="utf-8")
     (assets / "chart.png").write_bytes(b"png")
 
     response = reports_client.request(
@@ -274,6 +276,7 @@ def test_delete_report_removes_markdown_and_assets(
     assert body["assets"] == str(assets)
     assert body["deleted_assets"] is True
     assert not report.exists()
+    assert not appendix.exists()
     assert not assets.exists()
 
 

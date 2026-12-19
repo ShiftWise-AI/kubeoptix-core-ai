@@ -93,10 +93,13 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "## 15. Plano de ação" in md
     assert "## 16. Limitações e itens não avaliados" in md
     assert "## 17. Conclusão" in md
-    assert "## Apêndice A — Registro de fontes e evidências" in md
+    assert "## Apêndice A — Registro de fontes e evidências" not in md
+    appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
+    assert "## Apêndice A — Registro de fontes e evidências" in appendix
     assert "backend-acesso-app" in md
     assert "| Namespace | Gerado em |" in md
-    assert "| Source ID |" in md
+    assert "| Source ID |" not in md
+    assert "| Source ID |" in appendix
     assert "request" in md.lower()
     assert "PodMetrics" in md or "uso real" in md.lower()
     assert "Principais achados" in md
@@ -104,7 +107,7 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "### Worknodes e topologia" in md
     assert "| Nó | Pool | Região | Zona | Datacenter | Papel | Recursos alloc |" in md
     assert "### Distribuição observada por datacenter" in md
-    main, appendix = md.split("\n# Apêndices\n", 1)
+    main = md
     assert "### Completude e frescor" not in main
     assert "### Completude e frescor" in appendix
     assert "### Perfis declarados de containers" in md
@@ -125,7 +128,8 @@ def test_markdown_paths_are_centralized_in_source_appendix(
     )
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
-    main, appendix = markdown.split("\n# Apêndices\n", 1)
+    main = markdown
+    appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
 
     source_path = bundle.context.workloads[0].source.file_path
     assert source_path not in main
@@ -203,9 +207,10 @@ def test_markdown_renders_collection_provenance_and_snapshot_scope(
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
 
     assert "| PodMetrics | Parcial |" in markdown
-    assert "| unsupported_api | Não disponível |" in markdown
-    assert "metrics.yaml" in markdown
-    assert "items[0].containers[0].usage.cpu" in markdown
+    appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
+    assert "| unsupported_api | Não disponível |" in appendix
+    assert "metrics.yaml" in appendix
+    assert "items[0].containers[0].usage.cpu" in appendix
     assert "Snapshot pontual" in markdown
     assert "Estado da evidência" in markdown
 
@@ -566,10 +571,12 @@ def test_references_section(analysis_tree: Path, tmp_path: Path) -> None:
         worknodes_path=tmp_path / "worknodes",
     )
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
-    md = MarkdownReportGenerator().generate(bundle)
+    generator = MarkdownReportGenerator()
+    md = generator.generate(bundle)
+    appendix = generator.generate_appendix(bundle)
 
-    refs_start = md.index("## Apêndice B — Fontes metodológicas e documentação")
-    refs = md[refs_start:]
+    refs_start = appendix.index("## Apêndice B — Fontes metodológicas e documentação")
+    refs = appendix[refs_start:]
 
     assert "### Documentação técnica — Red Hat" in refs
     assert "### Documentação técnica complementar (upstream)" in refs
@@ -612,7 +619,12 @@ def test_structure_benchmark_accepts_new_report_order(analysis_tree: Path, tmp_p
     config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
     path = tmp_path / "report.md"
-    path.write_text(MarkdownReportGenerator("pt-BR").generate(bundle), encoding="utf-8")
+    generator = MarkdownReportGenerator("pt-BR")
+    path.write_text(generator.generate(bundle), encoding="utf-8")
+    path.with_name(path.stem + "_appendix.md").write_text(
+        generator.generate_appendix(bundle),
+        encoding="utf-8",
+    )
     metrics = benchmark_report_structure(path, path)
     assert metrics["structure_score"] == 1.0
     assert metrics["sections_expected"] == 18
@@ -675,12 +687,18 @@ def test_report_navigation_and_assets_match_pandoc(
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
     path = write_assessment_report(bundle, tmp_path / locale, inline_images=False, locale=locale)
     markdown = path.read_text(encoding="utf-8")
-    headers, links, images = _validate_with_pandoc(markdown, path.parent)
+    appendix_path = path.with_name(path.stem + "_appendix.md")
+    combined = markdown + "\n" + appendix_path.read_text(encoding="utf-8")
+    headers, links, images = _validate_with_pandoc(combined, path.parent)
     assert images
     documentation = _REDHAT_TECHNICAL_DOCUMENTATION + _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION
     assert {url for _, _, url in documentation}.issubset(links)
     assert "{REPORT_NAVIGATION}" not in markdown
-    major_ids = {anchor for level, anchor in headers if level == 2}
+    major_ids = {
+        anchor
+        for level, anchor in headers
+        if level == 2 and anchor.split("-", 1)[0].isdigit()
+    }
     major_headings = re.findall(r"^## (.+)$", markdown, re.MULTILINE)
     numbered_headings = [heading for heading in major_headings if re.match(r"^\d+\.", heading)]
     assert [heading.split(".", 1)[0] for heading in numbered_headings] == [
@@ -695,7 +713,8 @@ def test_report_navigation_and_assets_match_pandoc(
         "es-ES": "Apéndices",
         "it-IT": "Appendici",
     }[locale]
-    main, appendix = markdown.split(f"\n# {appendix_title}\n", 1)
+    main = markdown
+    appendix = MarkdownReportGenerator(locale).generate_appendix(bundle)
     appendix_headings = re.findall(r"^## (.+)$", appendix, re.MULTILINE)
     assert len(appendix_headings) == 6
     assert all(source_id in appendix for source_id in ("S-001", "S-002"))
@@ -786,7 +805,7 @@ def test_inventory_and_event_tables_stay_in_main_sections(
     inventory = markdown.split("## 4.", 1)[1].split("## 5.", 1)[0]
     observability = markdown.split("## 11.", 1)[1].split("## 12.", 1)[0]
     security = markdown.split("## 10.", 1)[1].split("## 11.", 1)[0]
-    appendix = markdown.split("# Apêndices", 1)[1]
+    appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
     assert "### Services" in inventory
     assert "| ConfigMap |" in security
     assert "Warning" in observability

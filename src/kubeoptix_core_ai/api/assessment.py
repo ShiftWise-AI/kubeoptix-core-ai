@@ -22,6 +22,7 @@ from kubeoptix_core_ai.errors import AnalyzerError, ConfigurationError
 from kubeoptix_core_ai.report.markdown import (
     REPORT_FILE_ENCODING,
     MarkdownReportGenerator,
+    build_appendix_filename,
 )
 from kubeoptix_core_ai.report.i18n import resolve_system_locale
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
@@ -172,11 +173,17 @@ class AssessmentService:
             assets_dir = self._reports_dir / report_assets_prefix(namespace)
             if progress is not None:
                 progress.markdown_started()
-            content = MarkdownReportGenerator(locale).generate(
-                bundle, assets_dir=assets_dir
-            )
+            generator = MarkdownReportGenerator(locale)
+            content = generator.generate(bundle, assets_dir=assets_dir)
             content = embed_markdown_images(content, markdown_dir=self._reports_dir)
             report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
+            appendix_path = self._reports_dir / build_appendix_filename(namespace)
+            appendix = generator.generate_appendix(bundle, assets_dir=assets_dir)
+            appendix = embed_markdown_images(
+                appendix,
+                markdown_dir=self._reports_dir,
+            )
+            appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
             if progress is not None:
                 progress.namespace_report_written(str(report_path))
 

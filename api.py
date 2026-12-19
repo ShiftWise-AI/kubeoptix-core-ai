@@ -43,6 +43,7 @@ from kubeoptix_core_ai.models.certificate import (
 from kubeoptix_core_ai.models.evidence import CollectionMetadata
 from kubeoptix_core_ai.models.finding import Finding
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.markdown import build_appendix_filename
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -807,6 +808,9 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
         )
 
     report_path.unlink()
+    appendix_path = reports_dir / build_appendix_filename(report_path.stem)
+    if appendix_path.is_file():
+        appendix_path.unlink()
     deleted_assets = False
     if assets_path.is_dir():
         shutil.rmtree(assets_path)
