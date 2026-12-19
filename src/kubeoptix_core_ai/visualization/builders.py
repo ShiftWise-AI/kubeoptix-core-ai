@@ -27,6 +27,10 @@ from kubeoptix_core_ai.visualization.models import (
     VisualizationBundle,
 )
 from kubeoptix_core_ai.visualization.png import PngRenderer
+from kubeoptix_core_ai.visualization.png.issue106 import (
+    has_declared_workload_resources,
+    warning_reason_counts,
+)
 
 
 def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
@@ -254,16 +258,17 @@ def build_all_visualizations(
     index = manifest_index_for(bundle) if diagram_renderer is not None else None
 
     if renderer is not None:
-        renderer.render_findings_pareto(locale)
-        renderer.render_workload_scorecard(locale)
-        renderer.render_workload_sizing(locale)
+        renderer.render_findings_pareto(locale, bundle=bundle)
+        renderer.render_workload_scorecard(locale, bundle=bundle)
+        if has_declared_workload_resources(bundle):
+            renderer.render_workload_sizing(locale, bundle=bundle)
         if bundle.context.resource_quotas:
-            renderer.render_quota_saturation(locale)
-        renderer.render_network_exposure(locale)
-        if any(getattr(event, "type", None) == "Warning" for event in bundle.context.events):
-            renderer.render_event_chain(locale)
+            renderer.render_quota_saturation(locale, bundle=bundle)
+        renderer.render_network_exposure(locale, bundle=bundle)
+        if warning_reason_counts(bundle):
+            renderer.render_event_chain(locale, bundle=bundle)
         if any(finding.id.startswith("ML-") for finding in bundle.analysis.findings):
-            renderer.render_ml_insights(locale)
+            renderer.render_ml_insights(locale, bundle=bundle)
 
     # §4 — visão geral
     ns_chart = numeric.build_namespace_requests_vs_allocatable(bundle)

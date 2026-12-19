@@ -787,8 +787,8 @@ _PATTERN_TRANSLATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "en-US": (
         (
-            r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) workload\(s\)\*\* "
-            r"e \*\*(\d+) nó\(s\) worker\*\* no dump coletado\. Foram registrados "
+            r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) (?:workload\(s\)|workloads)\*\* "
+            r"e \*\*(\d+) (?:nó\(s\) worker|nós worker)\*\* no dump coletado\. Foram registrados "
             r"\*\*(\d+) findings\*\*",
             r"The namespace \1 was analyzed with **\2 workloads** and **\3 worker nodes** "
             r"in the collected dump. **\4 findings** were recorded",
@@ -797,8 +797,8 @@ _PATTERN_TRANSLATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "es-ES": (
         (
-            r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) workload\(s\)\*\* "
-            r"e \*\*(\d+) nó\(s\) worker\*\* no dump coletado\. Foram registrados "
+            r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) (?:workload\(s\)|workloads)\*\* "
+            r"e \*\*(\d+) (?:nó\(s\) worker|nós worker)\*\* no dump coletado\. Foram registrados "
             r"\*\*(\d+) findings\*\*",
             r"El namespace \1 se analizó con **\2 workloads** y **\3 nodos worker** "
             r"en el volcado recopilado. Se registraron **\4 hallazgos**",
@@ -807,8 +807,8 @@ _PATTERN_TRANSLATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "it-IT": (
         (
-            r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) workload\(s\)\*\* "
-            r"e \*\*(\d+) nó\(s\) worker\*\* no dump coletado\. Foram registrados "
+            r"O namespace (`[^`]+`) foi analisado com \*\*(\d+) (?:workload\(s\)|workloads)\*\* "
+            r"e \*\*(\d+) (?:nó\(s\) worker|nós worker)\*\* no dump coletado\. Foram registrados "
             r"\*\*(\d+) findings\*\*",
             r"Il namespace \1 è stato analizzato con **\2 workload** e **\3 nodi worker** "
             r"nel dump raccolto. Sono stati registrati **\4 finding**",

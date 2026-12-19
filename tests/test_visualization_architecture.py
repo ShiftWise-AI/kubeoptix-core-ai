@@ -114,15 +114,25 @@ def test_report_architecture_uses_observed_relationships_and_theme(
     assert any("example-backend.apps.cluster.local" in node.details for node in diagram.nodes if node.node_type == "route")
     assert any("8081 → 8081" in detail for node in diagram.nodes if node.node_type == "service" for detail in node.details)
     assert any("registry.example.com:4567/example/backend:v2026.06.12" in node.details for node in diagram.nodes if node.node_type == "workload")
+    assert {
+        node.label for node in diagram.nodes if "unmatched" in node.details
+    } == {"ConfigMap/app-config", "Secret/app-secret"}
     assert diagram.subgraphs[0].title.endswith("osc3dv0117")
     lanes = _architecture_lanes(diagram)
     assert any(lane.route and lane.service and lane.workload and len(lane.configs) == 2 for lane in lanes)
     path = tmp_path / "architecture.png"
     render_architecture_png(diagram, path, locale)
+    svg = ET.parse(path.with_suffix(".svg"))
+    unmatched_cards = [
+        rect for rect in svg.findall(".//{http://www.w3.org/2000/svg}rect")
+        if rect.get("stroke") == "#EA580C"
+        and rect.get("stroke-dasharray") == "6,4"
+    ]
+    assert unmatched_cards
     with Image.open(path) as image:
-        assert image.size == (1600, 900)
+        assert image.width == 1600 and 420 <= image.height <= 900
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
-        colors = {color for _, color in image.convert("RGB").getcolors(1600 * 900)}
+        colors = {color for _, color in image.convert("RGB").getcolors(image.width * image.height)}
         assert {(245, 243, 255), (240, 253, 250), (239, 246, 255)} <= colors
 
 
@@ -192,7 +202,8 @@ def test_architecture_section_in_namespace_overview(
 
     assert "## 13. Arquitetura e dependências" in md
     assert "## 5. Recursos e capacidade" in md
-    assert "### Arquitetura reversa (fallback textual)" in overview or "Fluxo de entrada" in overview
+    assert "```text" not in overview
+    assert "### Arquitetura reversa (fallback textual)" not in overview
     assert (
         "Diagrama gerado a partir dos manifests YAML" in overview
         or "Diagrama de arquitetura indisponível" in overview

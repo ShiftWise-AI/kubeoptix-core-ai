@@ -25,16 +25,14 @@ def _normalize_analysis(text: str) -> str:
 
 
 def res_finding_group_key(finding: Finding) -> tuple[object, ...]:
-    """Chave de equivalência para findings agrupáveis (ignora workload e valores)."""
+    """Chave de equivalência por regra/template, severidade e status da evidência."""
+    rule_template = finding.rule_id or _normalize_analysis(finding.analysis)
     return (
         finding.category,
         finding.severity,
         finding.confidence,
         finding.evidence_status,
-        finding.recommendation,
-        finding.impact,
-        finding.limitation,
-        _normalize_analysis(finding.analysis),
+        rule_template,
     )
 
 
@@ -106,10 +104,8 @@ def _group_title(findings: Sequence[Finding]) -> str:
     if len(findings) == 1:
         return f"### {primary.id}"
     label = _group_id_label(findings)
-    return (
-        f"### {primary.id}\n\n[{primary.category}] "
-        f"({len(findings)} {_group_unit(findings)}; {label})"
-    )
+    unit = "itens" if primary.id.startswith("ML-") else "ocorrências"
+    return f"### {primary.id}\n\n> **{len(findings)} {unit} agrupados:** {label}"
 
 
 def _format_evidence_cell(finding: Finding) -> str:
@@ -200,7 +196,7 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
         lines = [
             _group_title(findings),
             "",
-            f"**Severidade:** {primary.severity.value}",
+            f"**Severidade:** {_semantic_severity(primary.severity)}",
             f"**Confiança:** {primary.confidence.value}",
             f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
             f"**Recursos afetados:** {_affected_resources_display(findings)}",
@@ -220,7 +216,7 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
     lines = [
         _group_title(findings),
         "",
-        f"**Severidade:** {primary.severity.value}",
+        f"**Severidade:** {_semantic_severity(primary.severity)}",
         f"**Confiança:** {primary.confidence.value}",
         f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
         f"**Recursos afetados:** {_affected_resources_display(findings)}",
@@ -228,11 +224,9 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
         "**Evidências:**",
         "",
         _format_grouped_evidence(findings),
-        "",
-        "**Análise:**",
-        "",
-        primary.analysis,
     ]
+    if primary.analysis != _group_title(findings):
+        lines.extend(["", "**Análise:**", "", primary.analysis])
     if primary.impact:
         lines.extend(["", "**Impacto potencial:**", "", primary.impact])
     if primary.recommendation:
@@ -245,6 +239,45 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
         lines.extend(["", "**Origem dos dados:**", *source_lines])
 
     return "\n".join(lines)
+
+
+def _semantic_severity(severity: Severity) -> str:
+    return {
+        Severity.CRITICAL: "🔴 CRÍTICO",
+        Severity.HIGH: "🟠 ALTO",
+        Severity.MEDIUM: "🟡 MÉDIO",
+        Severity.LOW: "🔵 BAIXO",
+        Severity.INFO: "⚪ INFO",
+    }[severity]
+
+
+def format_informative_findings(findings: Sequence[Finding]) -> str:
+    """Render INFO findings in one compact table."""
+    rows = []
+    for group in group_identical_res_findings(findings):
+        ids = ", ".join(f"`{item.id}`" for item in group)
+        resources = _affected_resources_display(group)
+        summaries = list(dict.fromkeys(item.analysis for item in group))
+        summary = summaries[0] if len(summaries) == 1 else f"{len(summaries)} variantes agrupadas"
+        sources = sorted({
+            f"`{source.resource_kind}/{source.resource_name}`"
+            for item in group for source in item.sources
+        })
+        rows.append((
+            f"{ids} ({group[0].category})",
+            group[0].category,
+            resources,
+            summary,
+            ", ".join(sources) or "—",
+        ))
+    if not rows:
+        return ""
+    header = "| Regra / IDs | Categoria | Recursos afetados | Resumo | Fontes |\n| :--- | :---: | :--- | :--- | :--- |"
+    body = "\n".join(
+        "| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |"
+        for row in rows
+    )
+    return f"### Achados Informativos\n\n{header}\n{body}"
 
 
 def finding_section_ids(findings: Sequence[Finding]) -> dict[str, str]:

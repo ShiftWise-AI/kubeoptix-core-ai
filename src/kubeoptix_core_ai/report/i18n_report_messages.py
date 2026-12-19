@@ -377,6 +377,33 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Priorizar probes de salud, distribución de réplicas y scheduling, y optimización de CPU request.",
         "Dare priorità alle health probe, alla distribuzione delle repliche e allo scheduling, e all'ottimizzazione della request CPU.",
     ),
+    "Achados Informativos": (
+        "Informative Findings",
+        "Hallazgos Informativos",
+        "Risultati Informativi",
+    ),
+    "#achados-informativos": (
+        "#informative-findings",
+        "#hallazgos-informativos",
+        "#risultati-informativi",
+    ),
+    "Priorizar": ("Prioritize", "Priorizar", "Dare priorità a"),
+    "probes de saúde": ("health probes", "probes de salud", "health probe"),
+    "distribuição de réplicas e scheduling": (
+        "replica distribution and scheduling",
+        "distribución de réplicas y scheduling",
+        "distribuzione delle repliche e scheduling",
+    ),
+    "revisão de CPU request ou definição inicial de requests/limits": (
+        "CPU request review or initial definition of requests/limits",
+        "revisión de CPU request o definición inicial de requests/limits",
+        "revisione della request CPU o definizione iniziale di request/limit",
+    ),
+    "Os workloads não declaram CPU request; a prioridade é estabelecer requests e limits iniciais de CPU e memória com base em uso observado.": (
+        "Workloads do not declare CPU requests; the priority is to establish initial CPU and memory requests and limits based on observed usage.",
+        "Los workloads no declaran CPU requests; la prioridad es establecer requests y limits iniciales de CPU y memoria basándose en el uso observado.",
+        "I workload non dichiarano request CPU; la priorità è definire request e limit iniziali di CPU e memoria in base all'uso osservato.",
+    ),
     "Evictions voluntárias podem não ter proteção explícita; o impacto depende das réplicas e da distribuição entre nós.": (
         "Voluntary evictions may lack explicit protection; impact depends on replicas and distribution across nodes.",
         "Las evictions voluntarias pueden carecer de protección explícita; el impacto depende de las réplicas y la distribución entre nodos.",

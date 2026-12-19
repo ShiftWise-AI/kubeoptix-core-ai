@@ -47,6 +47,7 @@ from kubeoptix_core_ai.models.evidence import (
 from kubeoptix_core_ai.models.finding import AnalysisReport, Finding, Severity
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
+    DependencyEdge,
     EventSpec,
     OperatorCSVSpec,
     PodLogSummary,
@@ -65,6 +66,7 @@ from kubeoptix_core_ai.report.certificate_dashboard import (
 from kubeoptix_core_ai.report.finding_groups import (
     finding_section_ids,
     format_grouped_finding,
+    format_informative_findings,
     group_identical_res_findings,
 )
 from kubeoptix_core_ai.report.i18n import (
@@ -709,6 +711,80 @@ def _collection_quality_section(
     )
 
 
+def _limitation_domain(domain: str) -> str:
+    lowered = domain.lower()
+    if "packagemanifest" in lowered:
+        return "Catálogo OLM (PackageManifest)"
+    if "pods.metrics" in lowered or "metric" in lowered:
+        return "Métricas de runtime"
+    if "event" in lowered:
+        return "Eventos Kubernetes coletados"
+    if "controllerrevision" in lowered:
+        return "ControllerRevisions"
+    if any(token in lowered for token in ("customresourcedefinition", "/crd", "operator")):
+        return "CRDs de operadores / terceiros"
+    if "pod/" in lowered or lowered.startswith("pods"):
+        return "Inventário de Pods"
+    if "/" in domain:
+        return domain.split("/", 1)[0]
+    return domain
+
+
+def _limitation_summary_rows(
+    metadata: tuple[CollectionMetadata, ...],
+) -> list[tuple[str, ...]]:
+    grouped: dict[str, list[CollectionMetadata]] = {}
+    for item in metadata:
+        grouped.setdefault(_limitation_domain(item.domain), []).append(item)
+    rows: list[tuple[str, ...]] = []
+    unavailable_states = {
+        CollectionState.NOT_COLLECTED,
+        CollectionState.NOT_AVAILABLE,
+        CollectionState.NOT_AUTHORIZED,
+        CollectionState.NOT_FOUND,
+        CollectionState.EMPTY,
+        CollectionState.FAILED,
+    }
+    for domain, items in sorted(grouped.items()):
+        states = Counter(item.state.value for item in items)
+        state = (
+            "Parcial"
+            if len(items) > 1 or any(item.state == CollectionState.PARTIAL for item in items)
+            else "Não coletado"
+            if items[0].state in unavailable_states
+            else "Não aplicável"
+            if items[0].state in (CollectionState.NOT_APPLICABLE, CollectionState.OUT_OF_SCOPE)
+            else "Avaliado"
+        )
+        notes = sorted({
+            item.limitation
+            for item in items
+            if item.limitation and item.limitation.strip()
+        })
+        reason = (
+            notes[0]
+            if len(notes) == 1
+            else f"{len(items)} itens agrupados; {', '.join(f'{key}={value}' for key, value in sorted(states.items()))}"
+        )
+        rows.append((
+            f"{domain} ({len(items)} item" + ("s)" if len(items) != 1 else ")"),
+            state,
+            reason,
+            "Consultar a qualidade e completude da coleta.",
+        ))
+    if len(rows) <= 15:
+        return rows
+    tail = rows[14:]
+    rows = rows[:14]
+    rows.append((
+        f"Outros domínios ({len(tail)})",
+        "Agrupado",
+        f"{sum(int(re.search(r'\\((\\d+) item', row[0]).group(1) or 1) for row in tail)} itens adicionais consolidados",
+        "Detalhes granulares permanecem no apêndice.",
+    ))
+    return rows
+
+
 def _overall_completeness(report: AnalysisReport) -> str:
     values = [
         item.completeness
@@ -752,7 +828,6 @@ def _prioritized_finding(
     source_registry: _SourceRegistry,
     locale: str,
 ) -> str:
-    validation = "Reexecutar a coleta e confirmar o estado após aplicar a recomendação."
     source_ids = source_registry.finding_ids(finding)
     scope = " / ".join(
         value for value in (finding.namespace, finding.workload, finding.container) if value
@@ -774,7 +849,7 @@ def _prioritized_finding(
                 ),
                 [(
                     f"`{finding.category}`",
-                    finding.severity.value,
+                    semantic_label(finding.severity.value, locale),
                     finding.confidence.value,
                     evidence_status_label(finding.evidence_status),
                     scope or "—",
@@ -787,9 +862,9 @@ def _prioritized_finding(
             "",
             _finding_observed_facts(finding, locale),
             "",
-            "**Análise**",
+            "**Análise**" if finding.analysis != _finding_short_title(finding) else "",
             "",
-            finding.analysis,
+            finding.analysis if finding.analysis != _finding_short_title(finding) else "",
             "",
             "**Impacto potencial**",
             "",
@@ -804,9 +879,6 @@ def _prioritized_finding(
             finding.limitation
             or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
             "",
-            "**Validação sugerida**",
-            "",
-            validation,
         ]
     )
 
@@ -820,39 +892,24 @@ def _probe_summary(workload: Workload) -> str:
         return "Nenhuma"
     parts: list[str] = []
     for c in workload.containers:
-        probes: list[str] = []
-        for label, probe in (
-            ("readiness", c.readiness_probe),
-            ("liveness", c.liveness_probe),
-            ("startup", c.startup_probe),
-        ):
-            if probe is None:
-                continue
-            details: list[str] = []
-            if probe.handler_type:
-                details.append(probe.handler_type)
-            if probe.path is not None:
-                details.append(f"path={probe.path}")
-            if probe.port is not None:
-                details.append(f"port={probe.port}")
-            if probe.initial_delay_seconds is not None:
-                details.append(f"initialDelay={probe.initial_delay_seconds}s")
-            if probe.period_seconds is not None:
-                details.append(f"period={probe.period_seconds}s")
-            if probe.timeout_seconds is not None:
-                details.append(f"timeout={probe.timeout_seconds}s")
-            if probe.success_threshold is not None:
-                details.append(f"successThreshold={probe.success_threshold}")
-            if probe.failure_threshold is not None:
-                details.append(f"failureThreshold={probe.failure_threshold}")
-            if probe.termination_grace_period_seconds is not None:
-                details.append(
-                    f"terminationGracePeriod={probe.termination_grace_period_seconds}s"
-                )
-            probes.append(f"{label} ({', '.join(details)})" if details else label)
-        if probes:
-            parts.append(f"{c.name}: {', '.join(probes)}")
-    return "; ".join(parts) if parts else "Nenhuma"
+        probes = (
+            ("R", c.readiness_probe),
+            ("L", c.liveness_probe),
+            ("S", c.startup_probe),
+        )
+        tokens = "·".join(
+            f"{'🟢' if probe is not None else '🟠'} {label}"
+            for label, probe in probes
+        )
+        parts.append(f"`{c.name}`: {tokens}")
+    return "; ".join(parts)
+
+
+def _probe_legend() -> str:
+    return (
+        "_Legenda de probes: R = readiness, L = liveness, S = startup; "
+        "🟢 configurada, 🟠 ausente._\n"
+    )
 
 
 def _selector_summary(workload: Workload) -> str:
@@ -1354,8 +1411,7 @@ def _namespace_architecture_section(
     if not manifests and diagram is None:
         return (
             "> Não foram identificadas relações de comunicação suficientes no "
-            "inventário YAML para representar a arquitetura deste namespace.\n\n"
-            f"{_render_architecture_text_fallback(bundle, locale)}\n"
+            "inventário YAML para representar a arquitetura deste namespace.\n"
         )
 
     if diagram_renderer is not None and diagram is not None:
@@ -1366,15 +1422,10 @@ def _namespace_architecture_section(
 
     lines = [_architecture_legend(), ""] if include_legend else []
     if image_path is None:
-        lines.append("### Arquitetura reversa (fallback textual)")
-        lines.append("")
-        lines.append(_render_architecture_text_fallback(bundle, locale))
-        lines.append("")
+        lines.append("_Diagrama de arquitetura indisponível no diretório de saída atual._")
         return "\n".join(lines)
 
     lines.append(_markdown_architecture_image("Arquitetura do namespace", image_path))
-    lines.append("")
-    lines.append(_render_architecture_text_fallback(bundle, locale))
     return "\n".join(lines)
 
 
@@ -1768,7 +1819,7 @@ def _findings_by_categories(
 
 
 def _finding_anchor_id(finding_id: str) -> str:
-    return finding_id.lower()
+    return generate_markdown_slug(finding_id)
 
 
 def _finding_link(finding_id: str, section_ids: dict[str, str]) -> str:
@@ -1780,6 +1831,48 @@ def _finding_link(finding_id: str, section_ids: dict[str, str]) -> str:
 def _format_finding_with_anchor(findings: tuple[Finding, ...]) -> str:
     """Renderiza um finding isolado ou um grupo RES-* equivalente."""
     return format_grouped_finding(findings)
+
+
+def _prioritized_findings_section(
+    findings: tuple[Finding, ...],
+    source_registry: _SourceRegistry,
+    locale: str,
+) -> str:
+    groups = sorted(
+        group_identical_res_findings(findings),
+        key=lambda group: (
+            {
+                Severity.CRITICAL: 0,
+                Severity.HIGH: 1,
+                Severity.MEDIUM: 2,
+                Severity.LOW: 3,
+                Severity.INFO: 4,
+            }[group[0].severity],
+            group[0].id,
+        ),
+    )
+    blocks = [
+        "> **Validação sugerida:** reexecutar a coleta e confirmar o estado após "
+        "aplicar cada recomendação.",
+        "",
+    ]
+    informative: list[Finding] = []
+    for group in groups:
+        if group[0].severity == Severity.INFO and not group[0].id.startswith("ML-"):
+            informative.extend(group)
+            continue
+        blocks.append(
+            _prioritized_finding(group[0], source_registry, locale)
+            if len(group) == 1
+            else format_grouped_finding(group)
+        )
+        blocks.append("")
+    info_table = format_informative_findings(tuple(informative))
+    if info_table:
+        blocks.extend((info_table, ""))
+    if not findings:
+        blocks.append("_Nenhum finding registrado._")
+    return "\n".join(blocks)
 
 
 def _section_findings(findings: tuple[Finding, ...], intro: str) -> str:
@@ -1848,6 +1941,7 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     lines = [
         _md_table(headers, [row], ("---:",) * 5),
         "![Distribuição de findings por categoria e severidade][fig-findings-pareto]",
+        "",
         "**Principais achados:**",
     ]
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
@@ -1904,7 +1998,7 @@ def _executive_narrative(
 
     lines.append(
         f"O namespace `{report.namespace}` foi analisado com **{report.workloads_analyzed} "
-        f"workload(s)** e **{report.worknodes_considered} nó(s) worker** no dump coletado. "
+        f"workloads** e **{report.worknodes_considered} nós worker** no dump coletado. "
         f"Foram registrados **{report.finding_count} findings** "
         f"({len(by_sev[Severity.CRITICAL])} CRITICAL, "
         f"{len(by_sev[Severity.HIGH])} HIGH, "
@@ -1934,20 +2028,20 @@ def _executive_narrative(
     ]
     if mem_high:
         themes.append(
-            f"2. **Subprovisionamento de memória**: {len(mem_high)} pod(s) com uso "
+            f"1. **Subprovisionamento de memória**: {len(mem_high)} pods com uso "
             "de memória acima do request configurado no snapshot — risco elevado de "
             "eviction em pressão de memória (classe Burstable)."
         )
     elif mem_usage is not None and mem_req and mem_usage > mem_req:
         themes.append(
-            f"2. **Memória**: uso agregado ({format_memory_bytes(mem_usage)}) excede "
+            f"1. **Memória**: uso agregado ({format_memory_bytes(mem_usage)}) excede "
             f"request total ({wl_diag.memory_requests.display}) no snapshot coletado."
         )
 
     probe_high = [f for f in report.findings if f.category == "PROBE" and f.severity == Severity.HIGH]
     if probe_high:
         themes.append(
-            f"3. **Probes ausentes**: {len(probe_high)} container(s) sem readinessProbe — "
+            f"1. **Probes ausentes**: {len(probe_high)} containers sem readinessProbe — "
             "Services podem encaminhar tráfego a pods não prontos."
         )
 
@@ -1958,7 +2052,7 @@ def _executive_narrative(
     ]
     if sched_medium:
         themes.append(
-            "4. **Scheduling e resiliência**: concentração de réplicas ou placement "
+            "1. **Scheduling e resiliência**: concentração de réplicas ou placement "
             "fora do pool esperado — avaliar nodeSelector, podAntiAffinity e "
             "topologySpreadConstraints."
         )
@@ -1966,7 +2060,7 @@ def _executive_narrative(
     route_findings = [f for f in report.findings if f.category == "ROUTE"]
     if route_findings:
         themes.append(
-            f"5. **Exposição HTTP/TLS**: {len(route_findings)} Route(s) com "
+            f"1. **Exposição HTTP/TLS**: {len(route_findings)} Routes com "
             "`insecureEdgeTerminationPolicy: Allow` — tráfego HTTP não é "
             "redirecionado automaticamente para HTTPS."
         )
@@ -1974,7 +2068,7 @@ def _executive_narrative(
     log_findings = [f for f in report.findings if f.category == "LOG"]
     if log_findings:
         themes.append(
-            f"6. **Observabilidade (logs)**: {len(log_findings)} achado(s) em logs "
+            f"1. **Observabilidade (logs)**: {len(log_findings)} achados em logs "
             "coletados — nível DEBUG dominante ou arquivos vazios."
         )
 
@@ -1984,7 +2078,7 @@ def _executive_narrative(
     ]
     if oper_findings:
         themes.append(
-            f"7. **Operators (OLM)**: {len(oper_findings)} operador(es) com "
+            f"1. **Operators (OLM)**: {len(oper_findings)} operadores com "
             "versão atrás do canal padrão do catálogo — upgrade é ação de "
             "cluster admin quando o CSV está `Copied`."
         )
@@ -1995,7 +2089,7 @@ def _executive_narrative(
     ]
     if event_findings:
         themes.append(
-            f"8. **Events Warning**: {len(event_findings)} grupos de eventos "
+            f"1. **Events Warning**: {len(event_findings)} grupos de eventos "
             "de alta severidade (HPA, volume, crash/OOM)."
         )
 
@@ -2003,8 +2097,8 @@ def _executive_narrative(
         ml_count = sum(1 for f in report.findings if f.category in _ML_CATEGORIES)
         if ml_count:
             themes.append(
-                f"7. **Sinais ML locais**: {ml_count} indício(s) estatístico(s) "
-                "complementar(es) — interpretar como hipóteses para investigação, "
+                f"1. **Sinais ML locais**: {ml_count} indícios estatísticos "
+                "complementares — interpretar como hipóteses para investigação, "
                 "não como defeitos confirmados."
             )
 
@@ -2060,7 +2154,9 @@ def _derive_conclusion_priorities(findings: tuple[Finding, ...]) -> str:
         f.category == "MEM" and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("otimização de CPU request")
+        topics.append(
+            "revisão de CPU request ou definição inicial de requests/limits"
+        )
 
     if topics:
         return "Priorizar " + ", ".join(topics) + ". "
@@ -2076,10 +2172,15 @@ def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle) -> str:
     )
     cpu_findings = [f for f in report.findings if f.category == "CPU"]
     has_runtime_metrics = bundle.context.has_runtime_metrics
+    has_declared_cpu = any(
+        container.cpu_request is not None
+        for workload in bundle.context.workloads
+        for container in workload.containers
+    )
 
     parts = [
         f"O namespace `{report.namespace}` apresenta **{report.workloads_analyzed} "
-        f"workload(s)** analisado(s). ",
+        f"workloads** analisados. ",
     ]
 
     if cpu_findings and mem_high and has_runtime_metrics:
@@ -2090,9 +2191,14 @@ def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle) -> str:
         )
     elif mem_high and has_runtime_metrics:
         parts.append("Há indícios de memória subdimensionada em relação ao uso medido. ")
-    elif cpu_findings and has_runtime_metrics:
+    elif cpu_findings and has_runtime_metrics and has_declared_cpu:
         parts.append(
             "Há oportunidades de revisão de CPU request com base no uso medido. "
+        )
+    elif cpu_findings and not has_declared_cpu:
+        parts.append(
+            "Os workloads não declaram CPU request; a prioridade é estabelecer "
+            "requests e limits iniciais de CPU e memória com base em uso observado. "
         )
     else:
         parts.append("Revisar findings de recursos para ajustes pontuais. ")
@@ -2196,6 +2302,33 @@ def _services_table(services: tuple[ServiceSpec, ...]) -> str:
         ("Service", "Tipo", "ClusterIP", "Porta → TargetPort", "Seletor", "Backend"),
         rows,
     )
+
+
+def _dependency_rows(edges: tuple[DependencyEdge, ...]) -> list[tuple[str, ...]]:
+    endpoint_slice_sources = {
+        (edge.source_kind, edge.source_name)
+        for edge in edges
+        if edge.target_kind == "EndpointSlice"
+    }
+    rows: list[tuple[str, ...]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for edge in edges:
+        if (
+            edge.target_kind == "Endpoints"
+            and (edge.source_kind, edge.source_name) in endpoint_slice_sources
+        ):
+            continue
+        key = (
+            f"{edge.source_kind}/{edge.source_name}",
+            f"{edge.target_kind}/{edge.target_name}",
+            edge.relation,
+            edge.status.value,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(tuple(f"`{key[index]}`" if index < 2 else key[index] for index in range(4)))
+    return rows
 
 
 def _routes_table(routes: tuple[RouteSpec, ...]) -> str:
@@ -2485,7 +2618,10 @@ def _certificate_assessment_section(
         filename = "certificate-dashboard.png"
         render_certificate_dashboard(dashboard, assets_dir / filename, locale)
         image_path = f"{assets_prefix}/{filename}" if assets_prefix else filename
-        sections.extend([_markdown_image(t("Digital Certificate Security"), image_path), ""])
+        sections.extend([
+            _markdown_image(t("Digital Certificate Security"), image_path),
+            "",
+        ])
     sections.extend([
         f"**{t('Certificates identified')}:** {dashboard.total} · "
         f"**{t('Quantum vulnerable')}:** {dashboard.quantum['QUANTUM_VULNERABLE']} · "
@@ -2852,6 +2988,9 @@ class MarkdownReportGenerator:
         ctx = bundle.context
         diag = bundle.diagnostic
         section_ids = finding_section_ids(report.findings)
+        for finding in report.findings:
+            if finding.severity == Severity.INFO and not finding.id.startswith("ML-"):
+                section_ids[finding.id] = "Achados Informativos"
         assets_prefix = report_assets_prefix(report.namespace)
         renderers = (
             create_renderers(bundle, assets_dir, assets_prefix=assets_prefix)
@@ -3026,8 +3165,6 @@ class MarkdownReportGenerator:
             "",
             "![Matriz de maturidade dos workloads][fig-workload-scorecard]",
             "",
-            "### Visualização do namespace",
-            "",
             render_section_visualizations(visualizations.by_section("namespace_overview")),
             "",
             "---",
@@ -3037,6 +3174,7 @@ class MarkdownReportGenerator:
             "### Workloads",
             "",
             compute_table,
+            _probe_legend(),
             "### Dependências declaradas",
             "",
             dependency_table,
@@ -3051,7 +3189,24 @@ class MarkdownReportGenerator:
             "",
             "### CPU e memória por workload",
             "",
-            "![Sizing por workload][fig-workload-sizing]",
+            (
+                "![Sizing por workload][fig-workload-sizing]"
+                if any(
+                    quantity is not None
+                    for workload in ctx.workloads
+                    for container in workload.containers
+                    for quantity in (
+                        container.cpu_request,
+                        container.cpu_limit,
+                        container.memory_request,
+                        container.memory_limit,
+                    )
+                )
+                else (
+                    "> Nenhum workload declara `requests` ou `limits` de CPU/memória; "
+                    "a configuração é 100% QoS BestEffort e o gráfico de sizing foi omitido."
+                )
+            ),
             "",
             (
                 "![Saturação da ResourceQuota][fig-quota-saturation]"
@@ -3076,6 +3231,7 @@ class MarkdownReportGenerator:
             "### Réplicas, HPA, VPA, PDB e probes",
             "",
             _availability_table(ctx.workloads),
+            _probe_legend(),
             "",
             _hpa_configuration_suggestions(bundle),
             "",
@@ -3113,15 +3269,7 @@ class MarkdownReportGenerator:
             "",
             _md_table(
                 ("Origem", "Destino", "Relação", "Estado"),
-                [
-                    (
-                        f"`{edge.source_kind}/{edge.source_name}`",
-                        f"`{edge.target_kind}/{edge.target_name}`",
-                        edge.relation,
-                        edge.status.value,
-                    )
-                    for edge in ctx.dependencies
-                ],
+                _dependency_rows(ctx.dependencies),
             ),
             "",
             "> Configuração declarada e comunicação observada são sinais distintos; "
@@ -3162,7 +3310,7 @@ class MarkdownReportGenerator:
             _events_summary_table(ctx.events),
             (
                 "\n\n![Cadeia causal de eventos][fig-event-chain]"
-                if any(getattr(event, "type", None) == "Warning" for event in ctx.events)
+                if any((event.event_type or "").lower() == "warning" for event in ctx.events)
                 else "\n\nNão há Events Warning no snapshot; não há cadeia causal a gerar."
             ),
             "",
@@ -3199,12 +3347,7 @@ class MarkdownReportGenerator:
                 else ""
             ),
             "",
-            *(
-                block
-                for finding in prioritized
-                for block in (                _prioritized_finding(finding, sources, self._locale), "")
-            ),
-            "_Nenhum finding registrado._" if not prioritized else "",
+            _prioritized_findings_section(prioritized, sources, self._locale),
             "",
             "---",
             "",
@@ -3218,32 +3361,7 @@ class MarkdownReportGenerator:
             "",
             _md_table(
                 ("Domínio", "Estado", "Motivo", "Efeito na conclusão"),
-                [
-                    (
-                        item.domain,
-                        (
-                            "Não coletado"
-                            if item.state
-                            in (
-                                CollectionState.NOT_COLLECTED,
-                                CollectionState.NOT_AVAILABLE,
-                                CollectionState.NOT_AUTHORIZED,
-                            )
-                            else "Parcial"
-                            if item.state == CollectionState.PARTIAL
-                            else "Não aplicável"
-                            if item.state
-                            in (
-                                CollectionState.NOT_APPLICABLE,
-                                CollectionState.OUT_OF_SCOPE,
-                            )
-                            else "Avaliado"
-                        ),
-                        item.limitation or "Sem limitação registrada.",
-                        "Consultar a qualidade e completude da coleta.",
-                    )
-                    for item in report.collection_metadata
-                ],
+                _limitation_summary_rows(report.collection_metadata),
             ),
             "",
             "### Limitações gerais",

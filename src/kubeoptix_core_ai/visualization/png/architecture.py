@@ -14,7 +14,6 @@ from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.models import DiagramNode, FlowchartDataset
 from kubeoptix_core_ai.visualization.png._drawsvg import (
-    REPORT_HEIGHT,
     REPORT_WIDTH,
     report_canvas,
     save_drawing,
@@ -93,6 +92,7 @@ class _Card:
     x: int
     width: int
     lines: tuple[str, ...]
+    unmatched: bool = False
 
     @property
     def height(self) -> int:
@@ -105,25 +105,44 @@ class _PlacedCard:
     y: float
 
 
-def _card(kind: str, heading: str, column: int, entries: tuple[str, ...] = ()) -> _Card:
+def _card(
+    kind: str,
+    heading: str,
+    column: int,
+    entries: tuple[str, ...] = (),
+    *,
+    unmatched: bool = False,
+) -> _Card:
     x, width = _COLUMNS[column]
     # DejaVu Sans Mono glyphs are about 0.60 em wide.
     characters = int((width - 32) / (16 * 0.61))
     lines = tuple(line for entry in entries for line in wrap(entry, characters, break_on_hyphens=False))
-    return _Card(kind, heading, x, width, lines)
+    return _Card(kind, heading, x, width, lines, unmatched)
 
 
 def _resource_card(node: DiagramNode, column: int) -> _Card:
     kind, separator, name = node.label.partition("/")
-    return _card(node.node_type, kind, column, ((name,) if separator else ()) + node.details)
+    unmatched = "unmatched" in node.details
+    details = tuple(detail for detail in node.details if detail != "unmatched")
+    return _card(
+        node.node_type,
+        kind,
+        column,
+        ((name,) if separator else ()) + details,
+        unmatched=unmatched,
+    )
 
 
 def _config_cards(nodes: tuple[DiagramNode, ...]) -> tuple[_Card, ...]:
-    groups: dict[str, list[str]] = {}
+    groups: dict[tuple[str, bool], list[str]] = {}
     for node in nodes:
         kind, _, name = node.label.partition("/")
-        groups.setdefault(kind, []).append(name)
-    return tuple(_card("config", kind, 4, tuple(dict.fromkeys(names))) for kind, names in groups.items())
+        unmatched = "unmatched" in node.details
+        groups.setdefault((kind, unmatched), []).append(name)
+    return tuple(
+        _card("config", kind, 4, tuple(dict.fromkeys(names)), unmatched=unmatched)
+        for (kind, unmatched), names in groups.items()
+    )
 
 
 def _draw_card(drawing: drawsvg.Drawing, placed: _PlacedCard) -> None:
@@ -142,8 +161,11 @@ def _draw_card(drawing: drawsvg.Drawing, placed: _PlacedCard) -> None:
         return
     top = y - card.height / 2
     face, border = _STYLES[card.kind]
+    fill = "#FFF7ED" if card.unmatched else theme[face]
+    stroke = "#EA580C" if card.unmatched else theme[border]
     drawing.append(drawsvg.Rectangle(
-        card.x, top, card.width, card.height, rx=12, fill=theme[face], stroke=theme[border], stroke_width=2,
+        card.x, top, card.width, card.height, rx=12, fill=fill, stroke=stroke,
+        stroke_width=2, stroke_dasharray="6,4" if card.unmatched else None,
     ))
     icon = "secret" if card.kind == "config" and card.heading == "Secret" else card.kind
     drawing.append(drawsvg.Path(
@@ -206,7 +228,7 @@ def render_architecture_png(dataset: FlowchartDataset, output_path: Path, locale
         centers.append(y + height / 2)
         y += height + gap
     cluster_bottom = y - gap / 2 + 18
-    canvas_height = max(REPORT_HEIGHT, ceil(cluster_bottom + 87))
+    canvas_height = max(420, ceil(cluster_bottom + 87))
     drawing = report_canvas(canvas_height)
     theme = KUBEOPTIX_THEME
     center_x = REPORT_WIDTH / 2

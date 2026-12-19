@@ -33,6 +33,25 @@ def test_safe_asset_filename() -> None:
     assert safe_asset_filename("ext_comm/route-a") == "ext_comm_route-a.png"
 
 
+def test_issue106_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
+    renderer = PngRenderer(tmp_path)
+    for method_name in (
+        "render_findings_pareto",
+        "render_workload_scorecard",
+        "render_workload_sizing",
+        "render_quota_saturation",
+        "render_network_exposure",
+        "render_event_chain",
+        "render_ml_insights",
+    ):
+        getattr(renderer, method_name)("pt-BR")
+    for svg in tmp_path.glob("*.svg"):
+        drawing = ET.parse(svg)
+        for text in drawing.findall(".//{http://www.w3.org/2000/svg}text"):
+            assert float(text.get("x", "24")) >= 24
+        assert drawing.getroot().get("width") == "1400"
+
+
 @pytest.mark.parametrize(
     ("method_name", "filename"),
     (

@@ -159,7 +159,10 @@ def render_route_tls_observations(
             return t("No entries recorded.")
         return "\n".join((
             "| " + " | ".join(headers) + " |",
-            "| " + " | ".join("---" for _ in headers) + " |",
+            "| " + " | ".join(
+                (":---:" if index not in (0, len(headers) - 1) else ":---")
+                for index in range(len(headers))
+            ) + " |",
             *("| " + " | ".join(row) + " |" for row in rows),
         ))
 
@@ -223,7 +226,9 @@ def render_route_tls_observations(
     if additional:
         sections.extend([
             "", f"**{t('Additional unverified observations')}**",
+            "",
             t("This additional observation does not authenticate the server and may reach a different backend."),
+            "",
             table((t("Route"), t("Host"), t("Termination"), t("Status")), [
                 row[:4] for row in additional
             ]),
@@ -252,7 +257,10 @@ def render_quantum_evidence(
             return t("No entries recorded.")
         return "\n".join((
             "| " + " | ".join(headers) + " |",
-            "| " + " | ".join("---" for _ in headers) + " |",
+            "| " + " | ".join(
+                (":---:" if index not in (0, len(headers) - 1) else ":---")
+                for index in range(len(headers))
+            ) + " |",
             *("| " + " | ".join(row) + " |" for row in rows),
         ))
 
