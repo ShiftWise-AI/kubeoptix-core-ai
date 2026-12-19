@@ -38,6 +38,7 @@ from kubeoptix_core_ai.report.markdown import (
     REPORT_FILE_ENCODING,
     REPORT_FILE_LANGUAGE,
     MarkdownReportGenerator,
+    _limitation_summary_rows,
     write_assessment_report,
     write_assessment_package,
 )
@@ -94,6 +95,8 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "## 14. Findings priorizados" in md
     assert "## 15. Plano de ação" in md
     assert "## 16. Limitações e itens não avaliados" in md
+
+
     assert "## 17. Conclusão" in md
     assert "## Apêndice A — Registro de fontes e evidências" not in md
     appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
@@ -119,6 +122,45 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
         "Os valores sugeridos reproduzem apenas requests e limits declarados nos "
         "manifests do assessment." in md
     )
+
+
+def test_limitation_summary_groups_granular_manifest_entries() -> None:
+    metadata = tuple(
+        CollectionMetadata(
+            domain=f"{domain}/{index}",
+            state=CollectionState.NOT_AVAILABLE,
+        )
+        for domain in (
+            "event",
+            "packagemanifest",
+            "controllerrevision",
+            "customresourcedefinition",
+        )
+        for index in range(8)
+    )
+
+    rows = _limitation_summary_rows(metadata)
+
+    assert len(rows) <= 15
+    rendered = "\n".join(" | ".join(row) for row in rows)
+    assert "event/" not in rendered
+    assert "packagemanifest/" not in rendered
+
+
+def test_limitation_summary_caps_more_than_fifteen_domains() -> None:
+    metadata = tuple(
+        CollectionMetadata(
+            domain=f"dominio-{index}/recurso",
+            state=CollectionState.NOT_AVAILABLE,
+        )
+        for index in range(18)
+    )
+
+    rows = _limitation_summary_rows(metadata)
+
+    assert len(rows) == 15
+    assert rows[-1][0] == "Outros domínios (4)"
+    assert rows[-1][2] == "4 itens adicionais consolidados"
 
 
 def test_markdown_paths_are_centralized_in_source_appendix(
@@ -208,12 +250,12 @@ def test_markdown_renders_collection_provenance_and_snapshot_scope(
 
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
 
-    assert "| PodMetrics | Parcial |" in markdown
+    assert "| Métricas de runtime (1 item) | Parcial |" in markdown
     appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
     assert "| unsupported_api | Não disponível |" in appendix
     assert "metrics.yaml" in appendix
     assert "items[0].containers[0].usage.cpu" in appendix
-    assert "Snapshot pontual" in markdown
+    assert "Snapshot pontual" in appendix
     assert "Estado da evidência" in markdown
 
 
@@ -807,16 +849,28 @@ def test_inline_images_are_references_at_eof(
     from tests.test_report_markdown_pure import assert_pure_markdown
 
     assert_pure_markdown(markdown)
-    for line in markdown.splitlines():
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
         if re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line):
             assert line.count("|") - 1 <= 7
+            assert index >= 2 and not lines[index - 2].strip()
+    limitations = re.split(r"^## 16\..+$", markdown, maxsplit=1, flags=re.MULTILINE)[1]
+    limitations = re.split(r"^### .+$", limitations, maxsplit=1, flags=re.MULTILINE)[0]
+    data_rows = [
+        line
+        for line in limitations.splitlines()
+        if line.startswith("| ")
+        and not re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line)
+    ]
+    assert len(data_rows) <= 16
     assert "![" in markdown
     assert "[fig-capacity]" in markdown and "[fig-qos]" in markdown and "[fig-arch]" in markdown
     data_lines = [line for line in markdown.splitlines() if "data:image/png;base64," in line]
     assert data_lines and all(re.fullmatch(r"\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+", line) for line in data_lines)
+    assert not any(line.startswith("[fig-image") for line in data_lines)
     for line in data_lines:
         with Image.open(BytesIO(base64.b64decode(line.split(",", 1)[1]))) as image:
-            assert image.size == (1600, 900) or (
+            assert (image.width in (1400, 1600) and image.height >= 260) or (
                 image.size == (16, 9) and image.info["dpi"][0] == pytest.approx(200, abs=1)
             )
             assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)

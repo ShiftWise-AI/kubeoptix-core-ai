@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.models.evidence import Confidence
+from kubeoptix_core_ai.models.finding import Finding, Severity
+from kubeoptix_core_ai.models.finding import EvidenceItem
+from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.builders import build_all_visualizations
@@ -98,7 +105,7 @@ def test_markdown_contains_png_images(
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
 
     assert "![CPU request por workload]" in md or ".png)" in md
-    assert "### Visualização do namespace" in md
+    assert "### Visualização do namespace" not in md
     assert list(assets_dir.glob("*.png"))
 
 
@@ -131,6 +138,118 @@ def test_external_communication_skipped_without_routes(tmp_path: Path) -> None:
         )
     assert ext is not None
     assert ext.status == VisualizationStatus.UNAVAILABLE
+
+
+def test_warning_events_drive_event_chain_from_aggregated_reasons(
+    full_analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=full_analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    event = EventSpec(
+        name="failed-metric",
+        namespace=EXAMPLE_NAMESPACE,
+        event_type="Warning",
+        reason="FailedGetResourceMetric",
+        count=461,
+        involved_kind="Deployment",
+        involved_name="backend-acesso-app",
+        source=DataSourceRef(
+            file_path="resources/events/event.yaml",
+            resource_kind="Event",
+            resource_name="failed-metric",
+            namespace=EXAMPLE_NAMESPACE,
+        ),
+    )
+    inventory = bundle.context.bundle.model_copy(update={"events": (event,)})
+    bundle = replace(bundle, context=replace(bundle.context, bundle=inventory))
+    assets_dir = tmp_path / "events-assets"
+
+    VisualizationPipeline().build(bundle, assets_dir=assets_dir)
+
+    svg = (assets_dir / "event_chain.svg").read_text(encoding="utf-8")
+    assert "FailedGetResourceMetric" in svg
+    assert "461" in svg
+    markdown = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
+    assert "![Cadeia causal de eventos][fig-event-chain]" in markdown
+
+
+def test_besteffort_namespace_omits_sizing_chart(
+    full_analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=full_analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    workloads = tuple(
+        workload.model_copy(update={
+            "containers": tuple(
+                container.model_copy(update={
+                    "cpu_request": None,
+                    "cpu_limit": None,
+                    "memory_request": None,
+                    "memory_limit": None,
+                })
+                for container in workload.containers
+            ),
+            "qos_class": "BestEffort",
+        })
+        for workload in bundle.context.workloads
+    )
+    inventory = bundle.context.bundle.model_copy(update={"workloads": workloads})
+    bundle = replace(bundle, context=replace(bundle.context, bundle=inventory))
+    assets_dir = tmp_path / "besteffort-assets"
+
+    VisualizationPipeline().build(bundle, assets_dir=assets_dir)
+    markdown = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
+
+    assert not (assets_dir / "workload_sizing.png").exists()
+    assert "100% QoS BestEffort" in markdown
+
+
+def test_ml_chart_omits_fleet_scale_without_fleet_findings(
+    full_analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=full_analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    finding = Finding(
+        id="ML-MLCLUST-001",
+        category="MLCLUST",
+        severity=Severity.INFO,
+        confidence=Confidence.MEDIUM,
+        namespace=EXAMPLE_NAMESPACE,
+        workload="backend-acesso-app",
+        evidence=(
+            EvidenceItem(
+                description="Composição dos grupos",
+                value="[backend-acesso-app]",
+            ),
+        ),
+        analysis="Grupo estatístico local.",
+    )
+    report = bundle.analysis.model_copy(
+        update={"findings": (finding,), "ml_enabled": True}
+    )
+    bundle = replace(bundle, analysis=report)
+    assets_dir = tmp_path / "ml-assets"
+
+    VisualizationPipeline().build(bundle, assets_dir=assets_dir)
+
+    texts = {
+        text.text
+        for text in ET.parse(assets_dir / "ml_insights.svg").findall(
+            ".//{http://www.w3.org/2000/svg}text"
+        )
+    }
+    assert "P10" not in texts
+    assert "P50" not in texts
+    assert "P90" not in texts
 
 
 def test_report_flowcharts_export_svg_and_png(

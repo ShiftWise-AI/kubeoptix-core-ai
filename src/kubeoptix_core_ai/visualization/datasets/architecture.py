@@ -42,6 +42,11 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
         return None
     nodes: dict[str, DiagramNode] = {}
     edges: list[DiagramEdge] = []
+    available_configs = {
+        ("ConfigMap", item.name) for item in ctx.configmaps
+    } | {
+        ("Secret", item.name) for item in ctx.secrets
+    }
     for workload in ctx.workloads:
         workload_id = f"workload:{workload.kind}:{workload.name}"
         details = []
@@ -58,6 +63,11 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
                 nodes.setdefault(config_id, DiagramNode(
                     id=config_id, node_type="config", label=f"{kind}/{name}",
                     subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),),
+                    details=(
+                        ()
+                        if (kind, name) in available_configs
+                        else ("unmatched",)
+                    ),
                 ))
                 edges.append(DiagramEdge(
                     source_id=workload_id, target_id=config_id, edge_type="references",

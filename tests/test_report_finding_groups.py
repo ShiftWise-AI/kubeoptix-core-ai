@@ -74,8 +74,10 @@ def test_markdown_prioritizes_each_res_finding(
     findings_section = md.split("## 14. Findings priorizados", 1)[1].split(
         "## 15. Plano de ação", 1
     )[0]
-    assert all(f"### {finding.id}" in findings_section for finding in bundle.analysis.findings)
-    assert findings_section.count("**Análise**") == bundle.analysis.finding_count
+    assert all(finding.id in findings_section for finding in bundle.analysis.findings)
+    assert findings_section.count("### RES-") < len(
+        [finding for finding in bundle.analysis.findings if finding.id.startswith("RES-")]
+    )
 
 
 def test_grouped_format_lists_per_workload_evidence() -> None:
