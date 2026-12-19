@@ -147,6 +147,22 @@ def test_limitation_summary_groups_granular_manifest_entries() -> None:
     assert "packagemanifest/" not in rendered
 
 
+def test_limitation_summary_caps_more_than_fifteen_domains() -> None:
+    metadata = tuple(
+        CollectionMetadata(
+            domain=f"dominio-{index}/recurso",
+            state=CollectionState.NOT_AVAILABLE,
+        )
+        for index in range(18)
+    )
+
+    rows = _limitation_summary_rows(metadata)
+
+    assert len(rows) == 15
+    assert rows[-1][0] == "Outros domínios (4)"
+    assert rows[-1][2] == "4 itens adicionais consolidados"
+
+
 def test_markdown_paths_are_centralized_in_source_appendix(
     analysis_tree: Path, tmp_path: Path
 ) -> None:

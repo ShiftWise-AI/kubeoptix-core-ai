@@ -736,7 +736,7 @@ def _limitation_summary_rows(
     grouped: dict[str, list[CollectionMetadata]] = {}
     for item in metadata:
         grouped.setdefault(_limitation_domain(item.domain), []).append(item)
-    rows: list[tuple[str, ...]] = []
+    counted_rows: list[tuple[tuple[str, ...], int]] = []
     unavailable_states = {
         CollectionState.NOT_COLLECTED,
         CollectionState.NOT_AVAILABLE,
@@ -766,20 +766,23 @@ def _limitation_summary_rows(
             if len(notes) == 1
             else f"{len(items)} itens agrupados; {', '.join(f'{key}={value}' for key, value in sorted(states.items()))}"
         )
-        rows.append((
-            f"{domain} ({len(items)} item" + ("s)" if len(items) != 1 else ")"),
-            state,
-            reason,
-            "Consultar a qualidade e completude da coleta.",
+        counted_rows.append((
+            (
+                f"{domain} ({len(items)} item" + ("s)" if len(items) != 1 else ")"),
+                state,
+                reason,
+                "Consultar a qualidade e completude da coleta.",
+            ),
+            len(items),
         ))
-    if len(rows) <= 15:
-        return rows
-    tail = rows[14:]
-    rows = rows[:14]
+    if len(counted_rows) <= 15:
+        return [row for row, _ in counted_rows]
+    tail = counted_rows[14:]
+    rows = [row for row, _ in counted_rows[:14]]
     rows.append((
         f"Outros domínios ({len(tail)})",
         "Agrupado",
-        f"{sum(int(re.search(r'\\((\\d+) item', row[0]).group(1) or 1) for row in tail)} itens adicionais consolidados",
+        f"{sum(count for _, count in tail)} itens adicionais consolidados",
         "Detalhes granulares permanecem no apêndice.",
     ))
     return rows
