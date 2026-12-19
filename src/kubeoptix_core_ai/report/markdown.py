@@ -1509,11 +1509,11 @@ def _resource_configuration_suggestions(bundle: AssessmentBundle, locale: str) -
         lines.append("Nenhum workload/container com dados de recursos foi encontrado no assessment.")
         return "\n".join(lines)
 
-    profiles: dict[tuple[str, str | None, str | None, str | None, str | None], tuple[ContainerSpec, set[str]]] = {}
+    profiles: dict[tuple[str | None, str | None, str | None, str | None], tuple[ContainerSpec, set[str]]] = {}
     for workload in workloads:
         for container in workload.containers:
             quantities = (container.cpu_request, container.cpu_limit, container.memory_request, container.memory_limit)
-            key = (container.name, *(quantity.raw if quantity is not None else None for quantity in quantities))
+            key = tuple(quantity.normalized_value if quantity is not None else None for quantity in quantities)
             if key not in profiles:
                 profiles[key] = (container, set())
             profiles[key][1].add(workload.name)
@@ -1845,7 +1845,11 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
         f"**{counts[Severity.HIGH]}**", f"**{counts[Severity.MEDIUM]}**",
         f"**{counts[Severity.LOW] + counts[Severity.INFO]}**",
     )
-    lines = [_md_table(headers, [row], ("---:",) * 5), "**Principais achados:**"]
+    lines = [
+        _md_table(headers, [row], ("---:",) * 5),
+        "![Distribuição de findings por categoria e severidade][fig-findings-pareto]",
+        "**Principais achados:**",
+    ]
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     findings = sorted(report.findings, key=lambda finding: (order[finding.severity], finding.id))
     for group in group_identical_res_findings(findings)[:5]:
@@ -1906,8 +1910,6 @@ def _executive_narrative(
         f"{len(by_sev[Severity.HIGH])} HIGH, "
         f"{len(by_sev[Severity.MEDIUM])} MEDIUM)."
     )
-
-    lines.append("\n**Principais achados:**\n")
 
     themes: list[str] = []
 
@@ -2073,21 +2075,22 @@ def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle) -> str:
         if f.category == "MEM" and f.severity in (Severity.HIGH, Severity.CRITICAL)
     )
     cpu_findings = [f for f in report.findings if f.category == "CPU"]
+    has_runtime_metrics = bundle.context.has_runtime_metrics
 
     parts = [
         f"O namespace `{report.namespace}` apresenta **{report.workloads_analyzed} "
         f"workload(s)** analisado(s). ",
     ]
 
-    if cpu_findings and mem_high:
+    if cpu_findings and mem_high and has_runtime_metrics:
         parts.append(
             "O snapshot indica CPU com reserva provavelmente acima do necessário "
             "em um ou mais workloads, enquanto memória pode estar abaixo do uso "
             "real observado. "
         )
-    elif mem_high:
+    elif mem_high and has_runtime_metrics:
         parts.append("Há indícios de memória subdimensionada em relação ao uso medido. ")
-    elif cpu_findings:
+    elif cpu_findings and has_runtime_metrics:
         parts.append(
             "Há oportunidades de revisão de CPU request com base no uso medido. "
         )
@@ -2346,12 +2349,22 @@ def _scheduling_table(workloads: tuple[Workload, ...]) -> str:
         placement = ", ".join(
             sorted({item.node_name for item in workload.placements if item.node_name})
         ) or "—"
+        tolerations: list[str] = []
+        for item in workload.tolerations or []:
+            if isinstance(item, dict):
+                key = item.get("key") or "—"
+                value = item.get("value")
+                effect = item.get("effect") or "Existem"
+                toleration = f"`{key}" + (f"={value}" if value else "") + f"` (`{effect}`)"
+                tolerations.append(toleration)
+            else:
+                tolerations.append(str(item))
         rows.append(
             (
                 f"`{workload.name}`",
                 _selector_summary(workload),
                 _affinity_summary(workload),
-                ", ".join(str(item) for item in (workload.tolerations or ())) or "—",
+                ", ".join(tolerations) or "—",
                 "Configurado" if workload.topology_spread_constraints else "Ausente",
                 placement,
             )
@@ -2422,14 +2435,8 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
 
 
 @lru_cache(maxsize=len(QUANTUM_COLORS))
-def _quantum_status_icon(status: str) -> str:
-    from PIL import Image
-
-    image = Image.new("RGB", (16, 9), "#FFFFFF")
-    image.paste(QUANTUM_COLORS[status], (4, 1, 12, 8))
-    output = BytesIO()
-    image.save(output, format="PNG", dpi=(200, 200))
-    return "data:image/png;base64," + b64encode(output.getvalue()).decode("ascii")
+def _quantum_status_token(status: str) -> str:
+    return "🟢" if status in {"QUANTUM_SAFE", "VALID"} else "🟠"
 
 
 def _certificate_assessment_section(
@@ -2448,7 +2455,7 @@ def _certificate_assessment_section(
         "QUANTUM_UNKNOWN": unknown,
     }
     assessments = tuple(assess_certificate(c, now=now) for c in ctx.assessment_certificates)
-    sections = [f"### 6.1. {t('Digital Certificate Security & Quantum Readiness')}", ""]
+    sections = [f"### 10.4. {t('Digital Certificate Security & Quantum Readiness')}", ""]
     evidence = ctx.quantum_evidence
     collection = (
         t("Collected") if evidence and evidence.certificate_status == "collected" else
@@ -2531,7 +2538,7 @@ def _certificate_assessment_section(
             not_after.isoformat() if not_after else unknown,
             days,
             statuses.get(assessment.lifecycle_status.value, unknown),
-            f"{_markdown_image(quantum_label, _quantum_status_icon(quantum_status))} {quantum_label}",
+            f"{_quantum_status_token(quantum_status)} {quantum_label}",
         ))
     sections.extend([
         _md_table(
@@ -2573,9 +2580,7 @@ def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
                 op.display_name or op.name,
                 op.name,
                 op.version or "—",
-                op.package_name or "—",
-                op.default_channel or "—",
-                op.channel_current_csv or "—",
+                f"{op.package_name or '—'} ({op.default_channel or '—'})",
                 status,
                 op.phase or "—",
                 op.reason or "—",
@@ -2599,9 +2604,7 @@ def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
             "Operador",
             "CSV instalado",
             "Versão",
-            "Package",
-            "Canal padrão",
-            "CSV do canal",
+            "Package (canal)",
             "Upgrade",
             "Phase",
             "Reason",
@@ -2728,7 +2731,10 @@ def _dc_placement_table(
             (
                 f"`{wl.name}`",
                 str(len(wl.placements)),
-                ", ".join(f"{dc}={n}" for dc, n in sorted(dcs.items())),
+                ", ".join(
+                    f"Sem topologia: {n}" if dc == "—" else f"{dc}: {n}"
+                    for dc, n in sorted(dcs.items())
+                ),
             )
         )
     if not rows:
@@ -3017,6 +3023,9 @@ class MarkdownReportGenerator:
                 ("Indicador", "Valor", "Estado/evidência"),
                 overview_rows,
             ),
+            "",
+            "![Matriz de maturidade dos workloads][fig-workload-scorecard]",
+            "",
             "### Visualização do namespace",
             "",
             render_section_visualizations(visualizations.by_section("namespace_overview")),
@@ -3042,7 +3051,13 @@ class MarkdownReportGenerator:
             "",
             "### CPU e memória por workload",
             "",
-            compute_table,
+            "![Sizing por workload][fig-workload-sizing]",
+            "",
+            (
+                "![Saturação da ResourceQuota][fig-quota-saturation]"
+                if ctx.resource_quotas
+                else "Não há ResourceQuota no namespace; a saturação por quota não é avaliada."
+            ),
             "",
             "### Namespace e pools de nós",
             "",
@@ -3118,6 +3133,8 @@ class MarkdownReportGenerator:
             "",
             _security_summary_table(ctx),
             "",
+            "![Superfície de exposição e isolamento de rede][fig-network-exposure]",
+            "",
             "### Contexto de segurança dos workloads",
             "",
             _security_context_table(ctx),
@@ -3143,6 +3160,11 @@ class MarkdownReportGenerator:
             "### Events relevantes",
             "",
             _events_summary_table(ctx.events),
+            (
+                "\n\n![Cadeia causal de eventos][fig-event-chain]"
+                if any(getattr(event, "type", None) == "Warning" for event in ctx.events)
+                else "\n\nNão há Events Warning no snapshot; não há cadeia causal a gerar."
+            ),
             "",
             "---",
             "",
@@ -3170,6 +3192,12 @@ class MarkdownReportGenerator:
             "---",
             "",
             "## 14. Findings priorizados",
+            "",
+            (
+                "![Insights estatísticos e ML][fig-ml-insights]"
+                if any(finding.id.startswith("ML-") for finding in report.findings)
+                else ""
+            ),
             "",
             *(
                 block

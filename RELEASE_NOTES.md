@@ -54,6 +54,12 @@
 
 ### Fixed
 
+- Refined assessment Markdown structure and report density across 17 analytical
+  sections, including strict Markdown syntax, findings and container-profile
+  consolidation, compact operator and TLS tables, localized conditional
+  resource conclusions, and Base64 PNG references at the end of reports.
+  Added the findings Pareto, workload scorecard, sizing, quota, network,
+  event-chain, and ML-insights PNG renderers. (#106)
 - Report packages now include external PNG assets when Markdown images are not
   embedded, PDF exports include the separate appendix, standalone ZIP downloads
   include both Markdown files, and deleting a report removes its companion

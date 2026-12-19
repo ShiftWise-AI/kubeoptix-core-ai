@@ -74,6 +74,21 @@ def _workloads_display(findings: Sequence[Finding]) -> str:
     return f"{shown} e mais {len(names) - 10}"
 
 
+def _affected_resources_display(findings: Sequence[Finding]) -> str:
+    resources: set[str] = set()
+    for finding in findings:
+        if finding.workload:
+            resources.add(f"`{finding.workload}`")
+        if finding.container:
+            resources.add(f"`{finding.container}`")
+        for evidence in finding.evidence:
+            resource_kind = getattr(evidence, "resource_kind", None)
+            resource_name = getattr(evidence, "resource_name", None)
+            if resource_kind and resource_name:
+                resources.add(f"`{resource_kind}/{resource_name}`")
+    return ", ".join(sorted(resources)) if resources else "—"
+
+
 def _group_id_label(findings: Sequence[Finding]) -> str:
     if len(findings) == 1:
         return findings[0].id
@@ -188,7 +203,7 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
             f"**Severidade:** {primary.severity.value}",
             f"**Confiança:** {primary.confidence.value}",
             f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
-            f"**Itens agrupados ({len(findings)}):** {_workloads_display(findings)}",
+            f"**Recursos afetados:** {_affected_resources_display(findings)}",
             "",
             "Findings equivalentes do mesmo padrão ML; detalhes por item na tabela.",
             "",
@@ -208,7 +223,7 @@ def format_grouped_finding(findings: Sequence[Finding]) -> str:
         f"**Severidade:** {primary.severity.value}",
         f"**Confiança:** {primary.confidence.value}",
         f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
-        f"**Workloads afetados ({len(findings)}):** {_workloads_display(findings)}",
+        f"**Recursos afetados:** {_affected_resources_display(findings)}",
         "",
         "**Evidências:**",
         "",

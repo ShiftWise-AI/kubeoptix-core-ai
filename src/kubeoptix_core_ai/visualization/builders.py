@@ -253,6 +253,18 @@ def build_all_visualizations(
     specs: list[VisualizationSpec] = []
     index = manifest_index_for(bundle) if diagram_renderer is not None else None
 
+    if renderer is not None:
+        renderer.render_findings_pareto(locale)
+        renderer.render_workload_scorecard(locale)
+        renderer.render_workload_sizing(locale)
+        if bundle.context.resource_quotas:
+            renderer.render_quota_saturation(locale)
+        renderer.render_network_exposure(locale)
+        if any(getattr(event, "type", None) == "Warning" for event in bundle.context.events):
+            renderer.render_event_chain(locale)
+        if any(finding.id.startswith("ML-") for finding in bundle.analysis.findings):
+            renderer.render_ml_insights(locale)
+
     # §4 — visão geral
     ns_chart = numeric.build_namespace_requests_vs_allocatable(bundle)
     if ns_chart:

@@ -7,6 +7,8 @@ import html
 
 KUBEOPTIX_THEME = {
     "bg": "#FFFFFF",
+    "surface": "#F8FAFC", "border": "#CBD5E1",
+    "high": "#EA580C",
     "cluster_bg": "#F8FAFC", "cluster_border": "#CBD5E1",
     "track_bg": "#F1F5F9", "grid": "#E2E8F0",
     "text_primary": "#0F172A", "text_secondary": "#475569", "text_muted": "#64748B",

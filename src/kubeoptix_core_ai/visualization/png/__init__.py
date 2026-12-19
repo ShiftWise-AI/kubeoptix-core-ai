@@ -52,3 +52,52 @@ class PngRenderer:
         viz_id = "namespace_architecture"
         render_architecture_png(dataset, self._output_path(viz_id), locale)
         return self._relative_path(viz_id)
+
+    def render_findings_pareto(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_findings_pareto_png
+
+        viz_id = "findings_pareto"
+        render_findings_pareto_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
+
+    def render_workload_scorecard(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_workload_scorecard_png
+
+        viz_id = "workload_scorecard"
+        render_workload_scorecard_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
+
+    def render_workload_sizing(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_workload_sizing_png
+
+        viz_id = "workload_sizing"
+        render_workload_sizing_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
+
+    def render_quota_saturation(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_quota_saturation_png
+
+        viz_id = "quota_saturation"
+        render_quota_saturation_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
+
+    def render_network_exposure(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_network_exposure_png
+
+        viz_id = "network_exposure"
+        render_network_exposure_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
+
+    def render_event_chain(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_event_chain_png
+
+        viz_id = "event_chain"
+        render_event_chain_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
+
+    def render_ml_insights(self, locale: str = "pt-BR") -> str:
+        from kubeoptix_core_ai.visualization.png.issue106 import render_ml_insights_png
+
+        viz_id = "ml_insights"
+        render_ml_insights_png(None, self._output_path(viz_id), locale=locale)
+        return self._relative_path(viz_id)
