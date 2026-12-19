@@ -26,18 +26,19 @@ from kubeoptix_core_ai.models.evidence import (
     EvidenceProvenance,
     TemporalScope,
 )
-from kubeoptix_core_ai.models.finding import Severity
-from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.finding import Finding, Severity
+from kubeoptix_core_ai.models.inventory import DependencyEdge, DependencyStatus, EventSpec, ServiceEndpointsSpec
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import HPASpec
 from kubeoptix_core_ai.report.finding_groups import finding_section_ids
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
+from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES, translate_report
 from kubeoptix_core_ai.report.markdown import (
     _REDHAT_TECHNICAL_DOCUMENTATION,
     _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION,
     REPORT_FILE_ENCODING,
     REPORT_FILE_LANGUAGE,
     MarkdownReportGenerator,
+    _dependency_rows,
     _limitation_summary_rows,
     write_assessment_report,
     write_assessment_package,
@@ -161,6 +162,33 @@ def test_limitation_summary_caps_more_than_fifteen_domains() -> None:
     assert len(rows) == 15
     assert rows[-1][0] == "Outros domínios (4)"
     assert rows[-1][2] == "4 itens adicionais consolidados"
+
+
+@pytest.mark.parametrize(("locale", "expected"), [
+    ("pt-BR", ("4 itens", "Coletado: 1", "Vazio: 1", "Não disponível: 1", "Não configurado: 1")),
+    ("en-US", ("4 items", "Collected: 1", "Empty: 1", "Not available: 1", "Not configured: 1")),
+    ("es-ES", ("4 elementos", "Recopilado: 1", "Vacío: 1", "No disponible: 1", "No configurado: 1")),
+    ("it-IT", ("4 elementi", "Raccolto: 1", "Vuoto: 1", "Non disponibile: 1", "Non configurato: 1")),
+])
+def test_limitation_table_omits_complete_domains_and_consolidates_crds(
+    locale: str, expected: tuple[str, ...],
+) -> None:
+    metadata = tuple(
+        CollectionMetadata(domain=domain, state=state, completeness=1)
+        for domain, state in (
+            ("packagemanifests.packages.operators.coreos.com", CollectionState.COLLECTED),
+            ("pods", CollectionState.COLLECTED),
+            ("configuration:apimanager.3scale.net", CollectionState.NOT_CONFIGURED),
+            ("servicemonitors.monitoring.coreos.com", CollectionState.EMPTY),
+            ("prometheusrules.monitoring.openshift.io", CollectionState.NOT_AVAILABLE),
+            ("customresourcedefinitions/widgets", CollectionState.COLLECTED),
+        )
+    )
+    rows = _limitation_summary_rows(metadata)
+    assert len(rows) == 1
+    text = translate_report(" | ".join(rows[0]), locale)
+    assert all(fragment in text for fragment in expected)
+    assert "monitoring.coreos.com" not in text and "3scale.net" not in text
 
 
 def test_markdown_paths_are_centralized_in_source_appendix(
@@ -312,9 +340,13 @@ def test_container_profiles_deduplicate_and_preserve_distinct_values(
     config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
     original = bundle.context.workloads[0]
-    same = original.model_copy(update={"name": "other-app"})
+    sidecar = original.containers[0].model_copy(update={"name": "sidecar"})
+    same = original.model_copy(update={"name": "other-app", "containers": (sidecar,)})
     changed_container = original.containers[0].model_copy(update={"cpu_request": None})
-    changed = original.model_copy(update={"name": "third-app", "containers": (changed_container,)})
+    bare = sidecar.model_copy(update={
+        "cpu_request": None, "cpu_limit": None, "memory_request": None, "memory_limit": None,
+    })
+    changed = original.model_copy(update={"name": "third-app", "containers": (changed_container, bare)})
     workload_bundle = bundle.context.bundle.model_copy(update={"workloads": (original, same, changed)})
     bundle = replace(bundle, context=replace(bundle.context, bundle=workload_bundle))
 
@@ -322,10 +354,12 @@ def test_container_profiles_deduplicate_and_preserve_distinct_values(
     profiles = markdown.split("### Declared container profiles", 1)[1].split(
         "### HPA (Horizontal Pod Autoscaler)", 1
     )[0]
-    assert profiles.count("#### Profile `P-") == 2
-    first, second = profiles.split("#### Profile `P-02`", 1)
-    assert "`backend-acesso-app`, `other-app`" in first
+    assert profiles.count("#### Profile P-") == 3
+    first, second = profiles.split("#### Profile P-02", 1)
+    assert "#### Profile P-01 — CPU 350m / 700m · Memory" in first
+    assert f"`backend-acesso-app` (`{original.containers[0].name}`), `other-app` (`sidecar`)" in first
     assert "`third-app`" in second
+    assert "#### Profile P-03 — No requests/limits" in second
     assert "`350m`" in first
     assert "`700m`" in first
     assert "```yaml" not in profiles
@@ -483,8 +517,7 @@ def test_markdown_report_is_fully_localized(
     profile_headings = {"en-US": "Declared container profiles", "es-ES": "Perfiles declarados de contenedores", "it-IT": "Profili dichiarati dei container"}
     assert f"### {profile_headings[locale]}" in md
     assert resource_description in md
-    assert "#### " in md and "`P-01`" in md
-    assert "`P-01`" in md
+    assert re.search(r"^#### \w+ P-01 — CPU ", md, re.MULTILINE)
     assert "### HPA (Horizontal Pod Autoscaler)" in md
     assert "Nenhum HPA foi identificado." not in md
     assert "Os valores sugeridos reproduzem apenas" not in md
@@ -825,7 +858,7 @@ def test_report_navigation_and_assets_match_pandoc(
     appendix_headings = re.findall(r"^## (.+)$", appendix, re.MULTILINE)
     assert len(appendix_headings) == 6
     assert all(source_id in appendix for source_id in ("S-001", "S-002"))
-    assert "#### " in main and "`P-01`" in main
+    assert re.search(r"^#### \w+ P-01 — CPU ", main, re.MULTILINE)
     assert "| `backend-acesso-app` | Deployment |" in main
     assert "resources.requests.cpu" not in appendix
     assert "containers[0].usage.memory" in appendix
@@ -911,6 +944,22 @@ def test_inventory_and_event_tables_stay_in_main_sections(
         folder = resources / kind
         folder.mkdir(parents=True)
         shutil.copy(FIXTURES / filename, folder / filename)
+    app = analysis_tree / EXAMPLE_NAMESPACE / "apps" / "backend-acesso-app"
+    deployment = app / "deployments" / "backend-acesso-app.yaml"
+    manifest = yaml.safe_load(deployment.read_text(encoding="utf-8"))
+    manifest["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {
+            "name": f"VAR_{index}",
+            "valueFrom": {"secretKeyRef": {"name": "app-secret", "key": key}},
+        }
+        for index, key in enumerate(("user", "host", "port", "host"))
+    ]
+    deployment.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    logs = app / "pod-logs" / "backend-acesso-app-7d89bd-abcde"
+    logs.mkdir(parents=True)
+    (logs / "sidecar.log").write_text("INFO ready\nERROR failed\n", encoding="utf-8")
+    (logs / "sidecar.previous.log").write_text("ERROR previous\n", encoding="utf-8")
+    (logs.parent / "legacy-pod-0.log").write_text("INFO ready\n", encoding="utf-8")
     config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
     assert bundle.context.services and bundle.context.routes and bundle.context.configmaps
@@ -927,9 +976,79 @@ def test_inventory_and_event_tables_stay_in_main_sections(
     appendix = MarkdownReportGenerator("pt-BR").generate_appendix(bundle)
     assert "### Services" in inventory
     assert "| ConfigMap |" in security
+    assert security.count("| `app-secret` | envKeyRef (3 chaves) | `backend-acesso-app` |") == 1
     assert "Warning" in observability
+    assert "| Pod | Container | Linhas | Estado da coleta | Níveis detectados |" in observability
+    assert "| `backend-acesso-app-7d89bd-abcde` | `sidecar` | 2 | Coletado | ERROR:1, INFO:1 |" in observability
+    assert "| `backend-acesso-app-7d89bd-abcde` | `sidecar` (amostra anterior) | 1 | Coletado | ERROR:1 |" in observability
+    assert "| `legacy-pod-0` | — | 1 | Coletado | INFO:1 |" in observability
     assert "| ConfigMap | Chaves |" not in appendix
     assert "service_backend_acesso_app.yaml" in appendix
+
+
+def test_dependencies_prefer_slice_only_for_the_same_service_and_pod() -> None:
+    edges = tuple(
+        DependencyEdge(
+            source_kind=kind, source_name=source, target_kind="Pod", target_name=pod,
+            relation="targets", status=DependencyStatus.MATCHED, namespace=EXAMPLE_NAMESPACE,
+        )
+        for kind, source, pod in (
+            ("Endpoints", "api", "api-0"), ("Endpoints", "api", "api-1"),
+            ("Endpoints", "api-canary", "api-0"),
+            ("EndpointSlice", "api-canary-xvz", "api-0"),
+        )
+    )
+    endpoints = (ServiceEndpointsSpec(
+        name="api-canary-xvz", namespace=EXAMPLE_NAMESPACE, service_name="api",
+        resource_kind="EndpointSlice",
+        source=DataSourceRef(file_path="slice.yaml", resource_kind="EndpointSlice", resource_name="api-canary-xvz"),
+    ),)
+    rows = _dependency_rows(edges, endpoints)
+    assert [(source, target) for source, target, _, _ in rows] == [
+        ("`Endpoints/api`", "`Pod/api-1`"),
+        ("`Endpoints/api-canary`", "`Pod/api-0`"),
+        ("`EndpointSlice/api-canary-xvz`", "`Pod/api-0`"),
+    ]
+
+
+@pytest.mark.parametrize(("locale", "node", "operator", "warning"), [
+    ("pt-BR", "1 nó worker", "1 operador", "Eventos Warning"),
+    ("en-US", "1 worker node", "1 operator", "Warning events"),
+    ("es-ES", "1 nodo worker", "1 operador", "Eventos Warning"),
+    ("it-IT", "1 nodo worker", "1 operatore", "Eventi Warning"),
+])
+def test_executive_summary_reports_only_observed_warning_reasons(
+    analysis_tree: Path, tmp_path: Path, locale: str, node: str, operator: str, warning: str,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    events = tuple(
+        EventSpec(
+            name=reason, namespace=namespace, event_type=event_type, reason=reason,
+            source=DataSourceRef(file_path="event.yaml", resource_kind="Event", resource_name=reason),
+        )
+        for namespace, event_type, reason in (
+            (EXAMPLE_NAMESPACE, "Warning", "BackOff"),
+            (EXAMPLE_NAMESPACE, "Normal", "Started"),
+            (OTHER_NAMESPACE, "Warning", "FailedMount"),
+        )
+    )
+    finding = Finding(
+        id="RES-OPER-001", category="OPER", severity=Severity.MEDIUM, confidence=Confidence.HIGH,
+        namespace=EXAMPLE_NAMESPACE, analysis="CSV: UpgradeAvailable",
+        sources=(DataSourceRef(file_path="csv.yaml", resource_kind="ClusterServiceVersion", resource_name="example"),),
+    )
+    bundle = replace(
+        bundle,
+        context=replace(bundle.context, bundle=bundle.context.bundle.model_copy(update={"events": events})),
+        analysis=bundle.analysis.model_copy(update={"findings": (finding,), "worknodes_considered": 1}),
+    )
+    report = MarkdownReportGenerator(locale).generate(bundle)
+    narrative = report.split("\n## 1.", 1)[1].split("\n## 2.", 1)[0]
+    assert f"**{node}**" in narrative
+    assert re.search(rf"{re.escape(operator)}\b", narrative)
+    assert f"**{warning}:** `BackOff`." in narrative
+    assert "FailedMount" not in narrative and "Started" not in narrative
 
 
 @pytest.mark.parametrize("markdown", [

@@ -890,9 +890,8 @@ def _load_inventory_resources(
     pod_logs: list[PodLogSummary] = []
     if include_logs:
         for log_file in paths.pod_log_files:
-            app_group = log_file.parent.parent.name
             try:
-                pod_logs.append(parse_pod_log(log_file, app_group=app_group))
+                pod_logs.append(parse_pod_log(log_file))
                 processed_files.append(str(log_file))
             except Exception as exc:  # noqa: BLE001 — log parsing não deve abortar carga
                 msg = f"Falha ao parsear log {log_file}: {exc}"
@@ -1057,6 +1056,7 @@ def _build_secret_references(workloads: list[Workload]) -> tuple[SecretReference
                     name=reference.name,
                     usage=reference.usage,
                     workload=workload.name,
+                    key=reference.key,
                     source=DataSourceRef(
                         file_path=reference.source.file_path,
                         resource_kind=workload.kind,

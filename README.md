@@ -159,10 +159,13 @@ support `--json` for machine-readable output. Use `--metadata-dir
 `--metadata-dir` and `--output`; `run.sh` is a convenience wrapper for that
 command.
 
-The Markdown report places the action plan immediately after the executive
-summary. Inventory tables separate compute from placement, and identical declared
-container resources share a single profile. Embedded PNGs are referenced in the
-body and stored as Base64 definitions at the end of the report.
+The Markdown report includes an executive summary and an action plan. Inventory
+tables separate compute from placement, and declared resource profiles list every
+matching workload/container pair. Equivalent findings share a card without
+mixing warning reasons. The cards reference source IDs; source paths stay in the
+companion `*_appendix.md`. The limitations table omits fully collected domains.
+Embedded PNGs are referenced in the body and stored as Base64 definitions at the
+end of the report.
 
 ### Operational log benchmark
 

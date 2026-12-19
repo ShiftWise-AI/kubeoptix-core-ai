@@ -1,6 +1,81 @@
 """Additional report prose, indexed by source text and supported locale."""
 
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "O namespace `{namespace}` foi analisado com **{workloads}** e **{nodes}** no dump coletado. Total de findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).": (
+        "The namespace `{namespace}` was analyzed with **{workloads}** and **{nodes}** in the collected dump. Total findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
+        "El namespace `{namespace}` se analizó con **{workloads}** y **{nodes}** en el volcado recopilado. Total de hallazgos: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
+        "Il namespace `{namespace}` è stato analizzato con **{workloads}** e **{nodes}** nel dump raccolto. Totale dei risultati: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
+    ),
+    "nó worker": ("worker node", "nodo worker", "nodo worker"),
+    "nós worker": ("worker nodes", "nodos worker", "nodi worker"),
+    "**Operators (OLM)**: {operators} com versão atrás do canal padrão do catálogo — upgrade é ação de cluster admin quando o CSV está `Copied`.": (
+        "**Operators (OLM)**: {operators} behind the catalog's default channel version — a cluster admin handles upgrades when the CSV is `Copied`.",
+        "**Operadores (OLM)**: {operators} por detrás de la versión del canal predeterminado del catálogo; el administrador del clúster gestiona la actualización cuando el CSV está `Copied`.",
+        "**Operatori (OLM)**: {operators} con una versione precedente a quella del canale predefinito del catalogo; l'amministratore del cluster gestisce l'aggiornamento quando la CSV è `Copied`.",
+    ),
+    "operador": ("operator", "operador", "operatore"),
+    "operadores": ("operators", "operadores", "operatori"),
+    "**Eventos Warning:**": ("**Warning events:**", "**Eventos Warning:**", "**Eventi Warning:**"),
+    "Ocorrências": ("Occurrences", "Ocurrencias", "Occorrenze"),
+    "ocorrências agrupadas": ("grouped occurrences", "ocurrencias agrupadas", "occorrenze raggruppate"),
+    "ocorrências": ("occurrences", "ocurrencias", "occorrenze"),
+    "Recursos afetados": ("Affected resources", "Recursos afectados", "Risorse interessate"),
+    "(container:": ("(container:", "(contenedor:", "(container:"),
+    "Regra / IDs": ("Rule / IDs", "Regla / ID", "Regola / ID"),
+    "Resumo": ("Summary", "Resumen", "Riepilogo"),
+    "Fontes": ("Sources", "Fuentes", "Fonti"),
+    "Constatação comum aos recursos listados:": (
+        "Common finding across the listed resources:",
+        "Hallazgo común a los recursos indicados:",
+        "Riscontro comune alle risorse elencate:",
+    ),
+    "Os recursos listados compartilham a mesma constatação; consulte as evidências individuais.": (
+        "The listed resources share the same finding; see the individual evidence.",
+        "Los recursos indicados comparten el mismo hallazgo; consulte las evidencias individuales.",
+        "Le risorse elencate condividono lo stesso riscontro; consultare le singole evidenze.",
+    ),
+    "Os pares de workloads listados apresentam perfis de features estruturadas similares.": (
+        "The listed workload pairs have similar structured feature profiles.",
+        "Los pares de workloads indicados tienen perfiles de características estructuradas similares.",
+        "Le coppie di workload elencate presentano profili di feature strutturate simili.",
+    ),
+    "Par de workloads": ("Workload pair", "Par de workloads", "Coppia di workload"),
+    "Similaridade de cosseno": ("Cosine similarity", "Similitud del coseno", "Similarità del coseno"),
+    "Evento Warning agregado": ("Aggregated warning event", "Evento Warning agregado", "Evento Warning aggregato"),
+    "Mensagem (amostra)": ("Message (sample)", "Mensaje (muestra)", "Messaggio (campione)"),
+    "Sem requests/limits": ("No requests/limits", "Sin requests/limits", "Senza request/limit"),
+    "Estado da coleta": ("Collection state", "Estado de recopilación", "Stato della raccolta"),
+    "(amostra anterior)": ("(previous sample)", "(muestra anterior)", "(campione precedente)"),
+    "_Nenhum domínio com limitação de coleta registrada._": (
+        "_No collection limitations were recorded for any domain._",
+        "_No se registraron limitaciones de recopilación por dominio._",
+        "_Non risultano limitazioni di raccolta per alcun dominio._",
+    ),
+    "CRDs de operadores e monitoramento": ("Operator and monitoring CRDs", "CRD de operadores y monitorización", "CRD di operatori e monitoraggio"),
+    "Catálogo OLM (PackageManifest)": ("OLM catalog (PackageManifest)", "Catálogo OLM (PackageManifest)", "Catalogo OLM (PackageManifest)"),
+    "Inventário de Pods": ("Pod inventory", "Inventario de Pods", "Inventario dei Pod"),
+    "Métricas de runtime": ("Runtime metrics", "Métricas de runtime", "Metriche di runtime"),
+    "Eventos Kubernetes coletados": ("Collected Kubernetes events", "Eventos de Kubernetes recopilados", "Eventi Kubernetes raccolti"),
+    "Detalhes granulares permanecem no apêndice.": (
+        "Granular details remain in the appendix.",
+        "Los detalles permanecen en el apéndice.",
+        "I dettagli rimangono nell'appendice.",
+    ),
+    "Configurado": ("Configured", "Configurado", "Configurato"),
+    "Não disponível": ("Not available", "No disponible", "Non disponibile"),
+    "Falhou": ("Failed", "Falló", "Non riuscito"),
+    "Fora do escopo": ("Out of scope", "Fuera del alcance", "Fuori ambito"),
+    "Agrupado": ("Grouped", "Agrupado", "Raggruppato"),
+    "Outros domínios": ("Other domains", "Otros dominios", "Altri domini"),
+    "Estado da coleta para": ("Collection status for", "Estado de recopilación para", "Stato della raccolta per"),
+    "Fontes no manifesto:": ("Sources in the manifest:", "Fuentes en el manifiesto:", "Fonti nel manifest:"),
+    "Motivos informados pelo Havaster:": ("Reasons reported by Harvester:", "Motivos informados por Harvester:", "Motivi indicati da Harvester:"),
+    "Evidência estruturada registrada na fonte referenciada.": (
+        "Structured evidence is recorded in the referenced source.",
+        "Hay evidencia estructurada en la fuente indicada.",
+        "L'evidenza strutturata è registrata nella fonte indicata.",
+    ),
+    "[redigido]": ("[redacted]", "[oculto]", "[omesso]"),
     "Distribuição de findings por categoria e severidade": (
         "Findings distribution by category and severity",
         "Distribución de hallazgos por categoría y severidad",
@@ -1218,6 +1293,39 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
 }
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
+    (
+        r"(\d+) Evento\(s\) Warning (`[^`]+`) em (`[^`]+`) \(contagem acumulada (\d+)\)\.",
+        (
+            r"Warning events \2 for \3 — files: \1, cumulative count: \4.",
+            r"Eventos Warning \2 en \3 — archivos: \1, recuento acumulado: \4.",
+            r"Eventi Warning \2 per \3 — file: \1, conteggio cumulativo: \4.",
+        ),
+    ),
+    (
+        r"Os recursos listados registraram eventos Warning com reason (`[^`]+`)\.",
+        (r"The listed resources recorded warning events with reason \1.", r"Los recursos indicados registraron eventos Warning con el motivo \1.", r"Le risorse elencate hanno registrato eventi Warning con motivo \1."),
+    ),
+    (
+        r"Containers sem (`(?:readiness|liveness|startup)Probe`) configurada",
+        (r"Containers without a configured \1", r"Contenedores sin \1 configurada", r"Container senza \1 configurata"),
+    ),
+    (r"(?<=\()(1) item(?=\))", (r"\1 item", r"\1 elemento", r"\1 elemento")),
+    (r"(?<=\()(\d+) itens(?=\))", (r"\1 items", r"\1 elementos", r"\1 elementi")),
+    (
+        r"(\d+) itens adicionais consolidados",
+        (r"\1 additional items consolidated", r"\1 elementos adicionales consolidados", r"\1 elementi aggiuntivi consolidati"),
+    ),
+    (r"\(1 chave\)", ("(1 key)", "(1 clave)", "(1 chiave)")),
+    (r"\((\d+) chaves\)", (r"(\1 keys)", r"(\1 claves)", r"(\1 chiavi)")),
+    (r"\((\d+) referências\)", (r"(\1 references)", r"(\1 referencias)", r"(\1 riferimenti)")),
+    (r"(\d+) coletadas\b", (r"\1 collected", r"\1 recopiladas", r"\1 raccolte")),
+    (r"(\d+) ausentes\b", (r"\1 absent", r"\1 ausentes", r"\1 assenti")),
+    (r"(\d+) vazias\b", (r"\1 empty", r"\1 vacías", r"\1 vuote")),
+    (r"(\d+) com falha\b", (r"\1 failed", r"\1 fallidas", r"\1 non riuscite")),
+    (r"(\d+) não autorizadas\b", (r"\1 unauthorized", r"\1 no autorizadas", r"\1 non autorizzate")),
+    (r"(\d+) indisponíveis\b", (r"\1 unavailable", r"\1 no disponibles", r"\1 non disponibili")),
+    (r"(\d+) não coletadas\b", (r"\1 not collected", r"\1 no recopiladas", r"\1 non raccolte")),
+    (r"(\d+) desconhecidas\b", (r"\1 unknown", r"\1 desconocidas", r"\1 sconosciute")),
     (
         r"Nenhum PodDisruptionBudget foi correlacionado ao workload (`[^`]+`) nos dados coletados\.",
         (

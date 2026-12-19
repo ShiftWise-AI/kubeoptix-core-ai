@@ -187,6 +187,7 @@ class SecretReference(BaseModel):
     usage: str
     workload: str
     source: DataSourceRef
+    key: str | None = None
 
 
 class PodLogSummary(BaseModel):
@@ -194,6 +195,7 @@ class PodLogSummary(BaseModel):
 
     app_group: str
     pod_name: str
+    container_name: str | None = None
     file_path: str
     line_count: int
     levels: dict[str, int] = Field(default_factory=dict)

@@ -52,6 +52,7 @@ from kubeoptix_core_ai.models.inventory import (
     PodLogSummary,
     RouteSpec,
     SecretReference,
+    ServiceEndpointsSpec,
     ServiceSpec,
 )
 from kubeoptix_core_ai.models.node import WorkNode
@@ -63,10 +64,11 @@ from kubeoptix_core_ai.report.certificate_dashboard import (
     render_certificate_dashboard,
 )
 from kubeoptix_core_ai.report.finding_groups import (
+    finding_resources,
     finding_section_ids,
-    format_grouped_finding,
-    format_informative_findings,
     group_identical_res_findings,
+    grouped_finding_analysis,
+    severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
     babel_language,
@@ -429,7 +431,7 @@ class _SourceRegistry:
                         freshness=freshness,
                     )
 
-    def finding_ids(self, finding: Finding) -> str:
+    def finding_ids(self, finding: Finding) -> tuple[str, ...]:
         source_ids: list[str] = []
         for source in finding.sources:
             source_ids.append(
@@ -451,7 +453,7 @@ class _SourceRegistry:
                     finding_id=finding.id,
                 )
             )
-        return ", ".join(dict.fromkeys(source_ids)) or "—"
+        return tuple(dict.fromkeys(source_ids))
 
     def table(self) -> str:
         rows = [
@@ -636,27 +638,26 @@ def _collection_metadata_section(
     )
 
 
-def _collection_quality_section(
-    metadata: tuple[CollectionMetadata, ...],
-    locale: str,
-) -> str:
-    state_labels = {
-        CollectionState.COLLECTED: "Coletado",
-        CollectionState.CONFIGURED: "Configurado",
-        CollectionState.NOT_CONFIGURED: "Não configurado",
-        CollectionState.ABSENT_IN_MANIFEST: "Ausente no manifest",
-        CollectionState.NOT_COLLECTED: "Não coletado",
-        CollectionState.NOT_AUTHORIZED: "Não autorizado",
-        CollectionState.NOT_AVAILABLE: "Não disponível",
-        CollectionState.NOT_FOUND: "Não encontrado",
-        CollectionState.PARTIAL: "Parcial",
-        CollectionState.EMPTY: "Vazio",
-        CollectionState.FAILED: "Falhou",
-        CollectionState.EXPIRED: "Expirado",
-        CollectionState.OUT_OF_SCOPE: "Fora do escopo",
-        CollectionState.NOT_APPLICABLE: "Não aplicável",
-        CollectionState.UNKNOWN: "Desconhecido",
-    }
+_COLLECTION_STATE_LABELS = {
+    CollectionState.COLLECTED: "Coletado",
+    CollectionState.CONFIGURED: "Configurado",
+    CollectionState.NOT_CONFIGURED: "Não configurado",
+    CollectionState.ABSENT_IN_MANIFEST: "Ausente no manifest",
+    CollectionState.NOT_COLLECTED: "Não coletado",
+    CollectionState.NOT_AUTHORIZED: "Não autorizado",
+    CollectionState.NOT_AVAILABLE: "Não disponível",
+    CollectionState.NOT_FOUND: "Não encontrado",
+    CollectionState.PARTIAL: "Parcial",
+    CollectionState.EMPTY: "Vazio",
+    CollectionState.FAILED: "Falhou",
+    CollectionState.EXPIRED: "Expirado",
+    CollectionState.OUT_OF_SCOPE: "Fora do escopo",
+    CollectionState.NOT_APPLICABLE: "Não aplicável",
+    CollectionState.UNKNOWN: "Desconhecido",
+}
+
+
+def _collection_quality_section(metadata: tuple[CollectionMetadata, ...]) -> str:
     temporal_labels = {
         TemporalScope.SNAPSHOT: "Snapshot pontual",
         TemporalScope.WINDOW: "Janela temporal",
@@ -672,7 +673,7 @@ def _collection_quality_section(
         rows.append(
             (
                 item.domain,
-                state_labels[item.state],
+                _COLLECTION_STATE_LABELS[item.state],
                 temporal_labels[item.temporal_scope],
                 window,
                 f"{item.freshness_seconds:g} s"
@@ -706,18 +707,31 @@ def _collection_quality_section(
     )
 
 
+_OPERATOR_CRDS = "CRDs de operadores e monitoramento"
+
+
 def _limitation_domain(domain: str) -> str:
     lowered = domain.lower()
+    parts = re.split(r"[/:]", lowered)
     if "packagemanifest" in lowered:
         return "Catálogo OLM (PackageManifest)"
+    if (
+        any(part in {"crd", "crds"} or part.startswith("customresourcedefinition") for part in parts)
+        or any(
+            part.endswith((
+                ".3scale.net", ".monitoring.coreos.com", ".monitoring.openshift.io",
+                ".operators.coreos.com", ".operator.openshift.io",
+            ))
+            for part in parts
+        )
+    ):
+        return _OPERATOR_CRDS
     if "pods.metrics" in lowered or "metric" in lowered:
         return "Métricas de runtime"
     if "event" in lowered:
         return "Eventos Kubernetes coletados"
     if "controllerrevision" in lowered:
         return "ControllerRevisions"
-    if any(token in lowered for token in ("customresourcedefinition", "/crd", "operator")):
-        return "CRDs de operadores / terceiros"
     if "pod/" in lowered or lowered.startswith("pods"):
         return "Inventário de Pods"
     if "/" in domain:
@@ -732,38 +746,31 @@ def _limitation_summary_rows(
     for item in metadata:
         grouped.setdefault(_limitation_domain(item.domain), []).append(item)
     counted_rows: list[tuple[tuple[str, ...], int]] = []
-    unavailable_states = {
-        CollectionState.NOT_COLLECTED,
-        CollectionState.NOT_AVAILABLE,
-        CollectionState.NOT_AUTHORIZED,
-        CollectionState.NOT_FOUND,
-        CollectionState.EMPTY,
-        CollectionState.FAILED,
-    }
-    for domain, items in sorted(grouped.items()):
-        states = Counter(item.state.value for item in items)
-        state = (
-            "Parcial"
-            if len(items) > 1 or any(item.state == CollectionState.PARTIAL for item in items)
-            else "Não coletado"
-            if items[0].state in unavailable_states
-            else "Não aplicável"
-            if items[0].state in (CollectionState.NOT_APPLICABLE, CollectionState.OUT_OF_SCOPE)
-            else "Avaliado"
-        )
-        notes = sorted({
-            item.limitation
+    for domain, items in sorted(grouped.items(), key=lambda row: (row[0] != _OPERATOR_CRDS, row[0])):
+        if all(
+            item.state in {CollectionState.COLLECTED, CollectionState.CONFIGURED}
+            and (item.completeness is None or item.completeness == 1)
             for item in items
-            if item.limitation and item.limitation.strip()
-        })
-        reason = (
-            notes[0]
-            if len(notes) == 1
-            else f"{len(items)} itens agrupados; {', '.join(f'{key}={value}' for key, value in sorted(states.items()))}"
+        ):
+            continue
+        states = Counter(
+            CollectionState.PARTIAL
+            if item.state in {CollectionState.COLLECTED, CollectionState.CONFIGURED}
+            and item.completeness is not None and item.completeness < 1
+            else item.state
+            for item in items
         )
+        state = "Parcial" if len(states) > 1 else _COLLECTION_STATE_LABELS[next(iter(states))]
+        counts = ", ".join(
+            f"{_COLLECTION_STATE_LABELS[key]}: {value}" for key, value in sorted(states.items())
+        )
+        reason = counts
+        if domain != _OPERATOR_CRDS and len(items) == 1 and items[0].limitation:
+            reason = items[0].limitation
+        unit = "item" if len(items) == 1 else "itens"
         counted_rows.append((
             (
-                f"{domain} ({len(items)} item" + ("s)" if len(items) != 1 else ")"),
+                f"{domain} ({len(items)} {unit})",
                 state,
                 reason,
                 "Consultar a qualidade e completude da coleta.",
@@ -798,16 +805,14 @@ def _overall_completeness(report: AnalysisReport) -> str:
     return "Desconhecida"
 
 
-def _finding_observed_facts(finding: Finding, locale: str) -> str:
-    if not finding.evidence:
-        return "- Evidência estruturada registrada na fonte referenciada."
+def _finding_evidence_fragments(finding: Finding, locale: str) -> list[str]:
     sensitive = re.compile(
         r"secret|token|credential|password|private.?key|chave privada",
         re.IGNORECASE,
     )
     lines: list[str] = []
     for item in finding.evidence:
-        line = f"- {item.description}"
+        line = item.description
         if item.value:
             value = (
                 "[redigido]"
@@ -818,71 +823,14 @@ def _finding_observed_facts(finding: Finding, locale: str) -> str:
         if item.container:
             line += f" (container `{item.container}`)"
         lines.append(line)
-    return "\n".join(lines)
+    return lines
 
 
-def _prioritized_finding(
-    finding: Finding,
-    source_registry: _SourceRegistry,
-    locale: str,
-) -> str:
-    source_ids = source_registry.finding_ids(finding)
-    scope = " / ".join(
-        value for value in (finding.namespace, finding.workload, finding.container) if value
+def _finding_observed_facts(finding: Finding, locale: str) -> str:
+    fragments = _finding_evidence_fragments(finding, locale)
+    return "\n".join(f"- {fragment}" for fragment in fragments) or (
+        "- Evidência estruturada registrada na fonte referenciada."
     )
-    return "\n".join(
-        [
-            f"### {finding.id}",
-            "",
-            f"**Título:** {_finding_short_title(finding)}",
-            "",
-            _md_table(
-                (
-                    "Categoria",
-                    "Prioridade/severidade",
-                    "Confiança",
-                    "Estado da evidência",
-                    "Escopo",
-                    "Fonte(s)",
-                ),
-                [(
-                    f"`{finding.category}`",
-                    semantic_label(finding.severity.value, locale),
-                    finding.confidence.value,
-                    evidence_status_label(finding.evidence_status),
-                    scope or "—",
-                    source_ids,
-                )],
-                (":---:", ":---:", ":---:", ":---:", ":---", ":---"),
-            ),
-            "",
-            "**Evidência observada**",
-            "",
-            _finding_observed_facts(finding, locale),
-            "",
-            "**Análise**" if finding.analysis != _finding_short_title(finding) else "",
-            "",
-            finding.analysis if finding.analysis != _finding_short_title(finding) else "",
-            "",
-            "**Impacto potencial**",
-            "",
-            finding.impact or "Não determinado com os dados disponíveis.",
-            "",
-            "**Recomendação**",
-            "",
-            finding.recommendation or "Validar a evidência antes de definir uma ação.",
-            "",
-            "**Limitação**",
-            "",
-            finding.limitation
-            or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
-            "",
-        ]
-    )
-
-
-def _finding_short_title(finding: Finding) -> str:
-    return finding.analysis.strip().splitlines()[0]
 
 
 def _probe_summary(workload: Workload) -> str:
@@ -1531,45 +1479,39 @@ def _resource_configuration_suggestions(bundle: AssessmentBundle, locale: str) -
         lines.append("Nenhum workload/container com dados de recursos foi encontrado no assessment.")
         return "\n".join(lines)
 
-    profiles: dict[tuple[str | None, str | None, str | None, str | None], tuple[ContainerSpec, set[str]]] = {}
+    profiles: dict[tuple[float | None, ...], tuple[ContainerSpec, set[tuple[str, str]]]] = {}
     for workload in workloads:
         for container in workload.containers:
             quantities = (container.cpu_request, container.cpu_limit, container.memory_request, container.memory_limit)
             key = tuple(quantity.normalized_value if quantity is not None else None for quantity in quantities)
             if key not in profiles:
                 profiles[key] = (container, set())
-            profiles[key][1].add(workload.name)
+            profiles[key][1].add((workload.name, container.name))
 
-    for index, (container, names) in enumerate(profiles.values(), 1):
-        values = {
-            "requests": {"cpu": container.cpu_request, "memory": container.memory_request},
-            "limits": {"cpu": container.cpu_limit, "memory": container.memory_limit},
-        }
-        lines.extend([
-            f"#### Perfil `P-{index:02d}` — Container `{container.name}`",
-            "",
-            f"**Workloads:** {len(names)}",
-            "**Aplicado a:** " + ", ".join(f"`{name}`" for name in sorted(names)),
-            "",
-        ])
+    for index, (container, assignments) in enumerate(profiles.values(), 1):
         rows: list[tuple[str, ...]] = []
-        for resource, label in (("cpu", "CPU"), ("memory", "Memória")):
-            request = values["requests"][resource]
-            limit = values["limits"][resource]
+        signature: list[str] = []
+        for label, request, limit in (
+            ("CPU", container.cpu_request, container.cpu_limit),
+            ("Memória", container.memory_request, container.memory_limit),
+        ):
+            request_text = f"`{request.raw}`" if request is not None else "—"
+            limit_text = f"`{limit.raw}`" if limit is not None else "—"
             ratio = "—"
             if request is not None and limit is not None and request.normalized_value > 0:
                 ratio = f"{format_locale_number(limit.normalized_value / request.normalized_value, locale, decimals=1)}x"
-            rows.append((
-                f"**{label}**",
-                f"`{request.raw}`" if request is not None else "—",
-                f"`{limit.raw}`" if limit is not None else "—",
-                ratio,
-            ))
-        lines.append(_md_table(
-            ("Métrica", "Request", "Limit", "Razão"), rows,
-            (":---", "---:", "---:", "---:"),
-        ))
-        lines.append("")
+            rows.append((f"**{label}**", request_text, limit_text, ratio))
+            signature.append(f"{label} {request.raw if request else '—'} / {limit.raw if limit else '—'}")
+        heading = " · ".join(signature) if any(value is not None for value in (
+            container.cpu_request, container.cpu_limit, container.memory_request, container.memory_limit,
+        )) else "Sem requests/limits"
+        lines.extend([
+            f"#### Perfil P-{index:02d} — {heading}",
+            "",
+            "**Aplicado a:** " + ", ".join(f"`{name}` (`{container_name}`)" for name, container_name in sorted(assignments)),
+            "",
+            _md_table(("Métrica", "Request", "Limit", "Razão"), rows, (":---", "---:", "---:", "---:")),
+        ])
     return "\n".join(lines)
 
 
@@ -1826,61 +1768,106 @@ def _finding_link(finding_id: str, section_ids: dict[str, str]) -> str:
     return f"[`{finding_id}`](#{anchor})"
 
 
-def _format_finding_with_anchor(findings: tuple[Finding, ...]) -> str:
-    """Renderiza um finding isolado ou um grupo RES-* equivalente."""
-    return format_grouped_finding(findings)
-
-
 def _prioritized_findings_section(
     findings: tuple[Finding, ...],
     source_registry: _SourceRegistry,
     locale: str,
+    workloads: tuple[Workload, ...],
 ) -> str:
-    groups = sorted(
-        group_identical_res_findings(findings),
-        key=lambda group: (
-            {
-                Severity.CRITICAL: 0,
-                Severity.HIGH: 1,
-                Severity.MEDIUM: 2,
-                Severity.LOW: 3,
-                Severity.INFO: 4,
-            }[group[0].severity],
-            group[0].id,
-        ),
-    )
+    workload_kinds = {workload.name: workload.kind for workload in workloads}
+    groups = sorted(group_identical_res_findings(findings), key=severity_sort_key)
     blocks = [
         "> **Validação sugerida:** reexecutar a coleta e confirmar o estado após "
         "aplicar cada recomendação.",
         "",
     ]
-    informative: list[Finding] = []
+    informative: list[tuple[str, ...]] = []
     for group in groups:
-        if group[0].severity == Severity.INFO and not group[0].id.startswith("ML-"):
-            informative.extend(group)
+        primary = group[0]
+        resources_by_finding = {item.id: finding_resources(item, workload_kinds) for item in group}
+        resources = ", ".join(sorted({name for names in resources_by_finding.values() for name in names})) or "—"
+        source_ids = ", ".join(dict.fromkeys(
+            source_id for item in group for source_id in source_registry.finding_ids(item)
+        )) or "—"
+        count = len(group)
+        analysis = grouped_finding_analysis(group)
+        if primary.severity == Severity.INFO and not primary.id.startswith("ML-"):
+            summary = " ".join(analysis.splitlines())
+            if count > 1:
+                summary = f"{summary.rstrip('.')} ({count} ocorrências)"
+            informative.append((
+                ", ".join(f"`{item.id}`" for item in group),
+                f"`{primary.category}`",
+                resources,
+                summary,
+                source_ids,
+            ))
             continue
-        blocks.append(
-            _prioritized_finding(group[0], source_registry, locale)
-            if len(group) == 1
-            else format_grouped_finding(group)
+        blocks.extend([f"### {primary.id}", ""])
+        if count > 1:
+            blocks.extend([f"> **{count} ocorrências agrupadas:** {primary.id} … {group[-1].id}", ""])
+        blocks.extend([
+            _md_table(
+                ("Categoria", "Severidade", "Confiança", "Estado da evidência", "Ocorrências"),
+                [(
+                    f"`{primary.category}`",
+                    "⚪ INFO" if primary.severity == Severity.INFO else semantic_label(primary.severity.value, locale),
+                    semantic_label(primary.confidence.value, locale).split(" ", 1)[1],
+                    evidence_status_label(primary.evidence_status),
+                    str(count),
+                )],
+                (":---:", ":---:", ":---:", ":---:", "---:"),
+            ),
+            f"**Recursos afetados:** {resources}",
+            f"**Fonte(s):** {source_ids}",
+            "",
+            "**Evidência observada**",
+            "",
+        ])
+        evidence = (
+            _finding_observed_facts(primary, locale)
+            if count == 1
+            else _md_table(
+                ("ID", "Recursos afetados", "Evidência"),
+                [
+                    (
+                        f"`{item.id}`",
+                        ", ".join(dict.fromkeys(resources_by_finding[item.id])) or "—",
+                        " ".join("; ".join(_finding_evidence_fragments(item, locale)).splitlines()) or "—",
+                    )
+                    for item in group
+                ],
+            )
         )
-        blocks.append("")
-    info_table = format_informative_findings(tuple(informative))
-    if info_table:
-        blocks.extend((info_table, ""))
+        blocks.extend([
+            evidence,
+            "",
+            "**Análise**",
+            "",
+            analysis,
+            "",
+            "**Impacto potencial**",
+            "",
+            primary.impact or "Não determinado com os dados disponíveis.",
+            "",
+            "**Recomendação**",
+            "",
+            primary.recommendation or "Validar a evidência antes de definir uma ação.",
+            "",
+            "**Limitação**",
+            "",
+            primary.limitation or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
+            "",
+        ])
+    if informative:
+        blocks.extend([
+            "### Achados Informativos",
+            "",
+            _md_table(("Regra / IDs", "Categoria", "Recursos afetados", "Resumo", "Fontes"), informative),
+        ])
     if not findings:
         blocks.append("_Nenhum finding registrado._")
     return "\n".join(blocks)
-
-
-def _section_findings(findings: tuple[Finding, ...], intro: str) -> str:
-    if not findings:
-        return f"{intro}\n\n_Nenhum finding nesta categoria._\n"
-    parts = [intro, ""]
-    for group in group_identical_res_findings(findings):
-        parts.append(_format_finding_with_anchor(group))
-        parts.append("")
-    return "\n".join(parts)
 
 
 def generate_markdown_slug(translated_heading: str) -> str:
@@ -1894,35 +1881,6 @@ def generate_markdown_slug(translated_heading: str) -> str:
 
 def _section_link(label: str, title: str) -> str:
     return f"[{label}](#{quote(generate_markdown_slug(title))})"
-
-
-def _finding_sources(findings: tuple[Finding, ...], section_ids: dict[str, str]) -> str:
-    lines = []
-    for finding in findings:
-        refs = [
-            f"`{source.resource_kind}/{source.resource_name}` ← `{source.file_path}`"
-            for source in finding.sources
-        ]
-        refs.extend(
-            " · ".join(f"`{value}`" for value in (item.field_path, item.file_path) if value)
-            for item in finding.evidence if item.field_path or item.file_path
-        )
-        if refs:
-            lines.append(f"- {_finding_link(finding.id, section_ids)}: " + "; ".join(refs))
-    return "\n".join(lines)
-
-
-def _findings_without_sources(findings: tuple[Finding, ...]) -> tuple[Finding, ...]:
-    return tuple(
-        finding.model_copy(update={
-            "sources": (),
-            "evidence": tuple(
-                item.model_copy(update={"field_path": None, "file_path": None})
-                for item in finding.evidence
-            ),
-        })
-        for finding in findings
-    )
 
 
 def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[str, str]) -> str:
@@ -1947,7 +1905,7 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     for group in group_identical_res_findings(findings)[:5]:
         finding = group[0]
         token = semantic_label(finding.severity.value, locale).split(" ", 1)[0]
-        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {finding.analysis}")
+        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {grouped_finding_analysis(group)}")
     if not findings:
         lines.append("_Nenhum finding nesta categoria._")
     return "\n".join(lines)
@@ -1988,20 +1946,29 @@ def _architecture_finding(finding: Finding, locale: str) -> str:
 def _executive_narrative(
     report: AnalysisReport,
     bundle: AssessmentBundle,
+    locale: str,
 ) -> list[str]:
     """Sumário executivo narrativo — temas transversais, não lista de IDs."""
     lines: list[str] = []
     workloads = bundle.context.workloads
     by_sev = {s: report.by_severity(s) for s in Severity}
 
-    lines.append(
-        f"O namespace `{report.namespace}` foi analisado com **{report.workloads_analyzed} "
-        f"workloads** e **{report.worknodes_considered} nós worker** no dump coletado. "
-        f"Foram registrados **{report.finding_count} findings** "
-        f"({len(by_sev[Severity.CRITICAL])} CRITICAL, "
-        f"{len(by_sev[Severity.HIGH])} HIGH, "
-        f"{len(by_sev[Severity.MEDIUM])} MEDIUM)."
-    )
+    def counted(count: int, singular: str, plural: str) -> str:
+        return f"{count} {translate_report(singular if count == 1 else plural, locale)}"
+
+    lines.append(translate_report(
+        "O namespace `{namespace}` foi analisado com **{workloads}** e **{nodes}** no dump coletado. "
+        "Total de findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
+        locale,
+    ).format(
+        namespace=report.namespace,
+        workloads=counted(report.workloads_analyzed, "workload", "workloads"),
+        nodes=counted(report.worknodes_considered, "nó worker", "nós worker"),
+        findings=report.finding_count,
+        critical=len(by_sev[Severity.CRITICAL]),
+        high=len(by_sev[Severity.HIGH]),
+        medium=len(by_sev[Severity.MEDIUM]),
+    ))
 
     themes: list[str] = []
 
@@ -2075,21 +2042,20 @@ def _executive_narrative(
         if f.category == "OPER" and f.severity in (Severity.MEDIUM, Severity.HIGH)
     ]
     if oper_findings:
-        themes.append(
-            f"1. **Operators (OLM)**: {len(oper_findings)} operadores com "
+        themes.append(translate_report(
+            "1. **Operators (OLM)**: {operators} com "
             "versão atrás do canal padrão do catálogo — upgrade é ação de "
-            "cluster admin quando o CSV está `Copied`."
-        )
+            "cluster admin quando o CSV está `Copied`.",
+            locale,
+        ).format(operators=counted(len(oper_findings), "operador", "operadores")))
 
-    event_findings = [
-        f for f in report.findings
-        if f.category == "EVENT" and f.severity in (Severity.HIGH, Severity.CRITICAL)
-    ]
-    if event_findings:
-        themes.append(
-            f"1. **Events Warning**: {len(event_findings)} grupos de eventos "
-            "de alta severidade (HPA, volume, crash/OOM)."
-        )
+    warning_reasons = sorted({
+        event.reason for event in bundle.context.events
+        if event.namespace == report.namespace and (event.event_type or "").lower() == "warning" and event.reason
+    })
+    if warning_reasons:
+        reasons = ", ".join(f"`{reason}`" for reason in warning_reasons)
+        themes.append(f"1. **Eventos Warning:** {reasons}.")
 
     if report.ml_enabled:
         ml_count = sum(1 for f in report.findings if f.category in _ML_CATEGORIES)
@@ -2302,18 +2268,34 @@ def _services_table(services: tuple[ServiceSpec, ...]) -> str:
     )
 
 
-def _dependency_rows(edges: tuple[DependencyEdge, ...]) -> list[tuple[str, ...]]:
+def _dependency_rows(
+    edges: tuple[DependencyEdge, ...],
+    endpoints: tuple[ServiceEndpointsSpec, ...],
+) -> list[tuple[str, ...]]:
     endpoint_slice_sources = {
-        (edge.source_kind, edge.source_name)
+        (edge.namespace, edge.source_name, edge.relation)
         for edge in edges
-        if edge.target_kind == "EndpointSlice"
+        if edge.source_kind == "Service" and edge.target_kind == "EndpointSlice"
+    }
+    slice_services = {
+        (endpoint.namespace, endpoint.name): endpoint.service_name
+        for endpoint in endpoints if endpoint.resource_kind == "EndpointSlice"
+    }
+    slice_pod_targets = {
+        (edge.namespace, service, edge.target_name, edge.relation)
+        for edge in edges
+        if edge.source_kind == "EndpointSlice" and edge.target_kind == "Pod"
+        and (service := slice_services.get((edge.namespace or "", edge.source_name)))
     }
     rows: list[tuple[str, ...]] = []
     seen: set[tuple[str, str, str, str]] = set()
     for edge in edges:
         if (
-            edge.target_kind == "Endpoints"
-            and (edge.source_kind, edge.source_name) in endpoint_slice_sources
+            edge.source_kind == "Service" and edge.target_kind == "Endpoints"
+            and (edge.namespace, edge.source_name, edge.relation) in endpoint_slice_sources
+        ) or (
+            edge.source_kind == "Endpoints" and edge.target_kind == "Pod"
+            and (edge.namespace, edge.source_name, edge.target_name, edge.relation) in slice_pod_targets
         ):
             continue
         key = (
@@ -2557,8 +2539,18 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
     if not refs:
         return "_Nenhuma referência a Secret encontrada nos workloads analisados._\n"
     rows: list[tuple[str, ...]] = []
+    groups: dict[tuple[str, str, str, str, str | None], list[SecretReference]] = {}
     for ref in refs:
-        rows.append((f"`{ref.name}`", ref.usage, f"`{ref.workload}`"))
+        key = (ref.name, ref.usage, ref.workload, ref.source.resource_kind, ref.source.namespace)
+        groups.setdefault(key, []).append(ref)
+    for (name, usage, workload, _, _), occurrences in groups.items():
+        if len(occurrences) > 1:
+            if usage == "envKeyRef" and all(ref.key for ref in occurrences):
+                count = len({ref.key for ref in occurrences})
+                usage += f" ({count} {'chave' if count == 1 else 'chaves'})"
+            else:
+                usage += f" ({len(occurrences)} referências)"
+        rows.append((f"`{name}`", usage, f"`{workload}`"))
     intro = (
         "> Nenhum conteúdo de Secret foi lido ou reproduzido — apenas nomes e forma de uso.\n\n"
     )
@@ -2753,18 +2745,20 @@ def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
     rows: list[tuple[str, ...]] = []
     for log in logs:
         levels = ", ".join(f"{k}:{v}" for k, v in sorted(log.levels.items())) or "—"
+        container = f"`{log.container_name}`" if log.container_name else "—"
+        if log.container_name and log.file_path.endswith(".previous.log"):
+            container += " (amostra anterior)"
         rows.append(
             (
-                f"`{log.app_group}`",
                 f"`{log.pod_name}`",
+                container,
                 str(log.line_count),
-                log.collection_state.value,
-                log.collection_error or "—",
+                _COLLECTION_STATE_LABELS[log.collection_state],
                 levels,
             )
         )
     return _md_table(
-        ("App", "Pod", "Linhas", "Estado da coleta", "Erro", "Níveis detectados"),
+        ("Pod", "Container", "Linhas", "Estado da coleta", "Níveis detectados"),
         rows,
     )
 
@@ -3079,6 +3073,7 @@ class MarkdownReportGenerator:
             locale=self._locale,
             include_sources=False,
         )
+        limitation_rows = _limitation_summary_rows(report.collection_metadata)
 
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
@@ -3119,7 +3114,7 @@ class MarkdownReportGenerator:
             "",
             "### Estado geral",
             "",
-            "\n\n".join(_executive_narrative(report, bundle)),
+            "\n\n".join(_executive_narrative(report, bundle, self._locale)),
             "",
             "> A ausência de finding não confirma ausência de risco quando os dados necessários não foram coletados.",
             "",
@@ -3267,7 +3262,7 @@ class MarkdownReportGenerator:
             "",
             _md_table(
                 ("Origem", "Destino", "Relação", "Estado"),
-                _dependency_rows(ctx.dependencies),
+                _dependency_rows(ctx.dependencies, ctx.endpoints),
             ),
             "",
             "> Configuração declarada e comunicação observada são sinais distintos; "
@@ -3345,7 +3340,7 @@ class MarkdownReportGenerator:
                 else ""
             ),
             "",
-            _prioritized_findings_section(prioritized, sources, self._locale),
+            _prioritized_findings_section(prioritized, sources, self._locale, ctx.workloads),
             "",
             "---",
             "",
@@ -3357,10 +3352,8 @@ class MarkdownReportGenerator:
             "",
             "## 16. Limitações e itens não avaliados",
             "",
-            _md_table(
-                ("Domínio", "Estado", "Motivo", "Efeito na conclusão"),
-                _limitation_summary_rows(report.collection_metadata),
-            ),
+            _md_table(("Domínio", "Estado", "Motivo", "Efeito na conclusão"), limitation_rows)
+            if limitation_rows else "_Nenhum domínio com limitação de coleta registrada._",
             "",
             "### Limitações gerais",
             "",
@@ -3406,7 +3399,7 @@ class MarkdownReportGenerator:
             "",
             "### Completude e frescor",
             "",
-            _collection_quality_section(report.collection_metadata, self._locale),
+            _collection_quality_section(report.collection_metadata),
             "",
             _md_table(
                 ("ID/versão", "Tipo", "Inputs", "Parâmetros", "Limitação"),
@@ -3450,7 +3443,7 @@ class MarkdownReportGenerator:
                 for finding in prioritized
                 for block in (
                     f"**{finding.id}**",
-                    f"- Sources: {sources.finding_ids(finding)}",
+                    "- Sources: " + (", ".join(sources.finding_ids(finding)) or "—"),
                     _finding_observed_facts(finding, self._locale),
                     "",
                 )

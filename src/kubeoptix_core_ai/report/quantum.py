@@ -37,6 +37,7 @@ _TEXT = {
         "Declaration coverage (presence only, not completeness or verification)",
         "Failure reason", "Additional unverified observations",
         "This additional observation does not authenticate the server and may reach a different backend.",
+        "Route status and termination", "Cryptographic parameters and diagnostics",
     ),
     "pt-BR": (
         "Evidências de prontidão quântica", "Conclusão geral e todas as dimensões: EVIDÊNCIA INSUFICIENTE",
@@ -66,6 +67,7 @@ _TEXT = {
         "Cobertura de declarações (apenas presença; não comprova completude nem verificação)",
         "Motivo da falha", "Observações adicionais não verificadas",
         "Esta observação adicional não autentica o servidor e pode alcançar outro backend.",
+        "Estado e Terminação da Rota", "Parâmetros Criptográficos e Diagnóstico",
     ),
     "es-ES": (
         "Evidencias de preparación cuántica", "Conclusión general y todas las dimensiones: EVIDENCIA INSUFICIENTE",
@@ -95,6 +97,7 @@ _TEXT = {
         "Cobertura de declaraciones (solo presencia; no demuestra completitud ni verificación)",
         "Motivo del fallo", "Observaciones adicionales no verificadas",
         "Esta observación adicional no autentica al servidor y puede alcanzar otro backend.",
+        "Estado y terminación de la Route", "Parámetros criptográficos y diagnóstico",
     ),
     "it-IT": (
         "Evidenze di preparazione quantistica", "Conclusione generale e tutte le dimensioni: EVIDENZA INSUFFICIENTE",
@@ -124,6 +127,7 @@ _TEXT = {
         "Copertura delle dichiarazioni (sola presenza; non dimostra completezza o verifica)",
         "Motivo dell'errore", "Osservazioni aggiuntive non verificate",
         "Questa osservazione aggiuntiva non autentica il server e può raggiungere un backend diverso.",
+        "Stato e terminazione della Route", "Parametri crittografici e diagnostica",
     ),
 }
 
@@ -174,10 +178,12 @@ def render_route_tls_observations(
             observation.verification_error, observation.failure_reason,
         ))
 
-    headers = tuple(t(k) for k in (
-        "Route", "Host", "Termination", "Status", "Protocol", "Cipher", "Key exchange",
-        "Verification error", "Failure reason",
-    ))
+    crypto_headers = ("Protocol", "Cipher", "Key exchange")
+    diagnostic_headers = ("Verification error", "Failure reason")
+    route_rows = [
+        (route, safe(route.name), fields(route.tls_observation))
+        for route in evidence.routes
+    ]
     summary = evidence.tls_probe_summary
     sections = [
         f"#### {t('Routes and TLS observations')}",
@@ -187,39 +193,32 @@ def render_route_tls_observations(
             f"verified={safe(summary.verified)}, failed={safe(summary.failed)}" if summary else unknown
         ),
         "",
-        "**Estado e Terminação da Rota**",
+        f"**{t('Route status and termination')}**",
         "",
-        table(headers[:4], [
-            (f"{safe(route.name)} (`#/routes/{index}`)", safe(route.host), safe(route.tls_termination),
-             fields(route.tls_observation)[0])
-            for index, route in enumerate(evidence.routes)
+        table(tuple(t(k) for k in ("Route", "Host", "Termination", "Status")), [
+            (f"{name} (`#/routes/{index}`)", safe(route.host), safe(route.tls_termination), observation[0])
+            for index, (route, name, observation) in enumerate(route_rows)
         ]),
         "",
-        "**Parâmetros Criptográficos e Diagnóstico**",
+        f"**{t('Cryptographic parameters and diagnostics')}**",
         "",
-        table((headers[4], headers[5], headers[6], t("Certificate signature"), t("Certificate public key"), headers[7]), [
-            (*fields(route.tls_observation)[1:4],
+        table(tuple(t(k) for k in (
+            "Route", *crypto_headers, "Certificate signature", "Certificate public key", *diagnostic_headers,
+        )), [
+            (name, *observation[1:4],
              ", ".join(safe(c.signature_algorithm) for c in certificates
                        if c.source.resource_kind == "Route" and c.source.resource_name == route.name
                        and c.resource_key == "certificate") or unknown,
              ", ".join(safe(c.public_key_algorithm) for c in certificates
                        if c.source.resource_kind == "Route" and c.source.resource_name == route.name
                        and c.resource_key == "certificate") or unknown,
-             fields(route.tls_observation)[4])
-            for route in evidence.routes
-        ]),
-        "",
-        "**Diagnóstico da sondagem**",
-        "",
-        table((t("Route"), t("Status"), t("Failure reason"), t("Verification error")), [
-            (safe(route.name), fields(route.tls_observation)[0],
-             fields(route.tls_observation)[5], fields(route.tls_observation)[4])
-            for route in evidence.routes
+             *observation[4:])
+            for route, name, observation in route_rows
         ]),
     ]
     additional = [
         (f"{safe(route.name)} (`#/routes/{index}/tls_observation/unverified_observation`)",
-         safe(route.host), safe(route.tls_termination), *fields(route.tls_observation.unverified_observation))
+         *fields(route.tls_observation.unverified_observation))
         for index, route in enumerate(evidence.routes)
         if route.tls_observation is not None and route.tls_observation.unverified_observation is not None
     ]
@@ -229,14 +228,7 @@ def render_route_tls_observations(
             "",
             t("This additional observation does not authenticate the server and may reach a different backend."),
             "",
-            table((t("Route"), t("Host"), t("Termination"), t("Status")), [
-                row[:4] for row in additional
-            ]),
-            "",
-            table((t("Route"), t("Protocol"), t("Cipher"), t("Key exchange"), t("Verification error"), t("Failure reason")), [
-                (row[0], row[4], row[5], row[6], row[7], row[8])
-                for row in additional
-            ]),
+            table(tuple(t(k) for k in ("Route", "Status", *crypto_headers, *diagnostic_headers)), additional),
         ])
     return "\n".join(sections)
 
