@@ -38,6 +38,12 @@
   metrics, drift detection, role and environment-aware fleet baselines, and
   reversible low-confidence risks for OOM, Pending, rollout, and saturation.
   Insufficient or low-quality series fall back to deterministic analysis. (#71)
+- Namespace ResourceQuota saturation from effective used/hard status,
+  LimitRange admission defaults and constraints, Secret metadata and references,
+  ExternalSecret synchronization state, ServiceAccount image pull references,
+  and PVC/PV/VolumeAttachment correlation with CSI topology checks, backup and
+  snapshot limitations. Secret values and provider messages are not retained.
+  (#70)
 
 ### Fixed
 

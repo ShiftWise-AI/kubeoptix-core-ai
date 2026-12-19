@@ -24,6 +24,7 @@ from kubeoptix_core_ai.logging import get_logger
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
     EventSpec,
+    ExternalSecretSpec,
     OperatorCSVSpec,
     PodLogSummary,
     RouteSpec,
@@ -45,6 +46,7 @@ from kubeoptix_core_ai.parsers.collection_metadata import (
 from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
 from kubeoptix_core_ai.models.metrics import MetricSeries, PodMetricsSnapshot
+from kubeoptix_core_ai.models.quota import LimitRangeSpec, ResourceQuotaSpec
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
@@ -81,8 +83,10 @@ from kubeoptix_core_ai.parsers.pvc import (
     parse_pvc,
     parse_storage_backup,
     parse_storage_class,
+    parse_volume_attachment,
     parse_volume_snapshot,
 )
+from kubeoptix_core_ai.parsers.quota import parse_limit_range, parse_resource_quota
 from kubeoptix_core_ai.parsers.route import parse_route
 from kubeoptix_core_ai.parsers.security import (
     parse_network_policy,
@@ -91,7 +95,7 @@ from kubeoptix_core_ai.parsers.security import (
     parse_security_context_constraints,
     parse_service_account,
 )
-from kubeoptix_core_ai.parsers.secret import parse_secret
+from kubeoptix_core_ai.parsers.secret import parse_external_secret, parse_secret
 from kubeoptix_core_ai.parsers.service import parse_service
 from kubeoptix_core_ai.parsers.vpa import parse_vpa
 from kubeoptix_core_ai.parsers.workload_controller import parse_workload_controller
@@ -109,13 +113,17 @@ _TRACKED_PATH_ATTRS = frozenset(
         "vpa_files",
         "pdb_files",
         "secret_files",
+        "external_secret_files",
         "certificate_files",
         "quantum_evidence_files",
         "pvc_files",
         "persistent_volume_files",
+        "volume_attachment_files",
         "storage_class_files",
         "volume_snapshot_files",
         "storage_backup_files",
+        "resource_quota_files",
+        "limit_range_files",
         "service_files",
         "endpoint_files",
         "route_files",
@@ -262,9 +270,15 @@ class WorkloadLoader:
             pvcs,
             persistent_volumes,
             storage_classes,
+            volume_attachments,
             volume_snapshots,
             storage_backups,
         ) = self._load_storage_resources(paths, parse_errors, processed_files)
+        resource_quotas, limit_ranges = self._load_quota_resources(
+            paths,
+            parse_errors,
+            processed_files,
+        )
         services, endpoints, routes, configmaps, operators, events, pod_logs = (
             _load_inventory_resources(
                 paths,
@@ -296,6 +310,12 @@ class WorkloadLoader:
             processed_files,
             logger,
         )
+        external_secrets = _load_external_secrets(
+            paths,
+            parse_errors,
+            processed_files,
+            logger,
+        )
         quantum_evidence, snapshot_certificates, quantum_error = _load_quantum_evidence(
             paths, parse_errors, processed_files,
         )
@@ -317,6 +337,8 @@ class WorkloadLoader:
             configmaps=configmaps,
             secrets=secrets,
             pvcs=tuple(pvcs),
+            service_accounts=service_accounts,
+            external_secrets=external_secrets,
         )
 
         try:
@@ -346,6 +368,7 @@ class WorkloadLoader:
             pvcs=tuple(pvcs),
             persistent_volumes=tuple(persistent_volumes),
             storage_classes=tuple(storage_classes),
+            volume_attachments=tuple(volume_attachments),
             volume_snapshots=tuple(volume_snapshots),
             storage_backups=tuple(storage_backups),
             services=services,
@@ -353,6 +376,9 @@ class WorkloadLoader:
             routes=routes,
             configmaps=configmaps,
             secrets=secrets,
+            external_secrets=external_secrets,
+            resource_quotas=resource_quotas,
+            limit_ranges=limit_ranges,
             operators=operators,
             events=events,
             pod_logs=pod_logs,
@@ -586,7 +612,7 @@ class WorkloadLoader:
         paths,
         parse_errors: list[str],
         processed_files: list[str],
-    ) -> tuple[list, list, list, list, list]:
+    ) -> tuple[list, list, list, list, list, list]:
         def load_group(label, files, parser) -> list:
             resources: list = []
             for file_path in files:
@@ -610,6 +636,11 @@ class WorkloadLoader:
             paths.storage_class_files,
             parse_storage_class,
         )
+        volume_attachments = load_group(
+            "VolumeAttachment",
+            paths.volume_attachment_files,
+            parse_volume_attachment,
+        )
         volume_snapshots = load_group(
             "VolumeSnapshot",
             paths.volume_snapshot_files,
@@ -624,8 +655,44 @@ class WorkloadLoader:
             pvcs,
             persistent_volumes,
             storage_classes,
+            volume_attachments,
             volume_snapshots,
             storage_backups,
+        )
+
+    def _load_quota_resources(
+        self,
+        paths,
+        parse_errors: list[str],
+        processed_files: list[str],
+    ) -> tuple[tuple[ResourceQuotaSpec, ...], tuple[LimitRangeSpec, ...]]:
+        quotas: list[ResourceQuotaSpec] = []
+        limits: list[LimitRangeSpec] = []
+        for label, files, parser, target in (
+            (
+                "ResourceQuota",
+                paths.resource_quota_files,
+                parse_resource_quota,
+                quotas,
+            ),
+            ("LimitRange", paths.limit_range_files, parse_limit_range, limits),
+        ):
+            for file_path in files:
+                try:
+                    target.append(parser(file_path))
+                    processed_files.append(str(file_path))
+                except ParseError as exc:
+                    message = str(exc)
+                    parse_errors.append(message)
+                    logger.warning(
+                        "Falha ao parsear %s %s: %s",
+                        label,
+                        file_path,
+                        message,
+                    )
+        return (
+            tuple(sorted(quotas, key=lambda item: item.name)),
+            tuple(sorted(limits, key=lambda item: item.name)),
         )
 
 
@@ -948,6 +1015,24 @@ def _load_certificates(
         tuple(sorted(certificates, key=lambda c: (c.namespace, c.secret_name))),
         tuple(sorted(secrets, key=lambda secret: secret.name)),
     )
+
+
+def _load_external_secrets(
+    paths,
+    parse_errors: list[str],
+    processed_files: list[str],
+    logger,
+) -> tuple[ExternalSecretSpec, ...]:
+    resources: list[ExternalSecretSpec] = []
+    for file_path in paths.external_secret_files:
+        try:
+            resources.append(parse_external_secret(file_path))
+            processed_files.append(str(file_path))
+        except ParseError as exc:
+            message = str(exc)
+            parse_errors.append(message)
+            logger.warning("Falha ao parsear ExternalSecret %s: %s", file_path, message)
+    return tuple(sorted(resources, key=lambda item: item.name))
 
 
 def _build_secret_references(workloads: list[Workload]) -> tuple[SecretReference, ...]:

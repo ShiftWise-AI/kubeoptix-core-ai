@@ -39,6 +39,10 @@ class AnalysisContext:
         return self.bundle.storage_classes
 
     @property
+    def volume_attachments(self):
+        return self.bundle.volume_attachments
+
+    @property
     def volume_snapshots(self):
         return self.bundle.volume_snapshots
 
@@ -76,6 +80,18 @@ class AnalysisContext:
     @property
     def secrets(self):
         return self.bundle.secrets
+
+    @property
+    def external_secrets(self):
+        return self.bundle.external_secrets
+
+    @property
+    def resource_quotas(self):
+        return self.bundle.resource_quotas
+
+    @property
+    def limit_ranges(self):
+        return self.bundle.limit_ranges
 
     @property
     def dependencies(self):

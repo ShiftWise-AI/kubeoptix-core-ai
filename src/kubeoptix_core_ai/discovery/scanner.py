@@ -63,6 +63,7 @@ class NamespacePaths:
     vpa_files: tuple[Path, ...] = ()
     pdb_files: tuple[Path, ...] = ()
     secret_files: tuple[Path, ...] = ()
+    external_secret_files: tuple[Path, ...] = ()
     certificate_files: tuple[Path, ...] = ()
     quantum_evidence_files: tuple[Path, ...] = ()
     service_files: tuple[Path, ...] = ()
@@ -71,9 +72,12 @@ class NamespacePaths:
     configmap_files: tuple[Path, ...] = ()
     pvc_files: tuple[Path, ...] = ()
     persistent_volume_files: tuple[Path, ...] = ()
+    volume_attachment_files: tuple[Path, ...] = ()
     storage_class_files: tuple[Path, ...] = ()
     volume_snapshot_files: tuple[Path, ...] = ()
     storage_backup_files: tuple[Path, ...] = ()
+    resource_quota_files: tuple[Path, ...] = ()
+    limit_range_files: tuple[Path, ...] = ()
     csv_files: tuple[Path, ...] = ()
     packagemanifest_files: tuple[Path, ...] = ()
     event_files: tuple[Path, ...] = ()
@@ -106,13 +110,17 @@ class NamespacePaths:
             + len(self.vpa_files)
             + len(self.pdb_files)
             + len(self.secret_files)
+            + len(self.external_secret_files)
             + len(self.certificate_files)
             + len(self.quantum_evidence_files)
             + len(self.pvc_files)
             + len(self.persistent_volume_files)
+            + len(self.volume_attachment_files)
             + len(self.storage_class_files)
             + len(self.volume_snapshot_files)
             + len(self.storage_backup_files)
+            + len(self.resource_quota_files)
+            + len(self.limit_range_files)
             + len(self.service_files)
             + len(self.endpoint_files)
             + len(self.route_files)
@@ -268,6 +276,16 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         _collect_named_yaml_files(namespace_root, "secrets", "secrets"),
         apps_tree.get("secret", ()),
     )
+    external_secret_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(
+                namespace_root,
+                "externalsecrets.external-secrets.io",
+                "externalsecrets",
+            ),
+            apps_tree.get("external_secret", ()),
+        )
+    )
 
     service_files = dedupe_yaml_by_stem(
         merge_file_lists(
@@ -307,6 +325,16 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         namespace_root,
         "persistentvolumes",
     )
+    volume_attachment_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(
+                namespace_root,
+                "volumeattachments.storage.k8s.io",
+                "volumeattachments",
+            ),
+            apps_tree.get("volume_attachment", ()),
+        )
+    )
     storage_class_files = _collect_resource_yaml_files(
         namespace_root,
         "storageclasses.storage.k8s.io",
@@ -321,6 +349,18 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         namespace_root,
         "backups.velero.io",
         "backups",
+    )
+    resource_quota_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(namespace_root, "resourcequotas"),
+            apps_tree.get("resource_quota", ()),
+        )
+    )
+    limit_range_files = dedupe_yaml_by_stem(
+        merge_file_lists(
+            _collect_resource_yaml_files(namespace_root, "limitranges"),
+            apps_tree.get("limit_range", ()),
+        )
     )
 
     csv_dir = namespace_root / "resources" / "clusterserviceversions.operators.coreos.com"
@@ -391,6 +431,7 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         vpa_files=vpa_files,
         pdb_files=pdb_files,
         secret_files=secret_files,
+        external_secret_files=external_secret_files,
         certificate_files=tuple(sorted(
             (namespace_root / "resources" / "certificates").rglob("*.txt")
         )),
@@ -403,9 +444,12 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         configmap_files=configmap_files,
         pvc_files=pvc_files,
         persistent_volume_files=persistent_volume_files,
+        volume_attachment_files=volume_attachment_files,
         storage_class_files=storage_class_files,
         volume_snapshot_files=volume_snapshot_files,
         storage_backup_files=storage_backup_files,
+        resource_quota_files=resource_quota_files,
+        limit_range_files=limit_range_files,
         csv_files=csv_files,
         packagemanifest_files=packagemanifest_files,
         event_files=event_files,
