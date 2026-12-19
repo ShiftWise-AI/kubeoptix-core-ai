@@ -68,6 +68,7 @@ from kubeoptix_core_ai.report.finding_groups import (
     finding_section_ids,
     group_identical_res_findings,
     grouped_finding_analysis,
+    grouped_finding_analysis_locale,
     severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
@@ -535,7 +536,7 @@ def _md_table(
     ]
     for row in rows:
         lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
-    return "\n".join(lines) + "\n"
+    return "\n" + "\n".join(lines) + "\n"
 
 
 def _collection_metadata_section(
@@ -724,6 +725,25 @@ def _limitation_domain(domain: str) -> str:
             ))
             for part in parts
         )
+        or any(
+            suffix in lowered
+            for suffix in (
+                ".openshift.io", ".coreos.com", ".ansible.com", ".noobaa.io",
+                ".velero.io", ".metal3.io", ".3scale.net",
+            )
+        )
+        or ("." in lowered and any(
+            marker in lowered
+            for marker in ("crd", "customresource", "operator", "platform")
+        ))
+        or any(
+            name in lowered
+            for name in (
+                "appliedclusterresourcequotas", "awxbackups", "backingstores",
+                "backups", "baremetalhosts", "buckets", "catalogsources",
+                "subscriptions", "clusterserviceversions",
+            )
+        )
     ):
         return _OPERATOR_CRDS
     if "pods.metrics" in lowered or "metric" in lowered:
@@ -741,6 +761,7 @@ def _limitation_domain(domain: str) -> str:
 
 def _limitation_summary_rows(
     metadata: tuple[CollectionMetadata, ...],
+    has_runtime_metrics: bool | None = None,
 ) -> list[tuple[str, ...]]:
     grouped: dict[str, list[CollectionMetadata]] = {}
     for item in metadata:
@@ -751,7 +772,7 @@ def _limitation_summary_rows(
             item.state in {CollectionState.COLLECTED, CollectionState.CONFIGURED}
             and (item.completeness is None or item.completeness == 1)
             for item in items
-        ):
+        ) and not (domain == "Métricas de runtime" and has_runtime_metrics is False):
             continue
         states = Counter(
             CollectionState.PARTIAL
@@ -767,13 +788,20 @@ def _limitation_summary_rows(
         reason = counts
         if domain != _OPERATOR_CRDS and len(items) == 1 and items[0].limitation:
             reason = items[0].limitation
+        effect = "Consultar a qualidade e completude da coleta."
+        if domain == _OPERATOR_CRDS:
+            effect = "CRDs não coletados ou vazios podem ocultar estado de operadores e recursos de plataforma."
+        if domain == "Métricas de runtime" and has_runtime_metrics is False:
+            state = "Indisponível"
+            reason = "Nenhum container do namespace possui métricas válidas utilizáveis em PodMetrics."
+            effect = "CPU e memória reais não podem ser usadas para dimensionamento; a análise fica limitada a requests e limits declarados."
         unit = "item" if len(items) == 1 else "itens"
         counted_rows.append((
             (
                 f"{domain} ({len(items)} {unit})",
                 state,
                 reason,
-                "Consultar a qualidade e completude da coleta.",
+                effect,
             ),
             len(items),
         ))
@@ -880,18 +908,19 @@ def _hpa_summary(workload: Workload) -> str:
             hpa_parts.append(f"min={workload.hpa.min_replicas}")
         if workload.hpa.max_replicas is not None:
             hpa_parts.append(f"max={workload.hpa.max_replicas}")
-        if workload.hpa.metrics:
-            hpa_parts.append(f"métricas: {', '.join(workload.hpa.metrics)}")
         if workload.hpa.current_replicas is not None:
             hpa_parts.append(f"current={workload.hpa.current_replicas}")
         if workload.hpa.desired_replicas is not None:
             hpa_parts.append(f"desired={workload.hpa.desired_replicas}")
         if workload.hpa.conditions:
-            conditions = ", ".join(
-                f"{condition.condition_type}={condition.status}"
-                for condition in workload.hpa.conditions
-            )
-            hpa_parts.append(f"conditions: {conditions}")
+            short_conditions = []
+            for condition in workload.hpa.conditions[:2]:
+                short_conditions.append(
+                    f"{condition.condition_type}={condition.status}"
+                    .replace("True", "True")
+                    .replace("False", "False")
+                )
+            hpa_parts.append(" · ".join(short_conditions))
         elif (
             workload.hpa.current_replicas is None
             and workload.hpa.desired_replicas is None
@@ -900,12 +929,6 @@ def _hpa_summary(workload: Workload) -> str:
             and workload.hpa.observed_generation is None
         ):
             hpa_parts.append("status indisponível")
-        if workload.hpa.current_metrics:
-            hpa_parts.append(
-                f"current metrics: {', '.join(workload.hpa.current_metrics)}"
-            )
-        if workload.hpa.last_scale_time:
-            hpa_parts.append(f"lastScaleTime={workload.hpa.last_scale_time}")
         if workload.hpa.behavior is not None:
             hpa_parts.append("behavior configurado")
         parts.append("HPA: " + (", ".join(hpa_parts) if hpa_parts else workload.hpa.name))
@@ -918,16 +941,15 @@ def _hpa_summary(workload: Workload) -> str:
 def _pdb_summary(workload: Workload) -> str:
     if workload.pdb is None:
         return "—"
-    parts: list[str] = [workload.pdb.name]
+    parts: list[str] = []
     if workload.pdb.min_available is not None:
         parts.append(f"minAvailable={workload.pdb.min_available}")
     if workload.pdb.max_unavailable is not None:
         parts.append(f"maxUnavailable={workload.pdb.max_unavailable}")
     if workload.pdb.disruptions_allowed is not None:
-        parts.append(f"disruptionsAllowed={workload.pdb.disruptions_allowed}")
-    if workload.pdb.current_healthy is not None:
-        parts.append(f"currentHealthy={workload.pdb.current_healthy}")
-    return ", ".join(parts)
+        parts.append(f"({workload.pdb.disruptions_allowed} disrupções)")
+    summary = " · ".join(parts)
+    return f"PDB: {summary}" if summary else f"PDB: {workload.pdb.name}"
 
 
 def _update_strategy_summary(workload: Workload) -> str:
@@ -971,6 +993,8 @@ def _container_mem_request(workload: Workload) -> str:
 
 
 def _replicas_display(workload: Workload) -> str:
+    if workload.is_job_completed:
+        return "🟢 Concluído"
     desired = workload.replicas_desired
     ready = workload.replicas_ready
     if desired is None and ready is None:
@@ -1092,7 +1116,11 @@ def _architecture_legend() -> str:
     )
 
 
-def _architecture_inventory(diagram: FlowchartDataset) -> tuple[tuple[Path, ...], str]:
+def _architecture_inventory(
+    diagram: FlowchartDataset,
+    bundle: AssessmentBundle | None = None,
+    proposal=None,
+) -> tuple[tuple[Path, ...], str]:
     sources = {
         (ref.resource_kind, ref.resource_name): Path(ref.file_path)
         for node in diagram.nodes for ref in node.provenance if ref.file_path
@@ -1102,6 +1130,60 @@ def _architecture_inventory(diagram: FlowchartDataset) -> tuple[tuple[Path, ...]
         return sum(kind in kinds for kind, _ in sources)
 
     workload_count = sum(node.node_type == "workload" and bool(node.provenance) for node in diagram.nodes)
+    if bundle is not None and proposal is not None:
+        selected = {name for name in proposal.workload_names}
+        selected_workloads = tuple(wl for wl in bundle.context.workloads if wl.name in selected)
+        workload_count = len(selected_workloads)
+        pod_count = sum(len(wl.placements) for wl in selected_workloads)
+        pvc_names = {pvc.name for pvc in bundle.context.pvcs}
+        cm_names = {cm.name for cm in bundle.context.configmaps}
+        secret_names = {secret.name for secret in bundle.context.secrets}
+        storage_count = len({
+            volume.claim_name
+            for wl in selected_workloads
+            for volume in wl.volumes
+            if volume.claim_name and volume.claim_name in pvc_names
+        })
+        config_names = {
+            name
+            for wl in selected_workloads
+            for name in wl.referenced_configmaps
+            if name in cm_names
+        } | {
+            name
+            for wl in selected_workloads
+            for name in wl.referenced_secrets
+            if name in secret_names
+        }
+        for node in diagram.nodes:
+            if (
+                node.node_type == "config"
+                and "/" in node.label
+            ):
+                kind, name = node.label.split("/", 1)
+                if (
+                    (kind == "ConfigMap" and name in cm_names)
+                    or (kind == "Secret" and name in secret_names)
+                ):
+                    config_names.add(name)
+        config_count = len(config_names)
+        networking_count = len({
+            node.label
+            for node in diagram.nodes
+            if node.node_type in {"route", "service", "external_service"}
+        })
+        autoscaler_count = sum(
+            1
+            for wl in selected_workloads
+            for resource in (wl.hpa, wl.vpa, wl.pdb)
+            if resource is not None
+        )
+        return tuple(sorted(set(sources.values()))), (
+            f"Workloads: {workload_count} | Pods: {pod_count} | "
+            f"Networking: {networking_count} | "
+            f"Storage: {storage_count} | Config: {config_count} | "
+            f"Autoscalers/PDB: {autoscaler_count}"
+        )
     return tuple(sorted(set(sources.values()))), (
         f"Workloads: {workload_count} | Pods: {count('Pod')} | "
         f"Networking: {count('Route', 'Ingress', 'Service')} | "
@@ -1149,11 +1231,34 @@ def _proposed_namespaces_section(
     if not partition.groups:
         return ""
 
+    def _eligible_for_architecture(group) -> bool:
+        if len(group.workload_names) != 1:
+            return True
+        if group.residual_calls or group.outbound_to or group.inbound_from:
+            return True
+        workload = next(
+            (wl for wl in bundle.context.workloads if wl.name == group.workload_names[0]),
+            None,
+        )
+        if workload is None:
+            return False
+        if workload.volumes or workload.referenced_configmaps or workload.referenced_secrets:
+            return True
+        if workload.hpa is not None or workload.vpa is not None or workload.pdb is not None:
+            return True
+        return any(
+            route.target_service in {
+                svc.name for svc in bundle.context.services
+            }
+            for route in bundle.context.routes
+        )
+
     diagrams = {
         group.slug: build_proposed_namespace_architecture_diagram(
             bundle, group, locale, groups=partition.groups,
         )
-        for group in partition.groups if partition.should_split
+        for group in partition.groups
+        if partition.should_split and _eligible_for_architecture(group)
     }
     outbound = {
         slug: tuple(sorted({
@@ -1221,7 +1326,7 @@ def _proposed_namespaces_section(
 
     isolated = False
     for group in partition.groups:
-        diagram = diagrams[group.slug]
+        diagram = diagrams.get(group.slug)
         if diagram is None:
             continue
         if (
@@ -1249,7 +1354,7 @@ def _proposed_namespaces_section(
             lines.append("**Chamadas que passariam a ser entre namespaces:**")
             lines.extend(f"- {call}" for call in calls)
         lines.append("")
-        manifests, inventory = _architecture_inventory(diagram)
+        manifests, inventory = _architecture_inventory(diagram, bundle, group)
         result = (
             diagram_renderer.render_report_architecture(
                 manifests, diagram, locale, viz_id=f"{PROPOSED_NAMESPACE_VIZ_PREFIX}{group.slug}",
@@ -1717,8 +1822,12 @@ def _acceptance_criterion(finding: Finding) -> str:
 def _action_plan_table(
     findings: tuple[Finding, ...],
     section_ids: dict[str, str],
+    locale: str = "pt-BR",
 ) -> str:
-    actionable = [f for f in findings if f.recommendation]
+    actionable = [
+        f for f in findings
+        if f.severity in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM)
+    ]
     if not actionable:
         return "_Nenhuma ação recomendada com os dados atuais._\n"
 
@@ -1726,20 +1835,47 @@ def _action_plan_table(
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     actionable.sort(key=lambda f: (order.get(f.severity, 5), f.id))
 
-    rows: list[tuple[str, ...]] = []
-    seen: set[tuple[str, str]] = set()
+    def effort(finding: Finding) -> str:
+        rule = finding.rule_id or ""
+        category = finding.category
+        if rule.startswith(("CERT-", "RBAC-", "SCC-", "NETPOL-", "REPLICA-PDB-", "PROBE-", "EVENT-HPA")):
+            return "Médio"
+        if category in {"SECRET", "STORAGE", "OPER", "QOS", "MEM", "CPU", "RES"}:
+            return "Alto" if category in {"OPER", "STORAGE"} else "Médio"
+        return "Baixo"
+
+    grouped_actions: dict[tuple[str, str], list[Finding]] = {}
     for finding in actionable:
         criterion = _acceptance_criterion(finding)
         key = (finding.recommendation or "", criterion)
-        if key in seen:
-            continue
-        seen.add(key)
+        grouped_actions.setdefault(key, []).append(finding)
+
+    rows: list[tuple[str, ...]] = []
+    for (_, criterion), members in grouped_actions.items():
+        primary = min(members, key=lambda f: (order.get(f.severity, 5), f.id))
+        finding_ids = ", ".join(_finding_link(item.id, section_ids) for item in sorted(members, key=lambda f: f.id))
+        resources = sorted({
+            resource
+            for item in members
+            for resource in finding_resources(item, {})
+        })
+        resources_cell = ", ".join(resources) if resources else "—"
+        finding_cell = f"{finding_ids}; Recursos: {resources_cell}"
+        effort_values = {effort(item) for item in members}
+        effort_cell = "Alto" if "Alto" in effort_values else "Médio" if "Médio" in effort_values else "Baixo"
+        effort_labels = {
+            "pt-BR": {"Baixo": "Baixo", "Médio": "Médio", "Alto": "Alto"},
+            "en-US": {"Baixo": "Low", "Médio": "Medium", "Alto": "High"},
+            "es-ES": {"Baixo": "Bajo", "Médio": "Medio", "Alto": "Alto"},
+            "it-IT": {"Baixo": "Basso", "Médio": "Medio", "Alto": "Alto"},
+        }
+        effort_cell = effort_labels.get(locale, effort_labels["pt-BR"])[effort_cell]
         rows.append(
             (
-                _severity_priority(finding.severity),
-                finding.recommendation or "—",
-                _finding_link(finding.id, section_ids),
-                "—",
+                _severity_priority(primary.severity),
+                primary.recommendation or "—",
+                finding_cell,
+                effort_cell,
                 criterion,
             )
         )
@@ -1790,7 +1926,7 @@ def _prioritized_findings_section(
             source_id for item in group for source_id in source_registry.finding_ids(item)
         )) or "—"
         count = len(group)
-        analysis = grouped_finding_analysis(group)
+        analysis = grouped_finding_analysis_locale(group, locale)
         if primary.severity == Severity.INFO and not primary.id.startswith("ML-"):
             summary = " ".join(analysis.splitlines())
             if count > 1:
@@ -1805,7 +1941,14 @@ def _prioritized_findings_section(
             continue
         blocks.extend([f"### {primary.id}", ""])
         if count > 1:
-            blocks.extend([f"> **{count} ocorrências agrupadas:** {primary.id} … {group[-1].id}", ""])
+            ids_line = ", ".join(f"`{item.id}`" for item in group)
+            occurrences = (
+                "occurrences" if locale.startswith("en")
+                else "ocurrencias" if locale.startswith("es")
+                else "occorrenze" if locale.startswith("it")
+                else "ocorrências"
+            )
+            blocks.extend([f"> **{count} {occurrences} agrupadas:** {ids_line}", ""])
         blocks.extend([
             _md_table(
                 ("Categoria", "Severidade", "Confiança", "Estado da evidência", "Ocorrências"),
@@ -1902,10 +2045,17 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     ]
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     findings = sorted(report.findings, key=lambda finding: (order[finding.severity], finding.id))
-    for group in group_identical_res_findings(findings)[:5]:
+    seen_summaries: set[str] = set()
+    for group in group_identical_res_findings(findings):
         finding = group[0]
         token = semantic_label(finding.severity.value, locale).split(" ", 1)[0]
-        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {grouped_finding_analysis(group)}")
+        summary = grouped_finding_analysis_locale(group, locale)
+        if summary in seen_summaries:
+            continue
+        seen_summaries.add(summary)
+        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {summary}")
+        if len(seen_summaries) >= 5:
+            break
     if not findings:
         lines.append("_Nenhum finding nesta categoria._")
     return "\n".join(lines)
@@ -1965,9 +2115,9 @@ def _executive_narrative(
         workloads=counted(report.workloads_analyzed, "workload", "workloads"),
         nodes=counted(report.worknodes_considered, "nó worker", "nós worker"),
         findings=report.finding_count,
-        critical=len(by_sev[Severity.CRITICAL]),
-        high=len(by_sev[Severity.HIGH]),
-        medium=len(by_sev[Severity.MEDIUM]),
+        critical=f"{len(by_sev[Severity.CRITICAL])} {semantic_label('critical', locale).split(' ', 1)[-1]}",
+        high=f"{len(by_sev[Severity.HIGH])} {semantic_label('high', locale).split(' ', 1)[-1]}",
+        medium=f"{len(by_sev[Severity.MEDIUM])} {semantic_label('medium', locale).split(' ', 1)[-1]}",
     ))
 
     themes: list[str] = []
@@ -2003,10 +2153,15 @@ def _executive_narrative(
             f"request total ({wl_diag.memory_requests.display}) no snapshot coletado."
         )
 
-    probe_high = [f for f in report.findings if f.category == "PROBE" and f.severity == Severity.HIGH]
-    if probe_high:
+    readiness_missing = [
+        f for f in report.findings
+        if f.category == "PROBE"
+        and (f.rule_id or "").startswith("PROBE-READINESS-MISSING")
+    ]
+    if readiness_missing:
         themes.append(
-            f"1. **Probes ausentes**: {len(probe_high)} containers sem readinessProbe — "
+            f"1. **Probes ausentes**: {len(readiness_missing)} findings de containers sem readinessProbe "
+            "(critério: rule_id PROBE-READINESS-MISSING; total alinhado à Seção 14) — "
             "Services podem encaminhar tráfego a pods não prontos."
         )
 
@@ -2113,7 +2268,7 @@ def _derive_conclusion_priorities(findings: tuple[Finding, ...]) -> str:
         and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("Events Warning (HPA/volume/probes)")
+        topics.append("tratamento dos Events Warning correlacionados")
     if any(f.category == "CPU" for f in findings) and not any(
         f.category == "MEM" and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
@@ -2346,36 +2501,125 @@ def _routes_table(routes: tuple[RouteSpec, ...]) -> str:
 
 
 def _storage_table(ctx: AnalysisContext) -> str:
-    rows: list[tuple[str, ...]] = []
+    pvc_by_name = {pvc.name: pvc for pvc in ctx.pvcs}
     workloads_by_pvc: dict[str, set[str]] = {}
+    events_by_pvc: dict[str, list[EventSpec]] = {}
+    template_claim_prefixes: list[tuple[str, str]] = []
     for workload in ctx.workloads:
         for volume in workload.volumes:
-            if volume.claim_name:
+            if volume.volume_type == "persistentVolumeClaim" and volume.claim_name:
                 workloads_by_pvc.setdefault(volume.claim_name, set()).add(workload.name)
-    for pvc in ctx.pvcs:
+        for template_name in workload.volume_claim_templates:
+            template_claim_prefixes.append(
+                (f"{template_name}-{workload.name}", workload.name)
+            )
+            workloads_by_pvc.setdefault(
+                f"{template_name} (volumeClaimTemplate: {workload.name})", set()
+            ).add(workload.name)
+
+    for event in ctx.events:
+        if event.event_type != "Warning" or event.reason != "FailedMount":
+            continue
+        message = event.message or ""
+        names = set(re.findall(
+            r"persistentvolumeclaim\s+[\"']?([a-z0-9][a-z0-9.-]*)",
+            message,
+            flags=re.IGNORECASE,
+        ))
+        names.update(
+            re.findall(
+                r"\bpvc-[a-z0-9][a-z0-9-]*\b",
+                message,
+                flags=re.IGNORECASE,
+            )
+        )
+        if not names:
+            names.add(f"FailedMount event: {event.name}")
+        for name in names:
+            events_by_pvc.setdefault(name, []).append(event)
+
+    names = set(pvc_by_name) | set(workloads_by_pvc) | set(events_by_pvc)
+    rows: list[tuple[str, ...]] = []
+    for pvc_name in sorted(names):
+        pvc = pvc_by_name.get(pvc_name)
         request = (
             pvc.storage_request.raw
-            if pvc.storage_request is not None
+            if pvc is not None and pvc.storage_request is not None
             else "—"
         )
+        status = (
+            f"{pvc.volume_name or '—'} / {pvc.phase or '—'}"
+            if pvc is not None
+            else "Declarado; PVC não coletado"
+            if "(volumeClaimTemplate:" not in pvc_name
+            else "volumeClaimTemplate"
+        )
+        events = events_by_pvc.get(pvc_name, [])
+        if events:
+            status += f"; Warning FailedMount ({len(events)})"
+        workload_names = set(workloads_by_pvc.get(pvc_name, ()))
+        workload_names.update(
+            workload_name
+            for prefix, workload_name in template_claim_prefixes
+            if pvc_name.startswith(f"{prefix}-")
+        )
+        workload_names.update(
+            name
+            for event in events
+            if (name := ctx.event_workload_name(event))
+        )
+        if events:
+            workload_names.update(f"Event/{event.name}" for event in events)
+        request = f"`{request}`" if request != "—" else request
+        storage_class = pvc.storage_class if pvc is not None else None
+        access_modes = pvc.access_modes if pvc is not None else ()
         rows.append(
             (
-                f"`{pvc.name}`",
-                pvc.storage_class or "—",
-                ", ".join(pvc.access_modes) or "—",
-                f"`{request}`" if request != "—" else request,
-                f"{pvc.volume_name or '—'} / {pvc.phase or '—'}",
-                ", ".join(f"`{name}`" for name in sorted(workloads_by_pvc.get(pvc.name, ())))
-                or "—",
+                f"`{pvc_name}`",
+                storage_class or "—",
+                ", ".join(access_modes) or "—",
+                request,
+                status,
+                ", ".join(f"`{name}`" for name in sorted(workload_names)) or "—",
                 "Não coletado",
             )
         )
+
+    for quota in ctx.resource_quotas:
+        quota_key = next(
+            (
+                key
+                for source in (quota.hard, quota.declared_hard, quota.used)
+                for key in source
+                if key == "persistentvolumeclaims"
+                or key.endswith("/persistentvolumeclaims")
+            ),
+            None,
+        )
+        if quota_key is None:
+            continue
+        hard = quota.hard.get(quota_key, quota.declared_hard.get(quota_key, "—"))
+        used = quota.used.get(quota_key, "—")
+        rows.append(
+            (
+                f"`ResourceQuota/{quota.name}`",
+                "—",
+                "—",
+                f"`{used} / {hard}`",
+                "persistentvolumeclaims",
+                "—",
+                "Não coletado",
+            )
+        )
+
+    if not rows:
+        return "_Nenhum dado disponível._"
     return _md_table(
         (
             "PVC",
             "StorageClass",
             "Access mode",
-            "Request",
+            "Request / quota",
             "PV/status",
             "Workloads",
             "Uso/backup",
@@ -2475,8 +2719,6 @@ def _scheduling_table(workloads: tuple[Workload, ...]) -> str:
         rows.append(
             (
                 f"`{workload.name}`",
-                _selector_summary(workload),
-                _affinity_summary(workload),
                 ", ".join(tolerations) or "—",
                 "Configurado" if workload.topology_spread_constraints else "Ausente",
                 placement,
@@ -2485,8 +2727,6 @@ def _scheduling_table(workloads: tuple[Workload, ...]) -> str:
     return _md_table(
         (
             "Workload",
-            "Selector/affinity",
-            "Afinidade",
             "Taints/tolerations",
             "Topology spread",
             "Nós observados",
@@ -2499,22 +2739,18 @@ def _availability_table(workloads: tuple[Workload, ...]) -> str:
     rows = [
         (
             f"`{workload.name}`",
-            _replicas_display(workload),
             _hpa_summary(workload),
             _pdb_summary(workload),
             _update_strategy_summary(workload),
-            _probe_summary(workload),
         )
         for workload in workloads
     ]
     return _md_table(
         (
             "Workload",
-            "Desejadas/prontas",
-            "HPA/VPA",
+            "HPA",
             "PDB",
             "Estratégia/rollout",
-            "Probes",
         ),
         rows,
     )
@@ -2737,6 +2973,46 @@ def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
         ),
         rows,
     )
+
+
+def _pod_inventory_log_reconciliation(ctx: AnalysisContext) -> str:
+    placements = {
+        placement.pod_name
+        for workload in ctx.workloads
+        for placement in workload.placements
+    }
+    logged = {log.pod_name for log in ctx.pod_logs}
+    placement_only = sorted(placements - logged)
+    log_only = sorted(logged - placements)
+    completed_jobs = sorted({
+        placement.pod_name
+        for workload in ctx.workloads
+        if workload.is_job_completed
+        for placement in workload.placements
+    })
+    parts = [
+        f"Reconciliação de Pods: **{len(placements)}** no inventário da Seção 3 e "
+        f"**{len(logged)}** distintos na tabela de logs da Seção 11."
+    ]
+    if placement_only:
+        parts.append(
+            "Pods sem entrada de log (avulsos/órfãos ou sem coleta): "
+            + ", ".join(f"`{name}`" for name in placement_only)
+            + "."
+        )
+    if log_only:
+        parts.append(
+            "Pods presentes apenas nos logs: "
+            + ", ".join(f"`{name}`" for name in log_only)
+            + "."
+        )
+    if completed_jobs:
+        parts.append(
+            "Pods de Jobs concluídos: "
+            + ", ".join(f"`{name}`" for name in completed_jobs)
+            + "."
+        )
+    return " ".join(parts)
 
 
 def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
@@ -3073,7 +3349,10 @@ class MarkdownReportGenerator:
             locale=self._locale,
             include_sources=False,
         )
-        limitation_rows = _limitation_summary_rows(report.collection_metadata)
+        limitation_rows = _limitation_summary_rows(
+            report.collection_metadata,
+            has_runtime_metrics=ctx.has_runtime_metrics,
+        )
 
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
@@ -3156,6 +3435,8 @@ class MarkdownReportGenerator:
                 overview_rows,
             ),
             "",
+            _pod_inventory_log_reconciliation(ctx),
+            "",
             "![Matriz de maturidade dos workloads][fig-workload-scorecard]",
             "",
             render_section_visualizations(visualizations.by_section("namespace_overview")),
@@ -3200,6 +3481,8 @@ class MarkdownReportGenerator:
                     "a configuração é 100% QoS BestEffort e o gráfico de sizing foi omitido."
                 )
             ),
+            "",
+            "### Saturação de ResourceQuota",
             "",
             (
                 "![Saturação da ResourceQuota][fig-quota-saturation]"
@@ -3346,7 +3629,7 @@ class MarkdownReportGenerator:
             "",
             "## 15. Plano de ação",
             "",
-            _action_plan_table(report.findings, section_ids),
+            _action_plan_table(report.findings, section_ids, self._locale),
             "",
             "---",
             "",

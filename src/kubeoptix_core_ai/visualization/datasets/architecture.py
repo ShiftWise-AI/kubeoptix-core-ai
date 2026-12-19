@@ -213,7 +213,7 @@ def build_report_architecture_diagram(
 
     service_names = set(backends)
     for workload in workloads:
-        for service_name, field, _ in extract_service_calls(workload, service_names):
+        for service_name, field, _ in extract_service_calls(workload, service_names, ctx.configmaps):
             service_id = f"service:{service_name}"
             targets = [service_id] if service_id in nodes else []
             if proposal:
@@ -519,7 +519,7 @@ def build_namespace_architecture_diagram(
 
     for wl in focus:
         # Pod → Service interno (variáveis de ambiente)
-        for service_name, field_path, env_name in extract_service_calls(wl, service_names):
+        for service_name, field_path, env_name in extract_service_calls(wl, service_names, bundle.context.configmaps):
             svc = service_map[service_name]
             detail = f"env {env_name}" if env_name else "env"
             outside = is_subset and service_name not in in_group_services

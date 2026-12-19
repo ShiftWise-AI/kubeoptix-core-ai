@@ -288,6 +288,13 @@ def parse_workload_controller(
     ) = _replica_status_fields(kind, spec, status)
 
     volumes = parse_volumes(template_spec, source, template_base)
+    volume_claim_templates = tuple(
+        str(template["metadata"]["name"])
+        for template in spec.get("volumeClaimTemplates") or ()
+        if isinstance(template, dict)
+        and isinstance(template.get("metadata"), dict)
+        and template["metadata"].get("name")
+    )
     volume_mounts = parse_volume_mounts(containers_data, source, template_base)
     referenced_configmaps, referenced_secrets, image_pull_secrets = extract_resource_refs(
         template_spec, containers_data
@@ -336,6 +343,7 @@ def parse_workload_controller(
         tolerations=tolerations if isinstance(tolerations, list) else None,
         topology_spread_constraints=topology if isinstance(topology, list) else None,
         volumes=volumes,
+        volume_claim_templates=volume_claim_templates,
         volume_mounts=volume_mounts,
         referenced_configmaps=referenced_configmaps,
         referenced_secrets=referenced_secrets,

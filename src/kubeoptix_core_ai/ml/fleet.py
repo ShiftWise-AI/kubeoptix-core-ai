@@ -234,7 +234,9 @@ def analyze_fleet(
                     analysis=(
                         f"O workload `{workload}` tem `{feature}` "
                         f"({_format_feature_value(feature, value)}) {side} "
-                        f"(P50={_format_feature_value(feature, ref)})."
+                        f"(P10={_format_feature_value(feature, p10)}, "
+                        f"P50={_format_feature_value(feature, p50)}; "
+                        f"referência do limiar={_format_feature_value(feature, ref)})."
                     ),
                     impact=(
                         "Perfil diferente da mediana corporativa; pode ser intencional "

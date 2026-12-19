@@ -943,6 +943,22 @@ def format_locale_datetime(value: datetime, locale: str) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
+def pluralize(locale: str, count: int, singular: str, plural: str | None = None) -> str:
+    """Return a localized noun for a count without parenthesized plural forms."""
+    locale = validate_locale(locale)
+    if count == 1:
+        return singular
+    if plural:
+        return plural
+    forms = {
+        "pt-BR": {"nó": "nós", "workload": "workloads", "finding": "findings", "container": "containers", "pod": "pods"},
+        "en-US": {"node": "nodes", "workload": "workloads", "finding": "findings", "container": "containers", "pod": "pods"},
+        "es-ES": {"nodo": "nodos", "nó": "nodos", "workload": "workloads", "finding": "hallazgos", "container": "contenedores", "pod": "pods"},
+        "it-IT": {"nodo": "nodi", "nó": "nodi", "workload": "workload", "finding": "risultati", "container": "container", "pod": "pod"},
+    }
+    return forms[locale].get(singular, f"{singular}s")
+
+
 def semantic_label(semantic: str, locale: str) -> str:
     key = semantic.lower()
     aliases = {
@@ -1055,4 +1071,125 @@ def translate_report(content: str, locale: str) -> str:
         })
     for source, target in sorted(translations.items(), key=lambda item: len(item[0]), reverse=True):
         content = _replace_catalog_entry(content, source, target)
+
+    enum_labels = {
+        "pt-BR": {
+            "matched": "correspondente", "unmatched": "sem correspondência",
+            "routes_to": "encaminha para", "publishes_endpoints": "publica endpoints",
+            "selects": "seleciona", "Admitted": "Admitida",
+            "Unknown": "Desconhecido", "AtLatestKnown": "Na versão mais recente conhecida",
+            "UpgradeAvailable": "Atualização disponível", "Succeeded": "Concluído",
+            "Copied": "Copiado",
+        },
+        "en-US": {
+            "matched": "matched", "unmatched": "unmatched",
+            "routes_to": "routes to", "publishes_endpoints": "publishes endpoints",
+            "selects": "selects", "Admitted": "Admitted",
+            "Unknown": "Unknown", "AtLatestKnown": "At latest known",
+            "UpgradeAvailable": "Upgrade available", "Succeeded": "Succeeded",
+            "Copied": "Copied",
+        },
+        "es-ES": {
+            "matched": "correspondiente", "unmatched": "sin correspondencia",
+            "routes_to": "redirige a", "publishes_endpoints": "publica endpoints",
+            "selects": "selecciona", "Admitted": "Admitida",
+            "Unknown": "Desconocido", "AtLatestKnown": "En la última versión conocida",
+            "UpgradeAvailable": "Actualización disponible", "Succeeded": "Correcto",
+            "Copied": "Copiado",
+        },
+        "it-IT": {
+            "matched": "corrispondente", "unmatched": "senza corrispondenza",
+            "routes_to": "indirizza a", "publishes_endpoints": "pubblica endpoint",
+            "selects": "seleziona", "Admitted": "Amessa",
+            "Unknown": "Sconosciuto", "AtLatestKnown": "Alla versione più recente nota",
+            "UpgradeAvailable": "Aggiornamento disponibile", "Succeeded": "Completato",
+            "Copied": "Copiato",
+        },
+    }[locale]
+    protected = tuple(re.finditer(r"```[\s\S]*?```|`[^`\n]*`", content))
+
+    def replace_enum(match: re.Match[str]) -> str:
+        for span in protected:
+            if span.start() > match.start():
+                break
+            if span.start() <= match.start() and match.end() <= span.end():
+                return match.group()
+        return enum_labels.get(match.group(), match.group())
+
+    enum_pattern = re.compile(
+        r"\b(?:matched|unmatched|routes_to|publishes_endpoints|selects|Admitted|"
+        r"Unknown|AtLatestKnown|UpgradeAvailable|Succeeded|Copied)\b"
+    )
+    content = enum_pattern.sub(replace_enum, content)
+
+    residual_labels = {
+        "pt-BR": {
+            "WorkNodes": "Nós Worker", "WorkNodes considerados": "Nós Worker considerados",
+            "Worknodes": "Worknodes", "Relação": "Relação", "Estado": "Estado",
+            "Saturação de ResourceQuota": "Saturação de ResourceQuota",
+            "incomplete": "incompleto",
+        },
+        "en-US": {
+            "WorkNodes": "Worker Nodes", "WorkNodes considerados": "Worker Nodes considered",
+            "Worknodes": "Worker nodes", "Relação": "Relation", "Estado": "State",
+            "Saturação de ResourceQuota": "ResourceQuota Saturation",
+            "incomplete": "incomplete",
+        },
+        "es-ES": {
+            "WorkNodes": "Nodos Worker", "WorkNodes considerados": "Nodos Worker considerados",
+            "Worknodes": "Nodos worker", "Relação": "Relación", "Estado": "Estado",
+            "Saturação de ResourceQuota": "Saturación de ResourceQuota",
+            "incomplete": "incompleto",
+        },
+        "it-IT": {
+            "WorkNodes": "Nodi Worker", "WorkNodes considerados": "Nodi Worker considerati",
+            "Worknodes": "Nodi worker", "Relação": "Relazione", "Estado": "Stato",
+            "Saturação de ResourceQuota": "Saturazione della ResourceQuota",
+            "incomplete": "incompleto",
+        },
+    }[locale]
+    for source, target in residual_labels.items():
+        content = content.replace(source, target)
+
+    for severity, localized in (
+        ("CRITICAL", enum_labels.get("CRITICAL")),
+        ("HIGH", enum_labels.get("HIGH")),
+        ("MEDIUM", enum_labels.get("MEDIUM")),
+    ):
+        if localized:
+            content = re.sub(rf"\b(\d+)\s+{severity}\b", rf"\1 {localized}", content)
+    if locale == "pt-BR":
+        content = re.sub(r"\b(\d+)\s+CRITICAL\b", r"\1 CRÍTICO", content)
+        content = re.sub(r"\b(\d+)\s+HIGH\b", r"\1 ALTO", content)
+        content = re.sub(r"\b(\d+)\s+MEDIUM\b", r"\1 MÉDIO", content)
+    elif locale == "es-ES":
+        content = re.sub(r"\b(\d+)\s+CRITICAL\b", r"\1 CRÍTICO", content)
+        content = re.sub(r"\b(\d+)\s+HIGH\b", r"\1 ALTO", content)
+        content = re.sub(r"\b(\d+)\s+MEDIUM\b", r"\1 MEDIO", content)
+    elif locale == "it-IT":
+        content = re.sub(r"\b(\d+)\s+CRITICAL\b", r"\1 CRITICO", content)
+        content = re.sub(r"\b(\d+)\s+HIGH\b", r"\1 ALTO", content)
+        content = re.sub(r"\b(\d+)\s+MEDIUM\b", r"\1 MEDIO", content)
+
+    if locale == "pt-BR":
+        content = re.sub(r"\bworkload\(s\)", "workload", content)
+        content = re.sub(r"\bfinding\(s\)", "finding", content)
+        content = re.sub(r"\bcontainer\(s\)", "container", content)
+        content = re.sub(r"\bnó\(s\)", "nó", content)
+        content = re.sub(r"\bNamespace\(s\)", "Namespace", content)
+        content = re.sub(r"\b([^\s`]+)\(s\)", r"\1", content)
+        content = re.sub(r"\b([^\s`]+)\(is\)", r"\1", content)
+        content = re.sub(r"\b1 workloads\b", "1 workload", content)
+        content = re.sub(r"\b1 containers\b", "1 container", content)
+        content = re.sub(r"\b1 findings\b", "1 finding", content)
+        content = re.sub(r"\b1 nós\b", "1 nó", content)
+    elif locale == "en-US":
+        content = re.sub(r"\b([^\s`]+)\(s\)", r"\1", content)
+        content = re.sub(r"\b(\w+)\(es\)", r"\1", content)
+    elif locale == "es-ES":
+        content = re.sub(r"\b([^\s`]+)\(s\)", r"\1", content)
+        content = re.sub(r"\b([^\s`]+)\(es\)", r"\1", content)
+    elif locale == "it-IT":
+        content = re.sub(r"\b([^\s`]+)\(s\)", r"\1", content)
+
     return content

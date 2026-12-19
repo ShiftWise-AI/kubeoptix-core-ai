@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import re
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
@@ -16,6 +17,11 @@ _COMPLETE_STATES = {
     CollectionState.EMPTY,
     CollectionState.NOT_FOUND,
 }
+_PLATFORM_MANAGED_SECRET_RE = re.compile(r"-(?:dockercfg|token)-[^/]+$", re.IGNORECASE)
+
+
+def _is_platform_managed_secret(name: str) -> bool:
+    return bool(_PLATFORM_MANAGED_SECRET_RE.search(name))
 
 
 def _field_evidence(field_refs: tuple[FieldRef, ...]) -> tuple[EvidenceItem, ...]:
@@ -48,7 +54,26 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             if reference.resource_kind == "Secret":
                 references[reference.name].append((workload.name, reference.usage))
 
+    platform_secret_refs: dict[str, set[str]] = defaultdict(set)
+    for service_account in ctx.service_accounts:
+        for secret_name in service_account.image_pull_secret_names:
+            if _is_platform_managed_secret(secret_name):
+                platform_secret_refs[secret_name].add(
+                    f"ServiceAccount/{service_account.name}"
+                )
+    for edge in ctx.dependencies:
+        if (
+            edge.target_kind == "Secret"
+            and edge.relation == "imagePullSecrets"
+            and _is_platform_managed_secret(edge.target_name)
+        ):
+            platform_secret_refs[edge.target_name].add(
+                f"{edge.source_kind}/{edge.source_name}"
+            )
+
     for secret in ctx.secrets:
+        if secret.name in platform_secret_refs:
+            continue
         uses = sorted(set(references.get(secret.name, ())))
         usage_summary = (
             ", ".join(f"{workload}:{usage}" for workload, usage in uses)
@@ -90,11 +115,19 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         )
 
     known_secrets = {secret.name for secret in ctx.secrets}
+    known_secrets.update(
+        certificate.secret_name
+        for certificate in ctx.certificates
+        if certificate.namespace in {"", ctx.namespace}
+        and certificate.source.resource_kind == "Secret"
+    )
     for service_account in ctx.service_accounts:
         for relation, names in (
             ("imagePullSecrets", service_account.image_pull_secret_names),
         ):
             for secret_name in names:
+                if _is_platform_managed_secret(secret_name):
+                    continue
                 missing = bool(ctx.secrets) and secret_name not in known_secrets
                 builder.add(
                     category="SECRET",
@@ -124,6 +157,31 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     ),
                     sources=(service_account.source,),
                 )
+
+    for secret_name, references in sorted(platform_secret_refs.items()):
+        builder.add(
+            category="SECRET",
+            severity=Severity.INFO,
+            confidence=Confidence.HIGH,
+            namespace=ctx.namespace,
+            evidence=(
+                EvidenceItem(
+                    description="Secret de plataforma gerenciado automaticamente",
+                    value=(
+                        f"Secret={secret_name}, referências="
+                        f"{','.join(sorted(references))}"
+                    ),
+                ),
+            ),
+            analysis=(
+                f"Secret automático de registry/token `{secret_name}` referenciado "
+                f"por {len(references)} origem(ns) do OpenShift."
+            ),
+            limitation=(
+                "Referências automáticas gerenciadas pela plataforma são registradas "
+                "informativamente, sem alerta de falha de correlação."
+            ),
+        )
 
     for external in ctx.external_secrets:
         if external.ready is False:
@@ -188,6 +246,10 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         if (
             edge.target_kind != "Secret"
             or edge.status is DependencyStatus.MATCHED
+            or (
+                edge.relation == "imagePullSecrets"
+                and _is_platform_managed_secret(edge.target_name)
+            )
         ):
             continue
         builder.add(

@@ -185,6 +185,66 @@ def test_ml_engine_skipped_for_single_workload() -> None:
     assert any("Menos de 2 workloads" in lim for lim in limits)
 
 
+def test_clustering_reports_eligible_and_namespace_workload_counts() -> None:
+    best_effort = Workload(
+        namespace="ns-test",
+        name="best-effort",
+        app_group="best-effort",
+        kind="Deployment",
+        qos_class="BestEffort",
+        containers=(ContainerSpec(name="app", source=_SRC),),
+        source=_SRC,
+    )
+    job = _workload("batch-job").model_copy(update={"kind": "Job"})
+    workloads = (
+        _workload("a", cpu_req=100),
+        _workload("b", cpu_req=200),
+        _workload("c", cpu_req=300),
+        _workload("d", cpu_req=400),
+        best_effort,
+        job,
+    )
+
+    findings, _ = MLEngine(MLConfig(random_seed=42)).analyze(
+        AnalysisContext(bundle=_bundle(*workloads), nodes=())
+    )
+
+    clustering = next(finding for finding in findings if finding.category == "MLCLUST")
+    assert (
+        "agrupou 4 workload(s) com perfil numérico elegível de 6 workloads do namespace"
+        in clustering.analysis
+    )
+    assert "1 Job/CronJob" in clustering.analysis
+    assert "1 workload(s) sem requests/limits numéricos" in clustering.analysis
+
+
+def test_clustering_omits_all_best_effort_without_numeric_resources() -> None:
+    workloads = tuple(
+        Workload(
+            namespace="cert-manager",
+            name=f"controller-{index}",
+            app_group="cert-manager",
+            kind="Deployment",
+            qos_class="BestEffort",
+            containers=(ContainerSpec(name="app", source=_SRC),),
+            source=_SRC,
+        )
+        for index in range(4)
+    )
+
+    findings, _ = MLEngine().analyze(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="cert-manager",
+                workloads=workloads,
+            ),
+            nodes=(),
+        )
+    )
+
+    assert not any(finding.category == "MLCLUST" for finding in findings)
+
+
 def test_outlier_workload_has_stat_or_anom_finding() -> None:
     workloads = (
         _workload("normal-1", cpu_req=200),
@@ -219,7 +279,7 @@ def test_fleet_baseline_emits_mlfleet_for_outlier() -> None:
     fleet: list[Workload] = []
     for ns in ("fleet-a", "fleet-b"):
         for i in range(6):
-            wl = _workload(f"{ns}-w{i}", cpu_req=200, mem_req=256)
+            wl = _workload(f"{ns}-w{i}", cpu_req=100 + i * 20, mem_req=256)
             fleet.append(wl.model_copy(update={"namespace": ns, "name": f"{ns}-w{i}"}))
     baseline = build_fleet_baseline(tuple(fleet))
     assert baseline is not None
@@ -232,3 +292,6 @@ def test_fleet_baseline_emits_mlfleet_for_outlier() -> None:
     findings, limits = MLEngine(MLConfig(random_seed=42)).analyze(ctx, fleet=baseline)
     assert any("Baseline de frota" in lim for lim in limits)
     assert any(f.category in ("MLFLEET", "MLANOM") for f in findings)
+    fleet_finding = next(f for f in findings if f.category == "MLFLEET")
+    assert "P10=102m, P50=150m" in fleet_finding.analysis
+    assert any("ambiente=unspecified" in item.value for item in fleet_finding.evidence)

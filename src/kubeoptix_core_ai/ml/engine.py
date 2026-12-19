@@ -7,7 +7,13 @@ from kubeoptix_core_ai.ml.anomalies import analyze_anomalies
 from kubeoptix_core_ai.ml.clustering import analyze_clustering
 from kubeoptix_core_ai.ml.comparison import analyze_comparison
 from kubeoptix_core_ai.ml.config import MLConfig
-from kubeoptix_core_ai.ml.features import build_feature_matrix, split_by_role
+from kubeoptix_core_ai.ml.features import (
+    FeatureMatrix,
+    build_feature_matrix,
+    has_numeric_resource_profile,
+    is_clustering_eligible,
+    split_by_role,
+)
 from kubeoptix_core_ai.ml.findings_builder import MLFindingBuilder
 from kubeoptix_core_ai.ml.fleet import (
     FleetBaseline,
@@ -99,6 +105,19 @@ class MLEngine:
                 return builder.findings, tuple(limitations)
         elif features is not None:
             role_groups = split_by_role(features)
+            eligible_names = {
+                workload.name
+                for workload in workloads
+                if is_clustering_eligible(workload)
+            }
+            excluded_batch = sum(
+                workload.kind in {"Job", "CronJob"} for workload in workloads
+            )
+            excluded_without_profile = sum(
+                workload.kind not in {"Job", "CronJob"}
+                and not has_numeric_resource_profile(workload)
+                for workload in workloads
+            )
             for role_features in role_groups:
                 role = role_features.role_at(0)
                 analyze_statistics(
@@ -113,9 +132,32 @@ class MLEngine:
                     analyze_anomalies(
                         role_features, ctx.namespace, self._config, builder
                     )
-                analyze_clustering(
-                    role_features, ctx.namespace, self._config, builder
-                )
+                cluster_indices = [
+                    index
+                    for index, name in enumerate(role_features.workload_names)
+                    if name in eligible_names
+                ]
+                if cluster_indices:
+                    cluster_features = FeatureMatrix(
+                        workload_names=tuple(
+                            role_features.workload_names[index]
+                            for index in cluster_indices
+                        ),
+                        matrix=role_features.matrix[cluster_indices],
+                        feature_names=role_features.feature_names,
+                        workload_roles=tuple(
+                            role_features.role_at(index) for index in cluster_indices
+                        ),
+                    )
+                    analyze_clustering(
+                        cluster_features,
+                        ctx.namespace,
+                        self._config,
+                        builder,
+                        total_workloads=len(workloads),
+                        excluded_batch=excluded_batch,
+                        excluded_without_profile=excluded_without_profile,
+                    )
                 analyze_similarity(
                     role_features, ctx.namespace, self._config, builder
                 )

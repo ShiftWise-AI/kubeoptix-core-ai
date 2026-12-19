@@ -48,6 +48,18 @@ def test_locale_formatting_and_semantic_labels(
     assert i18n.semantic_label("missing", locale).startswith("⚪ ")
 
 
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en-US", "environment=unspecified"),
+        ("es-ES", "ambiente=no especificado"),
+        ("it-IT", "ambiente=non specificato"),
+    ],
+)
+def test_unspecified_fleet_environment_is_localized(locale: str, expected: str) -> None:
+    assert i18n.translate_report("ambiente=unspecified", locale) == expected
+
+
 def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
     with pytest.raises(ValueError):
         i18n.format_locale_datetime(datetime(2026, 1, 1), "en-US")

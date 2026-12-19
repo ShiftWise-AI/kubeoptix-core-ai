@@ -204,6 +204,7 @@ class Workload(BaseModel):
     placements: tuple[PodPlacement, ...] = ()
     metrics: tuple[PodMetricsSnapshot, ...] = ()
     volumes: tuple[VolumeSpec, ...] = ()
+    volume_claim_templates: tuple[str, ...] = ()
     volume_mounts: tuple[VolumeMountSpec, ...] = ()
     referenced_configmaps: tuple[str, ...] = ()
     referenced_secrets: tuple[str, ...] = ()
@@ -220,6 +221,19 @@ class Workload(BaseModel):
     owner_chain: tuple[OwnerReference, ...] = ()
     provenance: tuple[DataSourceRef, ...] = ()
     source: DataSourceRef
+
+    @property
+    def is_job_completed(self) -> bool:
+        if self.kind != "Job":
+            return False
+        if self.job_completed:
+            return True
+        desired = self.replicas_desired or 1
+        return (
+            not self.replicas_current
+            and len(self.placements) >= desired
+            and all(placement.phase == "Succeeded" for placement in self.placements)
+        )
 
 
 class NamespaceWorkloadBundle(BaseModel):

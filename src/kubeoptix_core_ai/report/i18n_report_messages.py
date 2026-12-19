@@ -1267,12 +1267,29 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Nessun cluster (campione insufficiente)",
     ),
     "Jobs/CronJobs (fora do K-Means)": ("Jobs/CronJobs (outside K-Means)", "Jobs/CronJobs (fuera de K-Means)", "Jobs/CronJobs (esclusi dal K-Means)"),
+    "Sem requests/limits numéricos (fora do K-Means)": (
+        "No numeric requests/limits (outside K-Means)",
+        "Sin requests/limits numéricos (fuera de K-Means)",
+        "Senza requests/limits numerici (fuori dal K-Means)",
+    ),
     "Jobs/CronJobs excluídos das features numéricas do K-Means: {count}.": (
         "Jobs/CronJobs excluded from K-Means numeric features: {count}.",
         "Jobs/CronJobs excluidos de las features numéricas de K-Means: {count}.",
         "Jobs/CronJobs esclusi dalle feature numeriche del K-Means: {count}.",
     ),
+    "Workloads sem requests/limits numéricos excluídos do K-Means: {count}.": (
+        "Workloads without numeric requests/limits excluded from K-Means: {count}.",
+        "Workloads sin requests/limits numéricos excluidos de K-Means: {count}.",
+        "Workload senza requests/limits numerici esclusi dal K-Means: {count}.",
+    ),
+    "ambiente=unspecified": (
+        "environment=unspecified",
+        "ambiente=no especificado",
+        "ambiente=non specificato",
+    ),
     "Workload avaliado": ("Assessed workload", "Workload evaluado", "Workload valutato"),
+    "Concluído": ("Completed", "Completado", "Completato"),
+    "🟢 Concluído": ("🟢 Completed", "🟢 Completado", "🟢 Completato"),
     "Grupos K-Means e sinais estatísticos; hipóteses para investigação, não defeitos confirmados.": (
         "K-Means groups and statistical signals; hypotheses for investigation, not confirmed defects.",
         "Grupos K-Means y señales estadísticas; hipótesis para investigar, no defectos confirmados.",
