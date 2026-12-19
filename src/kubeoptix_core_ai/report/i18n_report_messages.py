@@ -1,6 +1,41 @@
 """Additional report prose, indexed by source text and supported locale."""
 
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Distribuição de findings por categoria e severidade": (
+        "Findings distribution by category and severity",
+        "Distribución de hallazgos por categoría y severidad",
+        "Distribuzione dei finding per categoria e severità",
+    ),
+    "Matriz de maturidade dos workloads": (
+        "Workload maturity scorecard",
+        "Matriz de madurez de los workloads",
+        "Matrice di maturità dei workload",
+    ),
+    "Sizing por workload": (
+        "Sizing by workload",
+        "Dimensionamiento por workload",
+        "Dimensionamento per workload",
+    ),
+    "Saturação da ResourceQuota": (
+        "ResourceQuota saturation",
+        "Saturación de ResourceQuota",
+        "Saturazione della ResourceQuota",
+    ),
+    "Superfície de exposição e isolamento de rede": (
+        "Network exposure and isolation surface",
+        "Superficie de exposición y aislamiento de red",
+        "Superficie di esposizione e isolamento di rete",
+    ),
+    "Cadeia causal de eventos": (
+        "Event causal chain",
+        "Cadena causal de eventos",
+        "Catena causale degli eventi",
+    ),
+    "Insights estatísticos e ML": (
+        "Statistical and ML insights",
+        "Insights estadísticos y de ML",
+        "Insight statistici e ML",
+    ),
     "Escopo, coleta e qualidade dos dados": (
         "Scope, collection and data quality",
         "Alcance, recopilación y calidad de los datos",

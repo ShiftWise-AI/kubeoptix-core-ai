@@ -33,6 +33,31 @@ def test_safe_asset_filename() -> None:
     assert safe_asset_filename("ext_comm/route-a") == "ext_comm_route-a.png"
 
 
+@pytest.mark.parametrize(
+    ("method_name", "filename"),
+    (
+        ("render_findings_pareto", "findings_pareto.png"),
+        ("render_workload_scorecard", "workload_scorecard.png"),
+        ("render_workload_sizing", "workload_sizing.png"),
+        ("render_quota_saturation", "quota_saturation.png"),
+        ("render_network_exposure", "network_exposure.png"),
+        ("render_event_chain", "event_chain.png"),
+        ("render_ml_insights", "ml_insights.png"),
+    ),
+)
+def test_issue106_png_renderers(
+    tmp_path: Path, method_name: str, filename: str,
+) -> None:
+    renderer = PngRenderer(tmp_path)
+    rel = getattr(renderer, method_name)("pt-BR")
+    assert rel == filename
+    png = tmp_path / filename
+    assert png.is_file()
+    with Image.open(png) as image:
+        assert image.width >= 1280
+        assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
+
+
 def test_render_numeric_png(tmp_path: Path) -> None:
     dataset = ChartDataset(
         title="CPU request",

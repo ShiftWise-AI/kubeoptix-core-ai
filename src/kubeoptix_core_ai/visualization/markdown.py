@@ -80,6 +80,13 @@ def embed_markdown_images(content: str, *, markdown_dir: Path | None) -> str:
         "namespace_architecture": "fig-arch",
         "ns_requests_allocatable": "fig-capacity",
         "qos_distribution": "fig-qos",
+        "findings_pareto": "fig-findings-pareto",
+        "workload_scorecard": "fig-workload-scorecard",
+        "workload_sizing": "fig-workload-sizing",
+        "quota_saturation": "fig-quota-saturation",
+        "network_exposure": "fig-network-exposure",
+        "event_chain": "fig-event-chain",
+        "ml_insights": "fig-ml-insights",
     }
 
     def replace(ref: str, alt: str) -> str | None:
@@ -112,8 +119,28 @@ def embed_markdown_images(content: str, *, markdown_dir: Path | None) -> str:
         alt = alt_match.group(1) if alt_match else ""
         return replace(match.group(2).strip(), alt) or match.group(0)
 
+    def replace_reference(match: re.Match[str]) -> str:
+        alt, figure_id = match.group(1), match.group(2)
+        if markdown_dir is None:
+            return match.group(0)
+        stem = figure_id.removeprefix("fig-").replace("-", "_")
+        candidates = list(markdown_dir.rglob(f"{stem}.png"))
+        if not candidates:
+            candidates = list(markdown_dir.rglob(f"{stem.replace('_', '-')}.png"))
+        if not candidates:
+            return match.group(0)
+        return replace(candidates[0].resolve().as_uri(), alt) if candidates[0].resolve().as_uri().startswith("http") else replace(
+            "./" + str(candidates[0].relative_to(markdown_dir)),
+            alt,
+        )
+
     parts = re.split(r"(```[^\n]*\n[\s\S]*?```|`[^`\n]*`)", content)
     for index in range(0, len(parts), 2):
+        parts[index] = re.sub(
+            r"!\[([^\]]*)\]\[([A-Za-z0-9][A-Za-z0-9._-]*)\]",
+            replace_reference,
+            parts[index],
+        )
         parts[index] = _HTML_IMG_RE.sub(replace_html, _MD_IMAGE_RE.sub(replace_md, parts[index]))
     return collector.append_to("".join(parts))
 
