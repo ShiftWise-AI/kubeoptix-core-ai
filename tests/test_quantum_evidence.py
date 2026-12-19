@@ -106,7 +106,7 @@ def test_snapshot_excludes_known_platform_configmaps_only(tmp_path: Path) -> Non
     assert len(findings) == 3
     assert {finding.sources[0].resource_kind for finding in findings} == {"ConfigMap", "Secret"}
     report = MarkdownReportGenerator("en-US").generate(bundle)
-    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = report.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "**Certificates identified:** 3" in section
     assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
     assert "configmaps/app-openshift-service-ca.crt/ca.crt#1" in section
@@ -118,7 +118,7 @@ def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: P
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))
     bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     report = MarkdownReportGenerator(locale).generate(bundle)
-    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = report.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "secrets/web/tls.crt#1" in section
     assert "id-ecPublicKey" in section and "ecdsa-with-SHA256" in section
     assert {
@@ -377,7 +377,7 @@ def test_uncollected_certificates_are_not_replaced_by_old_files(tmp_path: Path) 
     assert not bundle.certificates
     assessment = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     report = MarkdownReportGenerator("pt-BR").generate(assessment)
-    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = report.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "**Estado da coleta de certificados:** Não coletados" in section
     assert "**Certificados identificados:** 0" not in section
 

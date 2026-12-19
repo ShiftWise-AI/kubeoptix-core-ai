@@ -132,7 +132,7 @@ def test_platform_ca_metadata_is_retained_but_not_assessed(
         "openshift-service-ca.crt", "kube-root-ca.crt",
     } for finding in findings)
     markdown = MarkdownReportGenerator("en-US").generate(bundle)
-    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = markdown.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "**Certificates identified:** 4" in section
     assert "excluded from this assessment" in section
     assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
@@ -183,7 +183,7 @@ def test_collected_certificate_report_is_localized(
 ) -> None:
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator(locale).generate(bundle)
-    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = markdown.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert section.startswith(title)
     assert f"#### {inventory_title}" in section
     assert unknown in section
@@ -243,15 +243,8 @@ def test_certificate_table_status_uses_dashboard_color(
         lambda certificate, *, now: assessment,
     )
     section = _certificate_assessment_section(bundle.context, "en-US", bundle.generated_at)
-    match = re.search(
-        rf"!\[{re.escape(label)}\]\(data:image/png;base64,([A-Za-z0-9+/=]+)\) {re.escape(label)}",
-        section,
-    )
-    assert match
-    with Image.open(BytesIO(base64.b64decode(match.group(1)))) as icon:
-        assert icon.size == (16, 9)
-        assert icon.getpixel((0, 0)) == (255, 255, 255)
-        assert icon.getpixel((8, 4)) == ImageColor.getrgb(color)
+    expected_token = "🟢" if status == QuantumResistance.QUANTUM_SAFE else "🟠"
+    assert f"{expected_token} {label}" in section
 
 
 def test_certificate_status_icons_export_to_pdf(
@@ -422,12 +415,8 @@ def test_certificate_icons_use_footer_references_in_generated_report(
 
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator("en-US").generate(bundle)
-    definitions = re.findall(r"(?m)^\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+$", markdown)
-    assert definitions
-    body = markdown.split(definitions[0], 1)[0]
-    assert "data:image/png;base64," not in body
-    assert re.search(r"!\[[^]]+\]\[fig-image", body)
-    assert all(not line or line in definitions for line in markdown[len(body):].splitlines())
+    assert "data:image/png;base64," not in markdown.split("### 10.4.", 1)[1].split("\n---", 1)[0]
+    assert re.search(r"[🟠🟢]", markdown)
     if shutil.which("pandoc"):
         _validate_with_pandoc(markdown, tmp_path)
 

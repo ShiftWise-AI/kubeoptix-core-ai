@@ -205,6 +205,14 @@ def render_route_tls_observations(
              fields(route.tls_observation)[4])
             for route in evidence.routes
         ]),
+        "",
+        "**Diagnóstico da sondagem**",
+        "",
+        table((t("Route"), t("Status"), t("Failure reason"), t("Verification error")), [
+            (safe(route.name), fields(route.tls_observation)[0],
+             fields(route.tls_observation)[5], fields(route.tls_observation)[4])
+            for route in evidence.routes
+        ]),
     ]
     additional = [
         (f"{safe(route.name)} (`#/routes/{index}/tls_observation/unverified_observation`)",
@@ -216,7 +224,14 @@ def render_route_tls_observations(
         sections.extend([
             "", f"**{t('Additional unverified observations')}**",
             t("This additional observation does not authenticate the server and may reach a different backend."),
-            table(headers, additional),
+            table((t("Route"), t("Host"), t("Termination"), t("Status")), [
+                row[:4] for row in additional
+            ]),
+            "",
+            table((t("Route"), t("Protocol"), t("Cipher"), t("Key exchange"), t("Verification error"), t("Failure reason")), [
+                (row[0], row[4], row[5], row[6], row[7], row[8])
+                for row in additional
+            ]),
         ])
     return "\n".join(sections)
 

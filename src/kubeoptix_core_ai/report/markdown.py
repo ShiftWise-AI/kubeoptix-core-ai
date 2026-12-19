@@ -2435,14 +2435,8 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
 
 
 @lru_cache(maxsize=len(QUANTUM_COLORS))
-def _quantum_status_icon(status: str) -> str:
-    from PIL import Image
-
-    image = Image.new("RGB", (16, 9), "#FFFFFF")
-    image.paste(QUANTUM_COLORS[status], (4, 1, 12, 8))
-    output = BytesIO()
-    image.save(output, format="PNG", dpi=(200, 200))
-    return "data:image/png;base64," + b64encode(output.getvalue()).decode("ascii")
+def _quantum_status_token(status: str) -> str:
+    return "🟢" if status in {"QUANTUM_SAFE", "VALID"} else "🟠"
 
 
 def _certificate_assessment_section(
@@ -2544,7 +2538,7 @@ def _certificate_assessment_section(
             not_after.isoformat() if not_after else unknown,
             days,
             statuses.get(assessment.lifecycle_status.value, unknown),
-            f"{_markdown_image(quantum_label, _quantum_status_icon(quantum_status))} {quantum_label}",
+            f"{_quantum_status_token(quantum_status)} {quantum_label}",
         ))
     sections.extend([
         _md_table(
