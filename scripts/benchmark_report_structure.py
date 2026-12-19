@@ -8,14 +8,23 @@ from pathlib import Path
 
 EXPECTED_SECTIONS: tuple[tuple[str, str], ...] = (
     ("## 1. Sumário executivo", "sumário executivo"),
-    ("## 2. Plano de ação", "plano de ação"),
-    ("## 3. Arquitetura reversa e redistribuição", "arquitetura reversa"),
-    ("## 4. Inventário de namespaces e workloads", "inventário do namespace"),
-    ("## 5. Recursos de CPU e memória", "recursos de CPU e memória"),
-    ("## 6. ConfigMaps e dados sensíveis (secrets, chaves, certificados)", "configmaps e dados sensíveis"),
-    ("## 7. Observabilidade (métricas, logs, monitoramento)", "observabilidade"),
-    ("## 8. Referências utilizadas", "referências utilizadas"),
-    ("## 9. Apêndices", "apêndices"),
+    ("## 2. Escopo, coleta e qualidade dos dados", "escopo e coleta"),
+    ("## 3. Visão geral do namespace", "visão geral"),
+    ("## 4. Inventário de workloads e dependências", "inventário"),
+    ("## 5. Recursos e capacidade", "recursos e capacidade"),
+    ("## 6. Disponibilidade, escalabilidade e rollout", "disponibilidade"),
+    ("## 7. Scheduling e placement", "scheduling"),
+    ("## 8. Storage", "storage"),
+    ("## 9. Exposição e comunicação", "exposição"),
+    ("## 10. Segurança e isolamento", "segurança"),
+    ("## 11. Observabilidade e eventos", "observabilidade"),
+    ("## 12. Operadores e ciclo de vida", "operadores"),
+    ("## 13. Arquitetura e dependências", "arquitetura"),
+    ("## 14. Findings priorizados", "findings"),
+    ("## 15. Plano de ação", "plano de ação"),
+    ("## 16. Limitações e itens não avaliados", "limitações"),
+    ("## 17. Conclusão", "conclusão"),
+    ("## Apêndice A — Registro de fontes e evidências", "registro de fontes"),
 )
 
 
@@ -40,7 +49,7 @@ def benchmark_report_structure(generated_path: Path, reference_path: Path) -> di
             missing.append(label)
 
     architecture_ok = (
-        "## 3. Arquitetura reversa e redistribuição" in generated
+        "## 13. Arquitetura e dependências" in generated
         and (
             "Arquitetura reversa (fallback textual)" in generated
             or "Fluxo de entrada, Service e dependências internas" in generated

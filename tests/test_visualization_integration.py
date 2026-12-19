@@ -14,7 +14,6 @@ from kubeoptix_core_ai.visualization.builders import build_all_visualizations
 from kubeoptix_core_ai.visualization.models import VisualizationStatus
 from kubeoptix_core_ai.visualization.pipeline import VisualizationPipeline
 from kubeoptix_core_ai.visualization.png.assets import safe_asset_filename
-
 from tests.conftest import EXAMPLE_NAMESPACE
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -99,7 +98,7 @@ def test_markdown_contains_png_images(
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
 
     assert "![CPU request por workload]" in md or ".png)" in md
-    assert "### Visualizações" in md
+    assert "### Visualização do namespace" in md
     assert list(assets_dir.glob("*.png"))
 
 

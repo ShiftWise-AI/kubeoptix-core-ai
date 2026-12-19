@@ -1,6 +1,718 @@
 """Additional report prose, indexed by source text and supported locale."""
 
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Escopo, coleta e qualidade dos dados": (
+        "Scope, collection and data quality",
+        "Alcance, recopilación y calidad de los datos",
+        "Ambito, raccolta e qualità dei dati",
+    ),
+    "Escopo e interpretação": (
+        "Scope and interpretation",
+        "Alcance e interpretación",
+        "Ambito e interpretazione",
+    ),
+    "Gerado em": ("Generated at", "Generado el", "Generato il"),
+    "Versão do Core-AI": ("Core-AI version", "Versión de Core-AI", "Versione di Core-AI"),
+    "WorkNodes considerados": ("WorkNodes considered", "WorkNodes considerados", "WorkNode considerati"),
+    "Apêndice": ("Appendix", "Apéndice", "Appendice"),
+    "Resultado": ("Result", "Resultado", "Risultato"),
+    "Namespace(s) analisado(s)": (
+        "Analyzed namespace(s)",
+        "Namespace(s) analizado(s)",
+        "Namespace analizzati",
+    ),
+    "Fontes de coleta": (
+        "Collection sources",
+        "Fuentes de recopilación",
+        "Fonti di raccolta",
+    ),
+    "Objetos encontrados/processados": (
+        "Objects found/processed",
+        "Objetos encontrados/procesados",
+        "Oggetti trovati/elaborati",
+    ),
+    "Arquivos YAML e metadados do dump do namespace": (
+        "Namespace dump YAML files and metadata",
+        "Archivos YAML y metadatos del volcado del namespace",
+        "File YAML e metadati del dump del namespace",
+    ),
+    "Registrada na tabela de completude e frescor": (
+        "Recorded in the completeness and freshness table",
+        "Registrada en la tabla de completitud y vigencia",
+        "Registrata nella tabella di completezza e freschezza",
+    ),
+    "Análise determinística": (
+        "Deterministic analysis",
+        "Análisis determinista",
+        "Analisi deterministica",
+    ),
+    "Análise estatística/ML": (
+        "Statistical/ML analysis",
+        "Análisis estadístico/ML",
+        "Analisi statistica/ML",
+    ),
+    "Ativa": ("Enabled", "Activa", "Attiva"),
+    "Regras e modelos": ("Rules and models", "Reglas y modelos", "Regole e modelli"),
+    "Consulte o Apêndice C": (
+        "See Appendix C",
+        "Consulte el Apéndice C",
+        "Vedere l'Appendice C",
+    ),
+    "Workloads canônicos": (
+        "Canonical workloads",
+        "Workloads canónicos",
+        "Workload canonici",
+    ),
+    "Coletado": ("Collected", "Recopilado", "Raccolto"),
+    "Desejadas/prontas": ("Desired/ready", "Deseadas/listas", "Desiderate/pronte"),
+    "Estratégia/rollout": (
+        "Strategy/rollout",
+        "Estrategia/rollout",
+        "Strategia/rollout",
+    ),
+    "Nós observados": ("Observed nodes", "Nodos observados", "Nodi osservati"),
+    "Ausente": ("Absent", "Ausente", "Assente"),
+    "Interpretação segura": (
+        "Safe interpretation",
+        "Interpretación segura",
+        "Interpretazione sicura",
+    ),
+    "RBAC e identidades": (
+        "RBAC and identities",
+        "RBAC e identidades",
+        "RBAC e identità",
+    ),
+    "Somente metadados; nenhum token é emitido.": (
+        "Metadata only; no token is emitted.",
+        "Solo metadatos; no se emite ningún token.",
+        "Solo metadati; non viene emesso alcun token.",
+    ),
+    "Permissões efetivas dependem da completude de Roles e Bindings coletados.": (
+        "Effective permissions depend on the completeness of collected Roles and Bindings.",
+        "Los permisos efectivos dependen de la completitud de los Roles y Bindings recopilados.",
+        "Le autorizzazioni effettive dipendono dalla completezza di Role e Binding raccolti.",
+    ),
+    "A SCC efetiva por workload não é inferida sem contexto de admissão.": (
+        "The effective SCC per workload is not inferred without admission context.",
+        "La SCC efectiva por workload no se infiere sin contexto de admisión.",
+        "La SCC effettiva per workload non viene dedotta senza il contesto di ammissione.",
+    ),
+    "Ausência de NetworkPolicy não comprova tráfego efetivo.": (
+        "Absence of NetworkPolicy does not prove effective traffic.",
+        "La ausencia de NetworkPolicy no demuestra tráfico efectivo.",
+        "L'assenza di NetworkPolicy non dimostra traffico effettivo.",
+    ),
+    "Somente nomes, chaves e relações; valores são excluídos.": (
+        "Names, keys and relationships only; values are excluded.",
+        "Solo nombres, claves y relaciones; los valores se excluyen.",
+        "Solo nomi, chiavi e relazioni; i valori sono esclusi.",
+    ),
+    "_Nenhuma referência a Secret encontrada nos workloads analisados._": (
+        "_No Secret reference was found in the analyzed workloads._",
+        "_No se encontró ninguna referencia a Secret en los workloads analizados._",
+        "_Nessun riferimento a Secret trovato nei workload analizzati._",
+    ),
+    "_Nenhum log de pod coletado._": (
+        "_No pod log was collected._",
+        "_No se recopiló ningún registro de pod._",
+        "_Nessun log di pod raccolto._",
+    ),
+    "_Nenhum ClusterServiceVersion encontrado no dump._": (
+        "_No ClusterServiceVersion was found in the dump._",
+        "_No se encontró ningún ClusterServiceVersion en el volcado._",
+        "_Nessun ClusterServiceVersion trovato nel dump._",
+    ),
+    "PackageManifest representa catálogo; CSV representa estado de instalação.": (
+        "PackageManifest represents the catalog; CSV represents installation state.",
+        "PackageManifest representa el catálogo; CSV representa el estado de instalación.",
+        "PackageManifest rappresenta il catalogo; CSV rappresenta lo stato di installazione.",
+    ),
+    "A ausência de finding não confirma ausência de risco quando os dados necessários não foram coletados.": (
+        "The absence of a finding does not confirm absence of risk when required data was not collected.",
+        "La ausencia de hallazgos no confirma ausencia de riesgo cuando no se recopilaron los datos necesarios.",
+        "L'assenza di risultati non conferma l'assenza di rischio quando i dati necessari non sono stati raccolti.",
+    ),
+    "Não determinado com os dados disponíveis.": (
+        "Not determined from the available data.",
+        "No determinado con los datos disponibles.",
+        "Non determinato dai dati disponibili.",
+    ),
+    "Validar a evidência antes de definir uma ação.": (
+        "Validate the evidence before defining an action.",
+        "Validar la evidencia antes de definir una acción.",
+        "Verificare l'evidenza prima di definire un'azione.",
+    ),
+    "A conclusão está limitada aos artefatos disponíveis nesta coleta.": (
+        "The conclusion is limited to the artifacts available in this collection.",
+        "La conclusión está limitada a los artefactos disponibles en esta recopilación.",
+        "La conclusione è limitata agli artefatti disponibili in questa raccolta.",
+    ),
+    "Reexecutar a coleta e confirmar o estado após aplicar a recomendação.": (
+        "Repeat collection and confirm the state after applying the recommendation.",
+        "Repetir la recopilación y confirmar el estado después de aplicar la recomendación.",
+        "Ripetere la raccolta e confermare lo stato dopo aver applicato la raccomandazione.",
+    ),
+    "Nenhuma NetworkPolicy foi coletada para os workloads do namespace.": (
+        "No NetworkPolicy was collected for the workloads in the namespace.",
+        "No se recopiló ninguna NetworkPolicy para los workloads del namespace.",
+        "Nessuna NetworkPolicy è stata raccolta per i workload del namespace.",
+    ),
+    "Não há Roles, ClusterRoles, RoleBindings ou ClusterRoleBindings no snapshot para resolver a cadeia de autorização efetiva.": (
+        "The snapshot has no Roles, ClusterRoles, RoleBindings or ClusterRoleBindings to resolve the effective authorization chain.",
+        "La instantánea no tiene Roles, ClusterRoles, RoleBindings ni ClusterRoleBindings para resolver la cadena de autorización efectiva.",
+        "Lo snapshot non contiene Role, ClusterRole, RoleBinding o ClusterRoleBinding per risolvere la catena di autorizzazione effettiva.",
+    ),
+    "Não foi possível determinar a SCC efetiva: SCC efetiva não registrada e objetos SCC ausentes no snapshot.": (
+        "The effective SCC could not be determined: it was not recorded and SCC objects are absent from the snapshot.",
+        "No fue posible determinar la SCC efectiva: no se registró y faltan objetos SCC en la instantánea.",
+        "Non è stato possibile determinare la SCC effettiva: non è registrata e mancano oggetti SCC nello snapshot.",
+    ),
+    "Ingress e egress isolados não podem ser confirmados; o snapshot não autoriza interpretar a ausência como política segura.": (
+        "Isolated ingress and egress cannot be confirmed; the snapshot does not justify interpreting absence as a secure policy.",
+        "No se pueden confirmar ingress y egress aislados; la instantánea no permite interpretar la ausencia como una política segura.",
+        "Non è possibile confermare l'isolamento di ingress ed egress; lo snapshot non consente di interpretare l'assenza come policy sicura.",
+    ),
+    "Confirmar a completude da coleta e definir políticas ingress/egress com default-deny e exceções explícitas.": (
+        "Confirm collection completeness and define ingress/egress policies with default-deny and explicit exceptions.",
+        "Confirmar la completitud de la recopilación y definir políticas ingress/egress con default-deny y excepciones explícitas.",
+        "Confermare la completezza della raccolta e definire policy ingress/egress con default-deny ed eccezioni esplicite.",
+    ),
+    "Sem artefatos e status de implementação do CNI, a análise não afirma que todo tráfego é permitido.": (
+        "Without artifacts and CNI implementation status, the analysis does not state that all traffic is allowed.",
+        "Sin artefactos ni estado de implementación de CNI, el análisis no afirma que se permita todo el tráfico.",
+        "Senza artefatti e stato di implementazione del CNI, l'analisi non afferma che tutto il traffico sia consentito.",
+    ),
+    "A ausência de objetos não permite concluir que as ServiceAccounts dos workloads estão sem privilégios.": (
+        "The absence of objects does not support concluding that workload ServiceAccounts lack privileges.",
+        "La ausencia de objetos no permite concluir que las ServiceAccounts de los workloads no tienen privilegios.",
+        "L'assenza di oggetti non consente di concludere che le ServiceAccount dei workload siano prive di privilegi.",
+    ),
+    "Coletar todos os objetos RBAC e as identidades efetivas antes de considerar permissões autorizadas ou ausentes.": (
+        "Collect all RBAC objects and effective identities before considering permissions authorized or absent.",
+        "Recopilar todos los objetos RBAC y las identidades efectivas antes de considerar permisos autorizados o ausentes.",
+        "Raccogliere tutti gli oggetti RBAC e le identità effettive prima di considerare le autorizzazioni presenti o assenti.",
+    ),
+    "Permissões herdadas, agregadas ou cluster-wide não são avaliáveis.": (
+        "Inherited, aggregated or cluster-wide permissions cannot be evaluated.",
+        "Los permisos heredados, agregados o cluster-wide no se pueden evaluar.",
+        "Le autorizzazioni ereditate, aggregate o cluster-wide non sono valutabili.",
+    ),
+    "UID/GID, capabilities e acesso ao host não podem ser confirmados.": (
+        "UID/GID, capabilities and host access cannot be confirmed.",
+        "No se pueden confirmar UID/GID, capabilities ni acceso al host.",
+        "Non è possibile confermare UID/GID, capability e accesso all'host.",
+    ),
+    "Coletar Pods com a anotação openshift.io/scc e os SCCs completos.": (
+        "Collect Pods with the openshift.io/scc annotation and complete SCCs.",
+        "Recopilar Pods con la anotación openshift.io/scc y SCCs completos.",
+        "Raccogliere i Pod con l'annotazione openshift.io/scc e SCC completi.",
+    ),
+    "Autorização de uso de SCC não prova qual SCC o admission selecionou.": (
+        "SCC use authorization does not prove which SCC admission selected.",
+        "La autorización de uso de SCC no demuestra qué SCC seleccionó admission.",
+        "L'autorizzazione all'uso della SCC non dimostra quale SCC sia stata selezionata da admission.",
+    ),
+    "Cadeia de política": ("Policy chain", "Cadena de política", "Catena della policy"),
+    "Cadeia de autorização": (
+        "Authorization chain",
+        "Cadena de autorización",
+        "Catena di autorizzazione",
+    ),
+    "Cadeia de SCC": ("SCC chain", "Cadena de SCC", "Catena SCC"),
+    "este relatório usa apenas os dados coletados para o namespace e o intervalo informados. Requests/limits são configuração declarada; usage é métrica observada. Um snapshot não equivale a uma série histórica. As fontes técnicas estão no Apêndice A.": (
+        "this report uses only data collected for the stated namespace and interval. Requests/limits are declared configuration; usage is observed telemetry. A snapshot is not equivalent to a historical series. Technical sources are listed in Appendix A.",
+        "este informe usa solo los datos recopilados para el namespace y el intervalo indicados. Requests/limits son configuración declarada; usage es telemetría observada. Una instantánea no equivale a una serie histórica. Las fuentes técnicas figuran en el Apéndice A.",
+        "questo rapporto usa solo i dati raccolti per il namespace e l'intervallo indicati. Request/limit sono configurazione dichiarata; usage è telemetria osservata. Uno snapshot non equivale a una serie storica. Le fonti tecniche sono nell'Appendice A.",
+    ),
+    "Estados explícitos": (
+        "Explicit states",
+        "Estados explícitos",
+        "Stati espliciti",
+    ),
+    "Desativada": ("Disabled", "Desactivada", "Disattivata"),
+    "Manifesto de coleta ausente na entrada.": (
+        "Collection manifest absent from the input.",
+        "Falta el manifiesto de recopilación en la entrada.",
+        "Manifest di raccolta assente nell'input.",
+    ),
+    "Baseline comparativa": (
+        "Comparative baseline",
+        "Baseline comparativa",
+        "Baseline comparativa",
+    ),
+    "Não registrada": ("Not recorded", "No registrada", "Non registrata"),
+    "Não registrado": ("Not recorded", "No registrado", "Non registrato"),
+    "Uso de storage e backups permanecem não coletados quando o dump não contém esses sinais.": (
+        "Storage usage and backups remain uncollected when the dump does not contain those signals.",
+        "El uso de storage y los backups permanecen sin recopilar cuando el volcado no contiene esas señales.",
+        "L'uso dello storage e i backup restano non raccolti quando il dump non contiene tali segnali.",
+    ),
+    "Configuração declarada e comunicação observada são sinais distintos; ausência de NetworkPolicy não comprova fluxo efetivo.": (
+        "Declared configuration and observed communication are distinct signals; absence of NetworkPolicy does not prove effective traffic.",
+        "La configuración declarada y la comunicación observada son señales distintas; la ausencia de NetworkPolicy no demuestra flujo efectivo.",
+        "La configurazione dichiarata e la comunicazione osservata sono segnali distinti; l'assenza di NetworkPolicy non dimostra flusso effettivo.",
+    ),
+    "O Service pode encaminhar tráfego a pods ainda não prontos.": (
+        "The Service may route traffic to pods that are not ready yet.",
+        "El Service puede enviar tráfico a pods que aún no están listos.",
+        "Il Service può indirizzare traffico a pod non ancora pronti.",
+    ),
+    "Point-in-time snapshot (PodMetrics); não comprova pressão persistente nem série histórica de picos.": (
+        "Point-in-time snapshot (PodMetrics); it does not prove persistent pressure or a historical series of peaks.",
+        "Instantánea puntual (PodMetrics); no demuestra presión persistente ni una serie histórica de picos.",
+        "Snapshot puntuale (PodMetrics); non dimostra pressione persistente né una serie storica di picchi.",
+    ),
+    "Avaliar livenessProbe apenas se o processo puder ficar irrecuperável sem encerrar.": (
+        "Evaluate a livenessProbe only if the process can become unrecoverable without exiting.",
+        "Evaluar una livenessProbe solo si el proceso puede quedar irrecuperable sin terminar.",
+        "Valutare una livenessProbe solo se il processo può diventare irrecuperabile senza terminare.",
+    ),
+    "Ausência isolada de livenessProbe não comprova deadlock, reinício necessário ou indisponibilidade.": (
+        "An isolated missing livenessProbe does not prove deadlock, a required restart or unavailability.",
+        "La ausencia aislada de livenessProbe no demuestra deadlock, reinicio necesario ni indisponibilidad.",
+        "La sola assenza di livenessProbe non dimostra deadlock, necessità di riavvio o indisponibilità.",
+    ),
+    "Avaliar um PDB compatível com o mínimo de disponibilidade, HPA e estratégia de rollout.": (
+        "Evaluate a PDB compatible with minimum availability, HPA and rollout strategy.",
+        "Evaluar un PDB compatible con la disponibilidad mínima, HPA y estrategia de rollout.",
+        "Valutare una PDB compatibile con disponibilità minima, HPA e strategia di rollout.",
+    ),
+    "Glossário das siglas e abreviações utilizadas neste relatório.": (
+        "Glossary of acronyms and abbreviations used in this report.",
+        "Glosario de siglas y abreviaturas utilizadas en este informe.",
+        "Glossario degli acronimi e delle abbreviazioni usati in questo rapporto.",
+    ),
+    "A necessidade depende do tempo de inicialização e de haver livenessProbe configurada.": (
+        "The need depends on startup time and on whether a livenessProbe is configured.",
+        "La necesidad depende del tiempo de inicio y de si hay una livenessProbe configurada.",
+        "La necessità dipende dal tempo di avvio e dalla presenza di una livenessProbe configurata.",
+    ),
+    "Correlação workload × worknode": (
+        "Workload × worknode correlation",
+        "Correlación workload × worknode",
+        "Correlazione workload × worknode",
+    ),
+    "Operadores (OLM/CSV) e atualização de canal": (
+        "Operators (OLM/CSV) and channel upgrades",
+        "Operadores (OLM/CSV) y actualización de canal",
+        "Operatori (OLM/CSV) e aggiornamento del canale",
+    ),
+    "Comparação estatística entre workloads": (
+        "Statistical comparison across workloads",
+        "Comparación estadística entre workloads",
+        "Confronto statistico tra workload",
+    ),
+    "Detecção de anomalias estatísticas": (
+        "Statistical anomaly detection",
+        "Detección de anomalías estadísticas",
+        "Rilevamento di anomalie statistiche",
+    ),
+    "Comparação com percentis da frota corporativa": (
+        "Comparison with corporate fleet percentiles",
+        "Comparación con percentiles de la flota corporativa",
+        "Confronto con i percentili della flotta aziendale",
+    ),
+    "Problema significativo que requer atenção prioritária": (
+        "Significant problem requiring priority attention",
+        "Problema significativo que requiere atención prioritaria",
+        "Problema significativo che richiede attenzione prioritaria",
+    ),
+    "Desvio relevante; planejar correção": (
+        "Relevant deviation; plan remediation",
+        "Desviación relevante; planificar corrección",
+        "Scostamento rilevante; pianificare la correzione",
+    ),
+    "Informativo; sem ação obrigatória": (
+        "Informational; no mandatory action",
+        "Informativo; sin acción obligatoria",
+        "Informativo; nessuna azione obbligatoria",
+    ),
+    "Estados explícitos: **Coletado**, **Parcial**, **Vazio**, **Não coletado**, **Não autorizado**, **Não encontrado**, **Expirado**, **Não aplicável** ou **Desconhecido**.": (
+        "Explicit states: **Collected**, **Partial**, **Empty**, **Not collected**, **Not authorized**, **Not found**, **Expired**, **Not applicable** or **Unknown**.",
+        "Estados explícitos: **Recopilado**, **Parcial**, **Vacío**, **No recopilado**, **No autorizado**, **No encontrado**, **Caducado**, **No aplicable** o **Desconocido**.",
+        "Stati espliciti: **Raccolto**, **Parziale**, **Vuoto**, **Non raccolto**, **Non autorizzato**, **Non trovato**, **Scaduto**, **Non applicabile** o **Sconosciuto**.",
+    ),
+    "Há oportunidades de revisão de CPU request com base no uso medido.": (
+        "There are CPU request review opportunities based on measured usage.",
+        "Hay oportunidades para revisar el CPU request según el uso medido.",
+        "Esistono opportunità di revisione della request CPU in base all'uso misurato.",
+    ),
+    "Priorizar probes de saúde, distribuição de réplicas e scheduling, otimização de CPU request.": (
+        "Prioritize health probes, replica distribution and scheduling, and CPU request optimization.",
+        "Priorizar probes de salud, distribución de réplicas y scheduling, y optimización de CPU request.",
+        "Dare priorità alle health probe, alla distribuzione delle repliche e allo scheduling, e all'ottimizzazione della request CPU.",
+    ),
+    "Evictions voluntárias podem não ter proteção explícita; o impacto depende das réplicas e da distribuição entre nós.": (
+        "Voluntary evictions may lack explicit protection; impact depends on replicas and distribution across nodes.",
+        "Las evictions voluntarias pueden carecer de protección explícita; el impacto depende de las réplicas y la distribución entre nodos.",
+        "Le eviction volontarie possono non avere protezione esplicita; l'impatto dipende dalle repliche e dalla distribuzione tra i nodi.",
+    ),
+    "PDB pode estar ausente da coleta, usar selector incompatível ou não ser aplicável ao ciclo de vida deste workload.": (
+        "A PDB may be absent from collection, use an incompatible selector, or not apply to this workload lifecycle.",
+        "El PDB puede estar ausente de la recopilación, usar un selector incompatible o no ser aplicable al ciclo de vida de este workload.",
+        "La PDB può essere assente dalla raccolta, usare un selector incompatibile o non essere applicabile al ciclo di vita del workload.",
+    ),
+    "PDB não correlacionado": (
+        "PDB not correlated",
+        "PDB no correlacionado",
+        "PDB non correlata",
+    ),
+    "Pods dos workloads": (
+        "workload pods",
+        "pods de los workloads",
+        "pod dei workload",
+    ),
+    "Workloads do namespace": (
+        "namespace workloads",
+        "workloads del namespace",
+        "workload del namespace",
+    ),
+    "NetworkPolicy não coletada": (
+        "NetworkPolicy not collected",
+        "NetworkPolicy no recopilada",
+        "NetworkPolicy non raccolta",
+    ),
+    "RBAC não coletada": (
+        "RBAC not collected",
+        "RBAC no recopilado",
+        "RBAC non raccolto",
+    ),
+    "SCC não coletada": (
+        "SCC not collected",
+        "SCC no recopilada",
+        "SCC non raccolta",
+    ),
+    "identidade": ("identity", "identidad", "identità"),
+    "Efeito na conclusão": (
+        "Effect on conclusion",
+        "Efecto en la conclusión",
+        "Effetto sulla conclusione",
+    ),
+    "Motivo": ("Reason", "Razón", "Motivo"),
+    "Consultar a qualidade e completude da coleta.": (
+        "Review collection quality and completeness.",
+        "Consultar la calidad y completitud de la recopilación.",
+        "Consultare la qualità e la completezza della raccolta.",
+    ),
+    "não comprova pressão persistente nem série histórica de picos.": (
+        "does not prove persistent pressure or a historical series of peaks.",
+        "no demuestra presión persistente ni una serie histórica de picos.",
+        "non dimostra pressione persistente né una serie storica di picchi.",
+    ),
+    "Scheduling, affinity e distribuição de pods": (
+        "Scheduling, affinity and pod distribution",
+        "Scheduling, affinity y distribución de pods",
+        "Scheduling, affinity e distribuzione dei pod",
+    ),
+    "Observado": ("Observed", "Observado", "Osservato"),
+    "Inferido": ("Inferred", "Inferido", "Dedotto"),
+    "Derivado": ("Derived", "Derivado", "Derivato"),
+    "Sensível": ("Sensitive", "Sensible", "Sensibile"),
+    "Labels ausentes permanecem como compatibilidade desconhecida. Taints/tolerations não são usados para inferir bloqueio; a correlação representa o pool candidato, não uma decisão cluster-wide do scheduler.": (
+        "Missing labels remain as unknown compatibility. Taints/tolerations are not used to infer blocking; correlation represents the candidate pool, not a cluster-wide scheduler decision.",
+        "Las labels ausentes permanecen como compatibilidad desconocida. Taints/tolerations no se usan para inferir bloqueo; la correlación representa el pool candidato, no una decisión cluster-wide del scheduler.",
+        "Le label mancanti restano come compatibilità sconosciuta. Taint/toleration non sono usate per dedurre blocchi; la correlazione rappresenta il pool candidato, non una decisione cluster-wide dello scheduler.",
+    ),
+    "Baseado somente na label `datacenter` dos worknodes e no placement observado dos pods; não representa alocação cluster-wide.": (
+        "Based only on the `datacenter` worknode label and observed pod placement; it does not represent cluster-wide allocation.",
+        "Basado solo en la label `datacenter` de los worknodes y el placement observado de los pods; no representa asignación cluster-wide.",
+        "Basato solo sulla label `datacenter` dei worknode e sul placement osservato dei pod; non rappresenta l'allocazione cluster-wide.",
+    ),
+    "RBAC, SCC e NetworkPolicy não disponíveis no snapshot: postura efetiva de segurança não confirmada.": (
+        "RBAC, SCC and NetworkPolicy are unavailable in the snapshot: effective security posture is unconfirmed.",
+        "RBAC, SCC y NetworkPolicy no están disponibles en la instantánea: postura de seguridad efectiva no confirmada.",
+        "RBAC, SCC e NetworkPolicy non sono disponibili nello snapshot: postura di sicurezza effettiva non confermata.",
+    ),
+    "ResourceQuotas não disponíveis no snapshot: saturação por recurso do namespace não avaliada.": (
+        "ResourceQuotas are unavailable in the snapshot: namespace resource saturation was not evaluated.",
+        "ResourceQuotas no disponibles en la instantánea: saturación por recurso del namespace no evaluada.",
+        "ResourceQuota non disponibili nello snapshot: saturazione per risorsa del namespace non valutata.",
+    ),
+    "LimitRanges não disponíveis no snapshot: defaults e restrições de admission não avaliados.": (
+        "LimitRanges are unavailable in the snapshot: admission defaults and restrictions were not evaluated.",
+        "LimitRanges no disponibles en la instantánea: defaults y restricciones de admission no evaluados.",
+        "LimitRange non disponibili nello snapshot: default e restrizioni di admission non valutati.",
+    ),
+    "Correlação workload × worknode baseada em requests configurados e snapshot de placement; não reflete consumo real nem alocação cluster-wide por nó.": (
+        "Workload × worknode correlation is based on configured requests and placement snapshot; it does not reflect actual consumption or cluster-wide allocation per node.",
+        "La correlación workload × worknode se basa en requests configurados y una instantánea de placement; no refleja consumo real ni asignación cluster-wide por nodo.",
+        "La correlazione workload × worknode si basa su request configurate e snapshot di placement; non riflette consumo reale né allocazione cluster-wide per nodo.",
+    ),
+    "valor presente diretamente na fonte.": (
+        "value present directly in the source.",
+        "valor presente directamente en la fuente.",
+        "valore presente direttamente nella fonte.",
+    ),
+    "resultado calculado; a fórmula deve ser registrada.": (
+        "calculated result; the formula must be recorded.",
+        "resultado calculado; se debe registrar la fórmula.",
+        "risultato calcolato; la formula deve essere registrata.",
+    ),
+    "interpretação com confiança e alternativas.": (
+        "interpretation with confidence and alternatives.",
+        "interpretación con confianza y alternativas.",
+        "interpretazione con attendibilità e alternative.",
+    ),
+    "diferenciar não encontrado, não coletado e não avaliado.": (
+        "distinguish not found, not collected and not evaluated.",
+        "distinguir no encontrado, no recopilado y no evaluado.",
+        "distinguere non trovato, non raccolto e non valutato.",
+    ),
+    "valores de Secret, token, credencial e chave privada são excluídos.": (
+        "Secret values, tokens, credentials and private keys are excluded.",
+        "se excluyen valores de Secret, tokens, credenciales y claves privadas.",
+        "valori Secret, token, credenziali e chiavi private sono esclusi.",
+    ),
+    "Dimensionamento e uso de CPU": (
+        "CPU sizing and usage",
+        "Dimensionamiento y uso de CPU",
+        "Dimensionamento e utilizzo CPU",
+    ),
+    "Dimensionamento e uso de memória": (
+        "Memory sizing and usage",
+        "Dimensionamiento y uso de memoria",
+        "Dimensionamento e utilizzo della memoria",
+    ),
+    "ConfigMaps e configuração": (
+        "ConfigMaps and configuration",
+        "ConfigMaps y configuración",
+        "ConfigMap e configurazione",
+    ),
+    "Evidência direta nos artefatos coletados": (
+        "Direct evidence in collected artifacts",
+        "Evidencia directa en los artefactos recopilados",
+        "Evidenza diretta negli artefatti raccolti",
+    ),
+    "Inferência com suporte parcial nos dados": (
+        "Inference with partial data support",
+        "Inferencia con soporte parcial en los datos",
+        "Inferenza con supporto parziale nei dati",
+    ),
+    "Hipótese com evidência limitada": (
+        "Hypothesis with limited evidence",
+        "Hipótesis con evidencia limitada",
+        "Ipotesi con evidenza limitata",
+    ),
+    "Quality of Service — classe de garantia de recursos do pod": (
+        "Quality of Service — pod resource guarantee class",
+        "Quality of Service — clase de garantía de recursos del pod",
+        "Quality of Service — classe di garanzia delle risorse del pod",
+    ),
+    "Métricas de runtime coletadas via API `metrics.k8s.io`": (
+        "Runtime metrics collected through the `metrics.k8s.io` API",
+        "Métricas de runtime recopiladas mediante la API `metrics.k8s.io`",
+        "Metriche runtime raccolte tramite l'API `metrics.k8s.io`",
+    ),
+    "não registrado": ("not recorded", "no registrado", "non registrato"),
+    "Não classificado": ("Unclassified", "No clasificado", "Non classificato"),
+    "Visão geral do namespace": (
+        "Namespace overview",
+        "Visión general del namespace",
+        "Panoramica del namespace",
+    ),
+    "Inventário de workloads e dependências": (
+        "Workload and dependency inventory",
+        "Inventario de workloads y dependencias",
+        "Inventario di workload e dipendenze",
+    ),
+    "Recursos e capacidade": (
+        "Resources and capacity",
+        "Recursos y capacidad",
+        "Risorse e capacità",
+    ),
+    "Disponibilidade, escalabilidade e rollout": (
+        "Availability, scalability and rollout",
+        "Disponibilidad, escalabilidad y rollout",
+        "Disponibilità, scalabilità e rollout",
+    ),
+    "Exposição e comunicação": (
+        "Exposure and communication",
+        "Exposición y comunicación",
+        "Esposizione e comunicazione",
+    ),
+    "Segurança e isolamento": (
+        "Security and isolation",
+        "Seguridad y aislamiento",
+        "Sicurezza e isolamento",
+    ),
+    "Observabilidade e eventos": (
+        "Observability and events",
+        "Observabilidad y eventos",
+        "Osservabilità ed eventi",
+    ),
+    "Operadores e ciclo de vida": (
+        "Operators and lifecycle",
+        "Operadores y ciclo de vida",
+        "Operatori e ciclo di vita",
+    ),
+    "Arquitetura e dependências": (
+        "Architecture and dependencies",
+        "Arquitectura y dependencias",
+        "Architettura e dipendenze",
+    ),
+    "Findings priorizados": (
+        "Prioritized findings",
+        "Hallazgos priorizados",
+        "Risultati prioritizzati",
+    ),
+    "Limitações e itens não avaliados": (
+        "Limitations and unevaluated items",
+        "Limitaciones y elementos no evaluados",
+        "Limitazioni ed elementi non valutati",
+    ),
+    "Conclusão": ("Conclusion", "Conclusión", "Conclusione"),
+    "Registro de fontes e evidências": (
+        "Source and evidence register",
+        "Registro de fuentes y evidencias",
+        "Registro delle fonti e delle evidenze",
+    ),
+    "Fontes metodológicas e documentação": (
+        "Methodological sources and documentation",
+        "Fuentes metodológicas y documentación",
+        "Fonti metodologiche e documentazione",
+    ),
+    "Métodos, regras e modelos": (
+        "Methods, rules and models",
+        "Métodos, reglas y modelos",
+        "Metodi, regole e modelli",
+    ),
+    "Inventário técnico detalhado": (
+        "Detailed technical inventory",
+        "Inventario técnico detallado",
+        "Inventario tecnico dettagliato",
+    ),
+    "Evidências detalhadas por finding": (
+        "Detailed evidence by finding",
+        "Evidencias detalladas por hallazgo",
+        "Evidenze dettagliate per risultato",
+    ),
+    "Glossário": ("Glossary", "Glosario", "Glossario"),
+    "Estado geral": ("Overall status", "Estado general", "Stato generale"),
+    "Completude e frescor": (
+        "Completeness and freshness",
+        "Completitud y vigencia",
+        "Completezza e freschezza",
+    ),
+    "Método": ("Method", "Método", "Metodo"),
+    "Visualização do namespace": (
+        "Namespace visualization",
+        "Visualización del namespace",
+        "Visualizzazione del namespace",
+    ),
+    "Dependências declaradas": (
+        "Declared dependencies",
+        "Dependencias declaradas",
+        "Dipendenze dichiarate",
+    ),
+    "CPU e memória por workload": (
+        "CPU and memory per workload",
+        "CPU y memoria por workload",
+        "CPU e memoria per workload",
+    ),
+    "Namespace e pools de nós": (
+        "Namespace and node pools",
+        "Namespace y pools de nodos",
+        "Namespace e pool di nodi",
+    ),
+    "Réplicas, HPA, VPA, PDB e probes": (
+        "Replicas, HPA, VPA, PDB and probes",
+        "Réplicas, HPA, VPA, PDB y probes",
+        "Repliche, HPA, VPA, PDB e probe",
+    ),
+    "Worknodes e topologia": (
+        "Worknodes and topology",
+        "Worknodes y topología",
+        "Worknode e topologia",
+    ),
+    "Distribuição observada por datacenter": (
+        "Observed distribution by datacenter",
+        "Distribución observada por centro de datos",
+        "Distribuzione osservata per data center",
+    ),
+    "Services, Routes e Ingress": (
+        "Services, Routes and Ingress",
+        "Services, Routes e Ingress",
+        "Service, Route e Ingress",
+    ),
+    "Dependências internas/externas": (
+        "Internal/external dependencies",
+        "Dependencias internas/externas",
+        "Dipendenze interne/esterne",
+    ),
+    "Contexto de segurança dos workloads": (
+        "Workload security context",
+        "Contexto de seguridad de los workloads",
+        "Contesto di sicurezza dei workload",
+    ),
+    "ConfigMaps e referências a Secrets": (
+        "ConfigMaps and Secret references",
+        "ConfigMaps y referencias a Secrets",
+        "ConfigMap e riferimenti ai Secret",
+    ),
+    "Métricas, logs e coleta": (
+        "Metrics, logs and collection",
+        "Métricas, registros y recopilación",
+        "Metriche, log e raccolta",
+    ),
+    "Events relevantes": (
+        "Relevant Events",
+        "Events relevantes",
+        "Event rilevanti",
+    ),
+    "Limitações gerais": (
+        "General limitations",
+        "Limitaciones generales",
+        "Limitazioni generali",
+    ),
+    "Convenções de evidência": (
+        "Evidence conventions",
+        "Convenciones de evidencia",
+        "Convenzioni sulle evidenze",
+    ),
+    "Evidência observada": (
+        "Observed evidence",
+        "Evidencia observada",
+        "Evidenza osservata",
+    ),
+    "Validação sugerida": (
+        "Suggested validation",
+        "Validación sugerida",
+        "Verifica suggerita",
+    ),
+    "Título": ("Title", "Título", "Titolo"),
+    "Source ID": ("Source ID", "ID de fuente", "ID fonte"),
+    "Domínio/objeto": ("Domain/object", "Dominio/objeto", "Dominio/oggetto"),
+    "Arquivo ou endpoint": ("File or endpoint", "Archivo o endpoint", "File o endpoint"),
+    "Campo/path": ("Field/path", "Campo/path", "Campo/path"),
+    "Coletado/frescor": (
+        "Collected/freshness",
+        "Recopilado/vigencia",
+        "Raccolto/freschezza",
+    ),
+    "Completude geral": (
+        "Overall completeness",
+        "Completitud general",
+        "Completezza generale",
+    ),
+    "Indicador": ("Indicator", "Indicador", "Indicatore"),
+    "Estado/evidência": (
+        "Status/evidence",
+        "Estado/evidencia",
+        "Stato/evidenza",
+    ),
+    "Fonte(s)": ("Source(s)", "Fuente(s)", "Fonte/i"),
+    "Prioridade/severidade": (
+        "Priority/severity",
+        "Prioridad/severidad",
+        "Priorità/severità",
+    ),
+    "Janela/frescor": (
+        "Window/freshness",
+        "Ventana/vigencia",
+        "Finestra/freschezza",
+    ),
+    "Completa": ("Complete", "Completa", "Completa"),
+    "Desconhecida": ("Unknown", "Desconocida", "Sconosciuta"),
     "Estado da coleta e qualidade da evidência": (
         "Collection and evidence quality status",
         "Estado de recopilación y calidad de la evidencia",
@@ -321,7 +1033,6 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     "Múltiplos workloads no mesmo nó": ("Multiple workloads on the same node", "Varios workloads en el mismo nodo", "Più workload sullo stesso nodo"),
     "Pool de scheduling": ("Scheduling pool", "Pool de planificación", "Pool di scheduling"),
     "Nenhum Event Warning com `reason` no dump.": ("No Warning Event with a `reason` in the dump.", "No hay Event Warning con `reason` en el volcado.", "Nessun Event Warning con `reason` nel dump."),
-    "Nenhum finding nesta categoria.": ("No findings in this category.", "No hay hallazgos en esta categoría.", "Nessun finding in questa categoria."),
     "Arquivos": ("Files", "Archivos", "File"),
     "Visão geral de workloads": ("Workload overview", "Resumen de workloads", "Panoramica dei workload"),
     "Red Hat OpenShift — Gerenciamento de workloads": ("Red Hat OpenShift — Workload management", "Red Hat OpenShift — Gestión de workloads", "Red Hat OpenShift — Gestione dei workload"),
@@ -368,6 +1079,54 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
 }
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
+    (
+        r"Nenhum PodDisruptionBudget foi correlacionado ao workload (`[^`]+`) nos dados coletados\.",
+        (
+            r"No PodDisruptionBudget was correlated with workload \1 in the collected data.",
+            r"No se correlacionó ningún PodDisruptionBudget con el workload \1 en los datos recopilados.",
+            r"Nessuna PodDisruptionBudget è stata correlata al workload \1 nei dati raccolti.",
+        ),
+    ),
+    (
+        r"Point-in-time snapshot \(PodMetrics\); não comprova pressão persistente nem série histórica de picos\.",
+        (
+            r"Point-in-time snapshot (PodMetrics); it does not prove persistent pressure or a historical series of peaks.",
+            r"Instantánea puntual (PodMetrics); no demuestra presión persistente ni una serie histórica de picos.",
+            r"Snapshot puntuale (PodMetrics); non dimostra pressione persistente né una serie storica di picchi.",
+        ),
+    ),
+    (
+        r"uso agregado \(([^)]+)\) excede request total \(([^)]+)\) no snapshot coletado\.",
+        (
+            r"aggregate usage (\1) exceeds the total request (\2) in the collected snapshot.",
+            r"el uso agregado (\1) excede el request total (\2) en la instantánea recopilada.",
+            r"l'uso aggregato (\1) supera la request totale (\2) nello snapshot raccolto.",
+        ),
+    ),
+    (
+        r"O namespace (`[^`]+`) apresenta \*\*(\d+) workload\(s\)\*\* analisado\(s\)\.",
+        (
+            r"Namespace \1 has **\2 analyzed workload(s)**.",
+            r"El namespace \1 presenta **\2 workload(s) analizado(s)**.",
+            r"Il namespace \1 presenta **\2 workload analizzati**.",
+        ),
+    ),
+    (
+        r"Foram registrados (\d+) finding\(s\) CRITICAL e (\d+) HIGH\.",
+        (
+            r"\1 CRITICAL and \2 HIGH finding(s) were recorded.",
+            r"Se registraron \1 hallazgo(s) CRITICAL y \2 HIGH.",
+            r"Sono stati registrati \1 risultato/i CRITICAL e \2 HIGH.",
+        ),
+    ),
+    (
+        r"Validação com séries históricas de 7–30 dias é recomendada antes de alterações em produção\.",
+        (
+            r"Validation with 7–30 days of historical series is recommended before production changes.",
+            r"Se recomienda validar con series históricas de 7–30 días antes de realizar cambios en producción.",
+            r"Si consiglia la verifica con serie storiche di 7–30 giorni prima delle modifiche in produzione.",
+        ),
+    ),
     (
         r"\*\*Events Warning\*\*: (\d+) grupo\(s\) de eventos de alta severidade \(HPA, volume, crash/OOM\)\.",
         (r"**Warning events**: high-severity event groups: \1 (HPA, volume, crash/OOM).", r"**Eventos Warning**: grupos de eventos de alta severidad: \1 (HPA, volumen, crash/OOM).", r"**Eventi Warning**: gruppi di eventi ad alta gravità: \1 (HPA, volume, crash/OOM)."),

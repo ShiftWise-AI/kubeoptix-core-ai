@@ -44,6 +44,11 @@
   and PVC/PV/VolumeAttachment correlation with CSI topology checks, backup and
   snapshot limitations. Secret values and provider messages are not retained.
   (#70)
+- Structured assessment Markdown with 17 analytical sections and centralized
+  source/evidence appendices, explicit collection states, snapshot distinctions,
+  prioritized findings, localized content in `pt-BR`, `en-US`, `es-ES`, and
+  `it-IT`, and Pandoc-compatible navigation. Source paths and sensitive values
+  remain outside the report body. (#72)
 
 ### Fixed
 
