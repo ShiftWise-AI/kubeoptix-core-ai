@@ -4,6 +4,8 @@
 
 ### Added
 
+- Separate Markdown report and appendix packaged together in a ZIP, with CLI
+  and API generation returning the package path. (#101)
 - Collection completeness, absence states, temporal metadata, freshness,
   confidence, limitations, rule/model versions, and traceable provenance
   for findings in JSON and Markdown reports. (#62)
@@ -52,6 +54,10 @@
 
 ### Fixed
 
+- Report packages now include external PNG assets when Markdown images are not
+  embedded, PDF exports include the separate appendix, standalone ZIP downloads
+  include both Markdown files, and deleting a report removes its companion
+  Markdown, appendix, assets, and package. (#101)
 - Moved the “Completeness and freshness” collection-quality item from the main
   report body to Appendix C while preserving its content and formatting. (#99)
 - Missing or incomplete data is no longer converted into negative findings

@@ -43,6 +43,10 @@ from kubeoptix_core_ai.models.certificate import (
 from kubeoptix_core_ai.models.evidence import CollectionMetadata
 from kubeoptix_core_ai.models.finding import Finding
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.markdown import (
+    build_appendix_filename,
+    build_package_filename,
+)
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -239,8 +243,8 @@ class DeleteReportRequest(BaseModel):
 
     nome_do_arquivo: str = Field(
         ...,
-        description="Nome do arquivo Markdown gerado em /app/data/reports.",
-        examples=["example-ns-prd.md"],
+        description="Nome do arquivo Markdown ou ZIP gerado em /app/data/reports.",
+        examples=["example-ns-prd.md", "example-ns-prd.zip"],
     )
 
     @field_validator("nome_do_arquivo")
@@ -248,10 +252,10 @@ class DeleteReportRequest(BaseModel):
     def validate_markdown_filename(cls, value: str) -> str:
         filename = value.strip()
         path = Path(filename)
-        if not filename or path.name != filename or path.suffix.lower() != ".md":
-            raise ValueError("Informe apenas o nome de um arquivo .md.")
+        if not filename or path.name != filename or path.suffix.lower() not in {".md", ".zip"}:
+            raise ValueError("Informe apenas o nome de um arquivo .md ou .zip.")
         if not path.stem:
-            raise ValueError("Informe um nome de arquivo .md válido.")
+            raise ValueError("Informe um nome de arquivo .md ou .zip válido.")
         return filename
 
 
@@ -778,7 +782,7 @@ def _validate_report_filename(filename: str) -> str:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"message": "Nome de arquivo inválido."},
         )
-    if not cleaned.lower().endswith(".md"):
+    if not cleaned.lower().endswith((".md", ".zip")):
         cleaned = f"{cleaned}.md"
     return cleaned
 
@@ -799,7 +803,19 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
             detail={"message": "Relatório não encontrado.", "report": str(report_path)},
         )
 
-    assets_path = reports_dir / report_assets_prefix(report_path.stem)
+    namespace_stem = report_path.stem
+    if namespace_stem.endswith("_appendix"):
+        namespace_stem = namespace_stem.removesuffix("_appendix")
+    markdown_path = reports_dir / f"{namespace_stem}.md"
+    package_path = reports_dir / f"{namespace_stem}.zip"
+    appendix_path = reports_dir / build_appendix_filename(namespace_stem)
+    if report_path.suffix.lower() == ".zip":
+        markdown_path = reports_dir / f"{namespace_stem}.md"
+        appendix_path = reports_dir / build_appendix_filename(namespace_stem)
+    elif report_path.suffix.lower() == ".md":
+        package_path = reports_dir / build_package_filename(namespace_stem)
+
+    assets_path = reports_dir / report_assets_prefix(markdown_path.stem)
     if assets_path.exists() and not assets_path.is_dir():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -807,6 +823,12 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
         )
 
     report_path.unlink()
+    if markdown_path != report_path and markdown_path.is_file():
+        markdown_path.unlink()
+    if package_path.is_file():
+        package_path.unlink()
+    if appendix_path.is_file():
+        appendix_path.unlink()
     deleted_assets = False
     if assets_path.is_dir():
         shutil.rmtree(assets_path)
@@ -1047,12 +1069,20 @@ def download_reports() -> StreamingResponse:
                 detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
             )
 
+        packages = sorted(
+            path
+            for path in reports_dir.iterdir()
+            if path.suffix.lower() == ".zip" and not path.is_symlink() and path.is_file()
+        )
         reports = sorted(
             path
             for path in reports_dir.iterdir()
-            if path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file()
+            if path.suffix.lower() == ".md"
+            and "_appendix" not in path.stem
+            and not path.is_symlink()
+            and path.is_file()
         )
-        if not reports:
+        if not packages and not reports:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
@@ -1061,8 +1091,17 @@ def download_reports() -> StreamingResponse:
         archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
         try:
             with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
+                for package in packages:
+                    zipped.write(package, arcname=package.name)
                 for report in reports:
-                    zipped.write(report, arcname=report.name)
+                    if not any(
+                        package.stem == report.stem
+                        for package in packages
+                    ):
+                        zipped.write(report, arcname=report.name)
+                        appendix = reports_dir / build_appendix_filename(report.stem)
+                        if appendix.is_file() and not appendix.is_symlink():
+                            zipped.write(appendix, arcname=appendix.name)
             archive.seek(0)
         except Exception:
             archive.close()

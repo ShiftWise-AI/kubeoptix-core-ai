@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
 import unicodedata
 from base64 import b64encode
 from collections import Counter
@@ -2810,7 +2811,7 @@ def _prepare_report_content(content: str) -> str:
 
 
 class MarkdownReportGenerator:
-    """Monta relatório Markdown completo a partir de um ``AssessmentBundle``."""
+    """Monta o relatório principal e o apêndice a partir de um ``AssessmentBundle``."""
 
     def __init__(self, locale: str | None = None) -> None:
         self._locale = validate_locale(
@@ -2823,6 +2824,24 @@ class MarkdownReportGenerator:
         *,
         assets_dir: Path | None = None,
     ) -> str:
+        main, _ = self.generate_parts(bundle, assets_dir=assets_dir)
+        return main
+
+    def generate_appendix(
+        self,
+        bundle: AssessmentBundle,
+        *,
+        assets_dir: Path | None = None,
+    ) -> str:
+        _, appendix = self.generate_parts(bundle, assets_dir=assets_dir)
+        return appendix
+
+    def generate_parts(
+        self,
+        bundle: AssessmentBundle,
+        *,
+        assets_dir: Path | None = None,
+    ) -> tuple[str, str]:
         report = bundle.analysis
         ctx = bundle.context
         diag = bundle.diagnostic
@@ -3213,6 +3232,14 @@ class MarkdownReportGenerator:
             "",
             "---",
             "",
+            f"## {translate_report('Apêndice', self._locale)}",
+            "",
+            (
+                f"- {translate_report('Apêndice', self._locale)}:"
+                f" `{build_appendix_filename(report.namespace)}`"
+            ),
+        ]
+        appendix_sections = [
             "# Apêndices",
             "",
             "## Apêndice A — Registro de fontes e evidências",
@@ -3290,22 +3317,41 @@ class MarkdownReportGenerator:
             "",
             _acronyms_legend(),
         ]
-        content = translate_report("\n".join(sections) + "\n", self._locale)
+        main_content = translate_report("\n".join(sections) + "\n", self._locale)
+        appendix_content = translate_report(
+            "\n".join(appendix_sections) + "\n",
+            self._locale,
+        )
         if ctx.quantum_evidence is not None:
             from kubeoptix_core_ai.report.quantum import render_route_tls_observations
 
             certificate += "\n\n" + render_route_tls_observations(
                 ctx.quantum_evidence, self._locale, ctx.assessment_certificates,
             )
-        content = content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
+        main_content = main_content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
 
         navigation = [f"### {translate_report('Navegação do relatório', self._locale)}", ""]
         navigation.extend(
             f"- {_section_link(title, title)}"
-            for title in re.findall(r"^## (.+)$", content, re.MULTILINE)
+            for title in re.findall(r"^## (.+)$", main_content, re.MULTILINE)
         )
-        content = content.replace("{REPORT_NAVIGATION}", "\n".join(navigation))
-        return embed_markdown_images(_prepare_report_content(content), markdown_dir=None)
+        main_content = main_content.replace(
+            "{REPORT_NAVIGATION}", "\n".join(navigation)
+        )
+        main_content = embed_markdown_images(
+            _prepare_report_content(main_content),
+            markdown_dir=None,
+        )
+        appendix_content = embed_markdown_images(
+            _prepare_report_content(appendix_content),
+            markdown_dir=None,
+        )
+        return main_content, appendix_content
+
+
+def build_appendix_filename(namespace: str) -> str:
+    clean_namespace = namespace.removeprefix("ml-")
+    return f"ml-{clean_namespace}_appendix.md"
 
 
 def write_assessment_report(
@@ -3321,11 +3367,59 @@ def write_assessment_report(
     assets_prefix = report_assets_prefix(bundle.analysis.namespace)
     assets_dir = output_dir / assets_prefix
     path = output_dir / f"ml-{clean_namespace}.md"
-    content = MarkdownReportGenerator(locale).generate(bundle, assets_dir=assets_dir)
+    package_path = output_dir / build_package_filename(bundle.analysis.namespace)
+    if package_path.is_file():
+        package_path.unlink()
+    generator = MarkdownReportGenerator(locale)
+    content, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
     if inline_images:
         content = embed_markdown_images(content, markdown_dir=output_dir)
+        appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
     path.write_bytes(content.encode(REPORT_FILE_ENCODING))
+    appendix_path = output_dir / build_appendix_filename(bundle.analysis.namespace)
+    appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
     return path
+
+
+def build_package_filename(namespace: str) -> str:
+    clean_namespace = namespace.removeprefix("ml-")
+    return f"ml-{clean_namespace}.zip"
+
+
+def write_assessment_package(
+    bundle: AssessmentBundle,
+    output_dir: Path,
+    *,
+    inline_images: bool = True,
+    locale: str | None = None,
+) -> Path:
+    """Gera o relatório, o apêndice e o pacote ZIP de entrega."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    clean_namespace = bundle.analysis.namespace.removeprefix("ml-")
+    assets_prefix = report_assets_prefix(bundle.analysis.namespace)
+    assets_dir = output_dir / assets_prefix
+    report_path = output_dir / f"ml-{clean_namespace}.md"
+    appendix_path = output_dir / build_appendix_filename(bundle.analysis.namespace)
+    generator = MarkdownReportGenerator(locale)
+    content, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
+    if inline_images:
+        content = embed_markdown_images(content, markdown_dir=output_dir)
+        appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
+    report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
+    appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
+    package_path = output_dir / build_package_filename(bundle.analysis.namespace)
+    with zipfile.ZipFile(
+        package_path,
+        mode="w",
+        compression=zipfile.ZIP_DEFLATED,
+    ) as archive:
+        archive.write(report_path, arcname=report_path.name)
+        archive.write(appendix_path, arcname=appendix_path.name)
+        if not inline_images and assets_dir.is_dir():
+            for asset in sorted(assets_dir.rglob("*")):
+                if asset.is_file() and not asset.is_symlink():
+                    archive.write(asset, arcname=asset.relative_to(output_dir).as_posix())
+    return package_path
 
 
 def write_assessment_pdf(
@@ -3346,17 +3440,16 @@ def write_assessment_pdf(
             "PDF export requires Pandoc. Generate the Markdown report instead "
             "or install Pandoc with a PDF engine."
         )
-    markdown_path = write_assessment_report(
-        bundle,
-        output_dir,
-        inline_images=True,
-        locale=locale,
-    )
     output_dir.mkdir(parents=True, exist_ok=True)
     clean_namespace = bundle.analysis.namespace.removeprefix("ml-")
     pdf_path = output_dir / f"ml-{clean_namespace}.pdf"
     pdf_source = output_dir / f".{pdf_path.stem}.pdf-source.md"
-    pdf_content = markdown_path.read_text(encoding=REPORT_FILE_ENCODING)
+    assets_dir = output_dir / report_assets_prefix(bundle.analysis.namespace)
+    generator = MarkdownReportGenerator(locale)
+    markdown, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
+    markdown = embed_markdown_images(markdown, markdown_dir=output_dir)
+    appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
+    pdf_content = f"{markdown.rstrip()}\n\n{appendix.lstrip()}"
     pdf_content = pdf_content.replace("babel-lang: brazil\n", "")
     pdf_content = pdf_content.replace("lang: pt-BR\n", "lang: en-US\n")
     pdf_source.write_text(pdf_content, encoding=REPORT_FILE_ENCODING)

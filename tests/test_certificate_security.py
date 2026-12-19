@@ -137,7 +137,8 @@ def test_platform_ca_metadata_is_retained_but_not_assessed(
     assert "excluded from this assessment" in section
     assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
     assert "configmaps/kube-root-ca.crt/ca.crt#1" not in section
-    assert "configmaps/openshift-service-ca.crt" in markdown.split("## 9.", 1)[1]
+    appendix = MarkdownReportGenerator("en-US").generate_appendix(bundle)
+    assert "configmaps/openshift-service-ca.crt" in appendix
 
 
 @pytest.mark.parametrize(

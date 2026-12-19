@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,8 @@ from kubeoptix_core_ai.errors import AnalyzerError, ConfigurationError
 from kubeoptix_core_ai.report.markdown import (
     REPORT_FILE_ENCODING,
     MarkdownReportGenerator,
+    build_appendix_filename,
+    build_package_filename,
 )
 from kubeoptix_core_ai.report.i18n import resolve_system_locale
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
@@ -172,18 +175,34 @@ class AssessmentService:
             assets_dir = self._reports_dir / report_assets_prefix(namespace)
             if progress is not None:
                 progress.markdown_started()
-            content = MarkdownReportGenerator(locale).generate(
-                bundle, assets_dir=assets_dir
+            generator = MarkdownReportGenerator(locale)
+            content, appendix = generator.generate_parts(
+                bundle,
+                assets_dir=assets_dir,
             )
             content = embed_markdown_images(content, markdown_dir=self._reports_dir)
             report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
+            appendix_path = self._reports_dir / build_appendix_filename(namespace)
+            appendix = embed_markdown_images(
+                appendix,
+                markdown_dir=self._reports_dir,
+            )
+            appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
+            package_path = self._reports_dir / build_package_filename(namespace)
+            with zipfile.ZipFile(
+                package_path,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+            ) as archive:
+                archive.write(report_path, arcname=report_path.name)
+                archive.write(appendix_path, arcname=appendix_path.name)
             if progress is not None:
-                progress.namespace_report_written(str(report_path))
+                progress.namespace_report_written(str(package_path))
 
             reports.append(
                 NamespaceReportResult(
                     namespace=namespace,
-                    report_path=report_path,
+                    report_path=package_path,
                     workloads_analyzed=bundle.analysis.workloads_analyzed,
                     finding_count=bundle.analysis.finding_count,
                     evidence_status_counts=dict(
