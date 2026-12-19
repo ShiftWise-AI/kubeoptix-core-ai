@@ -2045,16 +2045,16 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     ]
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     findings = sorted(report.findings, key=lambda finding: (order[finding.severity], finding.id))
-    seen_summaries: set[str] = set()
+    seen_findings: set[tuple[str, Severity]] = set()
     for group in group_identical_res_findings(findings):
         finding = group[0]
         token = semantic_label(finding.severity.value, locale).split(" ", 1)[0]
-        summary = grouped_finding_analysis_locale(group, locale)
-        if summary in seen_summaries:
+        finding_key = (finding.analysis, finding.severity)
+        if finding_key in seen_findings:
             continue
-        seen_summaries.add(summary)
-        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {summary}")
-        if len(seen_summaries) >= 5:
+        seen_findings.add(finding_key)
+        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {finding.analysis}")
+        if len(seen_findings) >= 5:
             break
     if not findings:
         lines.append("_Nenhum finding nesta categoria._")
