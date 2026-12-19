@@ -585,7 +585,9 @@ def _nice_resource_max(values: list[float], resource: str) -> float:
         increment = 250
         return float(max(increment, ((int(maximum) + increment - 1) // increment) * increment))
     increment = 512
-    return float(max(increment, ((int(maximum / 1024**2) + increment - 1) // increment) * 1024**2))
+    maximum_mib = maximum / 1024**2
+    rounded_mib = max(increment, ((int(maximum_mib) + increment - 1) // increment) * increment)
+    return float(rounded_mib * 1024**2)
 
 
 def render_workload_sizing_png(
@@ -691,9 +693,11 @@ def render_workload_sizing_png(
             maximum = _nice_resource_max(scale_values, resource)
             plot_left = card_x + 24 + name_width + 10
             plot_width = 640 - 24 - name_width - 10 - text_width - 24
-            drawing.append(drawsvg.Rectangle(
-                plot_left, y, plot_width, 24, rx=5, fill=limit_color,
-            ))
+            if limit is not None:
+                limit_width = plot_width * min(limit / maximum, 1)
+                drawing.append(drawsvg.Rectangle(
+                    plot_left, y, limit_width, 24, rx=5, fill=limit_color,
+                ))
             if request is not None:
                 request_width = plot_width * min(request / maximum, 1)
                 drawing.append(drawsvg.Rectangle(

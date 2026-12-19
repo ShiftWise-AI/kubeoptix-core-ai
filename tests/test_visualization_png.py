@@ -42,6 +42,44 @@ def test_safe_asset_filename() -> None:
     assert safe_asset_filename("ext_comm/route-a") == "ext_comm_route-a.png"
 
 
+def test_workload_sizing_memory_request_and_limit_use_distinct_bar_colors(tmp_path: Path) -> None:
+    workload = _workload("application-api")
+    source = workload.source
+    container = workload.containers[0].model_copy(update={
+        "memory_request": parse_memory_quantity(
+            "256Mi",
+            source=source,
+            field_path="spec.template.spec.containers[0].resources.requests.memory",
+        ),
+        "memory_limit": parse_memory_quantity(
+            "512Mi",
+            source=source,
+            field_path="spec.template.spec.containers[0].resources.limits.memory",
+        ),
+    })
+    workload = workload.model_copy(update={"containers": (container,)})
+    bundle = _bundle(workloads=(workload,))
+
+    renderer = PngRenderer(tmp_path)
+    renderer.render_workload_sizing("pt-BR", bundle=bundle)
+
+    svg = tmp_path / "workload_sizing.svg"
+    drawing = ET.parse(svg)
+    memory_rectangles = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") in ("#5EEAD4", "#0F766E")
+        and element.get("height") == "24"
+    ]
+    fills = {element.get("fill") for element in memory_rectangles}
+    widths = {
+        element.get("fill"): float(element.get("width", "0"))
+        for element in memory_rectangles
+    }
+
+    assert fills == {"#5EEAD4", "#0F766E"}
+    assert widths["#5EEAD4"] > widths["#0F766E"]
+
+
 def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
     renderer = PngRenderer(tmp_path)
     for method_name in (
