@@ -54,6 +54,30 @@ def test_probes_missing_on_backend(backend_workload) -> None:
     assert "não comprova deadlock" in (liveness[0].limitation or "")
 
 
+@pytest.mark.parametrize("kind", ["Job", "CronJob"])
+def test_batch_workloads_do_not_get_service_readiness_findings(
+    backend_workload, kind: str,
+) -> None:
+    workload = backend_workload.model_copy(update={"kind": kind})
+    builder = FindingBuilder()
+
+    analyze_probes(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace=workload.namespace,
+                workloads=(workload,),
+            ),
+            nodes=(),
+        ),
+        builder,
+    )
+
+    assert not any(
+        "não define readinessProbe" in finding.analysis
+        for finding in builder.findings
+    )
+
+
 def test_probe_failures_are_correlated_with_events(backend_workload) -> None:
     source = backend_workload.source
     probe = ProbeSpec(

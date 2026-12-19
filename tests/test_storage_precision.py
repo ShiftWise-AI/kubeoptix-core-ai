@@ -5,9 +5,15 @@ from pathlib import Path
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.storage import analyze_storage
+from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.quota import ResourceQuotaSpec
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec, VolumeSpec
-from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, Workload
+from kubeoptix_core_ai.models.workload import (
+    NamespaceWorkloadBundle,
+    PodPlacement,
+    Workload,
+)
 from kubeoptix_core_ai.parsers.pvc import (
     parse_persistent_volume,
     parse_pvc,
@@ -15,6 +21,8 @@ from kubeoptix_core_ai.parsers.pvc import (
     parse_storage_class,
     parse_volume_snapshot,
 )
+from kubeoptix_core_ai.parsers.workload_controller import parse_workload_controller
+from kubeoptix_core_ai.report.markdown import _storage_table
 
 
 def _source(name: str, kind: str = "PersistentVolumeClaim") -> DataSourceRef:
@@ -199,4 +207,137 @@ def test_absent_pv_does_not_make_bound_pvc_nonexistent() -> None:
 
     assert not any("PVC referenciado não encontrado" in item.analysis for item in builder.findings)
     assert any("não invalida o PVC" in (item.limitation or "") for item in builder.findings)
+
+
+def test_storage_table_combines_pvcs_templates_quota_and_failed_mounts() -> None:
+    workload_source = _source("api", "StatefulSet")
+    workload = Workload(
+        namespace="example",
+        name="api",
+        app_group="api",
+        kind="StatefulSet",
+        volumes=(
+            VolumeSpec(
+                name="data",
+                volume_type="persistentVolumeClaim",
+                claim_name="assessment-data",
+                source=FieldRef(
+                    file_path=workload_source.file_path,
+                    field_path="spec.template.spec.volumes[0]",
+                ),
+            ),
+        ),
+        volume_claim_templates=("harvester-app-data",),
+        placements=(
+            PodPlacement(
+                pod_name="api-0",
+                workload_name="api",
+                namespace="example",
+                source=_source("api-0", "Pod"),
+            ),
+        ),
+        source=workload_source,
+    )
+    event = EventSpec(
+        name="api-mount-failed",
+        namespace="example",
+        event_type="Warning",
+        reason="FailedMount",
+        message='Mount failed: persistentvolumeclaim "pvc-558ec3c1-abc" is not bound',
+        involved_kind="Pod",
+        involved_name="api-0",
+        source=_source("api-mount-failed", "Event"),
+    )
+    quota = ResourceQuotaSpec(
+        name="storage-budget",
+        namespace="example",
+        hard={"persistentvolumeclaims": "10"},
+        used={"persistentvolumeclaims": "4"},
+        source=_source("storage-budget", "ResourceQuota"),
+    )
+    existing_pvc = PersistentVolumeClaimSpec(
+        name="collected-data",
+        namespace="example",
+        phase="Bound",
+        storage_class="fast",
+        source=_source("collected-data"),
+    )
+    generated_pvc = PersistentVolumeClaimSpec(
+        name="harvester-app-data-api-0",
+        namespace="example",
+        phase="Bound",
+        source=_source("harvester-app-data-api-0"),
+    )
+    ctx = AnalysisContext(
+        bundle=NamespaceWorkloadBundle(
+            namespace="example",
+            workloads=(workload,),
+            pvcs=(existing_pvc, generated_pvc),
+            resource_quotas=(quota,),
+            events=(event,),
+        ),
+        nodes=(),
+    )
+
+    table = _storage_table(ctx)
+
+    for expected in (
+        "collected-data",
+        "assessment-data",
+        "harvester-app-data",
+        "harvester-app-data-api-0",
+        "pvc-558ec3c1-abc",
+        "ResourceQuota/storage-budget",
+        "4 / 10",
+        "Warning FailedMount",
+        "`api`",
+    ):
+        assert expected in table
+    generated_claim_row = next(
+        line for line in table.splitlines() if "`harvester-app-data-api-0`" in line
+    )
+    assert "`api`" in generated_claim_row
+
+
+def test_storage_table_reports_no_data_only_when_all_signals_are_absent() -> None:
+    ctx = AnalysisContext(
+        bundle=NamespaceWorkloadBundle(namespace="example", workloads=()),
+        nodes=(),
+    )
+    assert _storage_table(ctx) == "_Nenhum dado disponível._"
+
+
+def test_statefulset_parser_keeps_volume_claim_template_names(tmp_path: Path) -> None:
+    path = tmp_path / "statefulset.yaml"
+    path.write_text(
+        """apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: database
+  namespace: example
+spec:
+  selector:
+    matchLabels:
+      app: database
+  serviceName: database
+  template:
+    metadata:
+      labels:
+        app: database
+    spec:
+      containers:
+      - name: database
+        image: database:1
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: [ReadWriteOnce]
+""",
+        encoding="utf-8",
+    )
+
+    workload = parse_workload_controller(path)
+
+    assert workload.volume_claim_templates == ("data",)
 

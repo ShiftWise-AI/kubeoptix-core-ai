@@ -15,6 +15,7 @@ from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, PodPlacement, Workload
 from kubeoptix_core_ai.parsers.csv import (
     catalog_keys_for_packagemanifest,
+    operator_upgrade_status,
     packagemanifest_lookup_stems,
     parse_clusterserviceversion,
     parse_packagemanifest,
@@ -279,3 +280,64 @@ def test_operator_upgrade_finding_per_csv() -> None:
     assert oper[0].severity.value == "MEDIUM"
     assert "Copied" in oper[0].analysis
     assert any("0.42.0" in item.value for item in oper[0].evidence)
+
+
+@pytest.mark.parametrize(
+    ("installed", "catalog", "expected"),
+    [
+        ("cert-manager.v0.12.2", "cert-manager.v0.12.0", "AtLatestKnown"),
+        ("cert-manager.v0.12.0", "cert-manager.v0.12.2", "UpgradeAvailable"),
+        ("operator.v1.2.0-rc.1", "operator.v1.2.0", "UpgradeAvailable"),
+        ("operator.v1.2.0+build.2", "operator.v1.2.0+build.1", "AtLatestKnown"),
+        ("operator.v1.2.0-rc.2", "operator.v1.2.0-rc.10", "UpgradeAvailable"),
+    ],
+)
+def test_operator_upgrade_status_uses_semver_precedence(
+    installed: str,
+    catalog: str,
+    expected: str,
+) -> None:
+    assert operator_upgrade_status(installed, None, catalog) == expected
+
+
+def test_operator_upgrade_status_prefers_installed_csv_version() -> None:
+    assert operator_upgrade_status(
+        "cert-manager.v0.12.2",
+        "0.12.2",
+        "cert-manager.v0.12.0",
+    ) == "AtLatestKnown"
+
+
+def test_newer_installed_operator_does_not_emit_upgrade_finding() -> None:
+    op = OperatorCSVSpec(
+        name="cert-manager.v0.12.2",
+        version="0.12.2",
+        package_name="cert-manager",
+        default_channel="stable",
+        channel_current_csv="cert-manager.v0.12.0",
+        upgrade_status=operator_upgrade_status(
+            "cert-manager.v0.12.2",
+            "0.12.2",
+            "cert-manager.v0.12.0",
+        ),
+        source=DataSourceRef(
+            file_path="/tmp/cert-manager.yaml",
+            resource_kind="ClusterServiceVersion",
+            resource_name="cert-manager.v0.12.2",
+        ),
+    )
+    builder = FindingBuilder()
+
+    analyze_inventory(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="cert-manager",
+                workloads=(),
+                operators=(op,),
+            ),
+            nodes=(),
+        ),
+        builder,
+    )
+
+    assert not any(finding.category == "OPER" for finding in builder.findings)

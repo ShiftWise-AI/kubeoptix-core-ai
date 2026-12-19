@@ -10,6 +10,7 @@ from kubeoptix_core_ai.models.inventory import (
     DependencyStatus,
     ServiceEndpointsSpec,
 )
+from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.source import FieldRef
 from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
 
@@ -80,6 +81,7 @@ def build_dependency_edges(
     pvcs: tuple,
     service_accounts: tuple = (),
     external_secrets: tuple = (),
+    certificates: tuple[CertificateSpec, ...] = (),
 ) -> tuple[DependencyEdge, ...]:
     service_index = _by_name(services, namespace=namespace)
     endpoint_index: dict[str, list[ServiceEndpointsSpec]] = defaultdict(list)
@@ -91,6 +93,12 @@ def build_dependency_edges(
         "ConfigMap": _by_name(configmaps, namespace=namespace),
         "Secret": _by_name(secrets, namespace=namespace),
         "PersistentVolumeClaim": _by_name(pvcs, namespace=namespace),
+    }
+    certificate_sources_by_secret = {
+        certificate.secret_name.lower(): certificate.source
+        for certificate in certificates
+        if certificate.namespace in {"", namespace}
+        and certificate.source.resource_kind == "Secret"
     }
     edges: list[DependencyEdge] = []
 
@@ -117,6 +125,33 @@ def build_dependency_edges(
                 sources=(route.source, *sources),
             )
         )
+        if route.tls_secret:
+            secret_name = route.tls_secret
+            candidates = resource_indexes["Secret"].get(secret_name.lower(), [])
+            certificate_source = certificate_sources_by_secret.get(secret_name.lower())
+            status = (
+                DependencyStatus.MATCHED
+                if candidates or certificate_source
+                else DependencyStatus.UNMATCHED
+            )
+            edges.append(
+                DependencyEdge(
+                    source_kind="Route",
+                    source_name=route.name,
+                    target_kind="Secret",
+                    target_name=secret_name,
+                    relation="tls_certificate",
+                    status=status,
+                    namespace=namespace,
+                    description="Route TLS certificate Secret correlation",
+                    evidence=(
+                        _field(route.source.file_path, "spec.tls.externalCertificate.name"),
+                    ),
+                    sources=(route.source,)
+                    + tuple(candidate.source for candidate in candidates[:1])
+                    + ((certificate_source,) if certificate_source else ()),
+                )
+            )
 
     for service in services:
         if service.selector:
@@ -290,9 +325,18 @@ def build_dependency_edges(
         for reference in workload.resource_references:
             index = resource_indexes.get(reference.resource_kind)
             candidates = index.get(reference.name.lower(), []) if index else []
+            certificate_source = (
+                certificate_sources_by_secret.get(reference.name.lower())
+                if reference.resource_kind == "Secret"
+                else None
+            )
             status = DependencyStatus.MATCHED
             if not candidates:
-                status = DependencyStatus.UNMATCHED
+                status = (
+                    DependencyStatus.MATCHED
+                    if certificate_source
+                    else DependencyStatus.UNMATCHED
+                )
             elif len(candidates) > 1:
                 status = DependencyStatus.AMBIGUOUS
             else:
@@ -303,8 +347,10 @@ def build_dependency_edges(
                     status = DependencyStatus.STALE
                 elif phase in {"Lost", "Failed"}:
                     status = DependencyStatus.STALE
-            sources = (workload.source,) + tuple(
-                candidate.source for candidate in candidates[:1]
+            sources = (
+                (workload.source,)
+                + tuple(candidate.source for candidate in candidates[:1])
+                + ((certificate_source,) if certificate_source else ())
             )
             edges.append(
                 DependencyEdge(
@@ -332,9 +378,10 @@ def build_dependency_edges(
         )
         for relation, secret_name in pull_refs:
             candidates = resource_indexes["Secret"].get(secret_name.lower(), [])
+            certificate_source = certificate_sources_by_secret.get(secret_name.lower())
             status = (
                 DependencyStatus.MATCHED
-                if len(candidates) == 1
+                if len(candidates) == 1 or certificate_source
                 else DependencyStatus.AMBIGUOUS
                 if candidates
                 else DependencyStatus.UNMATCHED
@@ -356,7 +403,8 @@ def build_dependency_edges(
                         ),
                     ),
                     sources=(service_account.source,)
-                    + tuple(candidate.source for candidate in candidates[:1]),
+                    + tuple(candidate.source for candidate in candidates[:1])
+                    + ((certificate_source,) if certificate_source else ()),
                 )
             )
 

@@ -56,8 +56,13 @@ def analyze_clustering(
     namespace: str,
     config: MLConfig,
     builder: MLFindingBuilder,
+    *,
+    total_workloads: int | None = None,
+    excluded_batch: int = 0,
+    excluded_without_profile: int = 0,
 ) -> None:
     n = features.workload_count
+    namespace_total = total_workloads if total_workloads is not None else n
     if n < config.min_workloads_cluster:
         return
 
@@ -92,6 +97,20 @@ def analyze_clustering(
         for _, names in sorted(clusters.items(), key=lambda item: min(item[1]))
     ]
     cluster_summary = "; ".join(f"[{group}]" for group in canonical_groups)
+    role = features.role_at(0)
+    filtered_types = []
+    if excluded_batch:
+        filtered_types.append(f"{excluded_batch} Job/CronJob")
+    if excluded_without_profile:
+        filtered_types.append(
+            f"{excluded_without_profile} workload(s) sem requests/limits numéricos "
+            "(inclui BestEffort)"
+        )
+    filtered_summary = (
+        f" Excluídos: {', '.join(filtered_types)}."
+        if filtered_types
+        else ""
+    )
     builder.add(
         category="MLCLUST",
         severity=Severity.INFO,
@@ -108,8 +127,9 @@ def analyze_clustering(
             ),
         ),
         analysis=(
-            f"K-Means (k={k}) agrupou os {n} workloads do namespace em "
-            f"perfis numéricos: {cluster_summary}."
+            f"K-Means (k={k}) agrupou {n} workload(s) com perfil numérico "
+            f"elegível de {namespace_total} workloads do namespace, no papel `{role}`: "
+            f"{cluster_summary}.{filtered_summary}"
         ),
         impact=(
             "Facilita comparar right-sizing entre workloads do mesmo grupo "

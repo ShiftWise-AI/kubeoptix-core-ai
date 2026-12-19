@@ -43,7 +43,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     namespace = ctx.namespace
 
     for workload in ctx.workloads:
-        if workload.kind == "Job" and _job_completed(workload):
+        if workload.is_job_completed:
             continue
         desired = workload.replicas_desired
         current = workload.replicas_current
@@ -286,16 +286,6 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             )
 
     _analyze_cross_workload_concentration(ctx, builder)
-
-
-def _job_completed(workload: Workload) -> bool:
-    if workload.job_completed:
-        return True
-    return (
-        not workload.replicas_current
-        and len(workload.placements) >= (workload.replicas_desired or 1)
-        and all(pod.phase == "Succeeded" for pod in workload.placements)
-    )
 
 
 def _replica_status_value(

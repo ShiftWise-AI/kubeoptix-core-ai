@@ -179,6 +179,26 @@ def infer_workload_role(workload: Workload) -> str:
     return "service"
 
 
+def has_numeric_resource_profile(workload: Workload) -> bool:
+    return any(
+        quantity is not None
+        for container in workload.containers
+        for quantity in (
+            container.cpu_request,
+            container.cpu_limit,
+            container.memory_request,
+            container.memory_limit,
+        )
+    )
+
+
+def is_clustering_eligible(workload: Workload) -> bool:
+    return (
+        workload.kind not in {"Job", "CronJob"}
+        and has_numeric_resource_profile(workload)
+    )
+
+
 def build_feature_matrix(workloads: tuple[Workload, ...]) -> FeatureMatrix:
     """Monta matriz (n_workloads × n_features) para o namespace."""
     if not workloads:

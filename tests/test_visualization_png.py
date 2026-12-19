@@ -289,6 +289,24 @@ def _bundle(*, findings=(), workloads=(), events=()):
     return SimpleNamespace(analysis=SimpleNamespace(findings=tuple(findings)), context=context)
 
 
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "🟢 Concluído"),
+        ("en-US", "🟢 Completed"),
+        ("es-ES", "🟢 Completado"),
+        ("it-IT", "🟢 Completato"),
+    ],
+)
+def test_completed_job_scorecard_shows_completed_state(locale: str, expected: str) -> None:
+    job = _workload("batch", "Job").model_copy(update={
+        "job_completed": True,
+        "replicas_current": 0,
+    })
+
+    assert issue106._workload_status(job, (), "REPLICA", locale) == expected
+
+
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_findings_pareto_keeps_top_nine_and_merges_tail(tmp_path: Path, locale: str) -> None:
     findings = [_finding("CRIT", Severity.CRITICAL)] + [

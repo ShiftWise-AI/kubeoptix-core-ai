@@ -167,12 +167,19 @@ def render_findings_pareto_png(
     save_drawing(drawing, output_path)
 
 
-def _workload_status(workload: Workload, findings: tuple[Any, ...], category: str) -> str:
+def _workload_status(
+    workload: Workload,
+    findings: tuple[Any, ...],
+    category: str,
+    locale: str,
+) -> str:
     matching = [
         finding for finding in findings
         if finding.workload == workload.name and finding.category == category
     ]
     if not matching:
+        if category == "REPLICA" and workload.is_job_completed:
+            return f"🟢 {_t('Concluído', locale)}"
         return "🟢"
     if any(f.severity in (Severity.CRITICAL, Severity.HIGH) for f in matching):
         return "🔴"
@@ -213,7 +220,7 @@ def render_workload_scorecard_png(
             ))
             value = "🟠"
             if workloads:
-                value = _workload_status(workloads[row], findings, category)
+                value = _workload_status(workloads[row], findings, category, locale)
             drawing.append(drawsvg.Text(
                 value, 14, x + 66, centered_text_y(y, 28, 14),
                 fill=_THEME["text_primary"], font_family="DejaVu Sans",
@@ -668,7 +675,10 @@ def render_ml_insights_png(
     *,
     locale: str = "pt-BR",
 ) -> None:
-    from kubeoptix_core_ai.ml.features import infer_workload_role
+    from kubeoptix_core_ai.ml.features import (
+        has_numeric_resource_profile,
+        infer_workload_role,
+    )
 
     findings = _bundle_findings(bundle)
     workloads = _bundle_workloads(bundle)
@@ -682,11 +692,23 @@ def render_ml_insights_png(
         cards.append((f"{label} · {'/'.join(roles)}" if roles else label, names))
     unclustered = [workload for workload in workloads if workload.name not in clustered]
     batch = [workload for workload in unclustered if workload.kind in {"Job", "CronJob"}]
-    others = [workload for workload in unclustered if workload.kind not in {"Job", "CronJob"}]
+    without_profile = [
+        workload
+        for workload in unclustered
+        if workload.kind not in {"Job", "CronJob"}
+        and not has_numeric_resource_profile(workload)
+    ]
+    excluded_names = {workload.name for workload in (*batch, *without_profile)}
+    others = [workload for workload in unclustered if workload.name not in excluded_names]
     if others:
         cards.append((_t("Sem cluster (amostra insuficiente)", locale), [w.name for w in others]))
     if batch:
         cards.append((_t("Jobs/CronJobs (fora do K-Means)", locale), [w.name for w in batch]))
+    if without_profile:
+        cards.append((
+            _t("Sem requests/limits numéricos (fora do K-Means)", locale),
+            [workload.name for workload in without_profile],
+        ))
     if not cards:
         cards.append((_t("Clusters", locale), [
             finding.workload for finding in findings if finding.category == "MLSIM" and finding.workload
@@ -699,6 +721,11 @@ def render_ml_insights_png(
         subtitle += " " + _t(
             "Jobs/CronJobs excluídos das features numéricas do K-Means: {count}.", locale,
         ).format(count=len(batch))
+    if without_profile:
+        subtitle += " " + _t(
+            "Workloads sem requests/limits numéricos excluídos do K-Means: {count}.",
+            locale,
+        ).format(count=len(without_profile))
 
     per_row, card_gap, font, line_h = 4, 18, 13, 20
     card_w = (WIDTH - OUTER_PADDING * 2 - card_gap * (per_row - 1)) / per_row

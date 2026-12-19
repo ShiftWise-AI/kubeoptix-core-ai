@@ -138,6 +138,64 @@ def test_pending_without_node_selector_is_still_reported() -> None:
     assert "sem restrições" not in pending_finding.analysis
 
 
+def test_single_worker_with_distribution_rules_reports_physical_limit() -> None:
+    workload = Workload(
+        namespace="payments",
+        name="api",
+        app_group="payments",
+        kind="Deployment",
+        replicas_desired=2,
+        affinity={
+            "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                    {"weight": 100, "podAffinityTerm": {}},
+                ],
+            },
+        },
+        placements=(
+            PodPlacement(
+                pod_name="api-0",
+                workload_name="api",
+                namespace="payments",
+                node_name="worker-1",
+                source=_source("Pod", "api-0"),
+            ),
+            PodPlacement(
+                pod_name="api-1",
+                workload_name="api",
+                namespace="payments",
+                node_name="worker-1",
+                source=_source("Pod", "api-1"),
+            ),
+        ),
+        source=_source("Deployment", "api"),
+    )
+    builder = FindingBuilder()
+
+    analyze_workload_node(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(namespace="payments", workloads=(workload,)),
+            nodes=(
+                WorkNode(
+                    name="worker-1",
+                    role="worker",
+                    source=_source("Node", "worker-1"),
+                ),
+            ),
+        ),
+        builder,
+    )
+
+    finding = next(
+        finding
+        for finding in builder.findings
+        if finding.category == "WNODE" and "possui 2 pod(s)" in finding.analysis
+    )
+    assert finding.recommendation is None
+    assert "apenas 1 worker node" in finding.analysis
+    assert "fisicamente limitada" in finding.impact
+
+
 def test_pool_request_ratio_is_omitted_without_workloads() -> None:
     node = parse_node(FIXTURES / "node_osc3dv0117.yaml")
     builder = FindingBuilder()

@@ -19,7 +19,7 @@ from kubeoptix_core_ai.models.workload import (
     Workload,
 )
 from kubeoptix_core_ai.parsers.workload_controller import parse_workload_controller
-from kubeoptix_core_ai.report.markdown import _action_plan_table
+from kubeoptix_core_ai.report.markdown import _action_plan_table, _replicas_display
 
 _SOURCE = DataSourceRef(
     file_path="/tmp/api.yaml",
@@ -216,3 +216,4 @@ def test_job_replica_findings_respect_batch_completion(
         assert "nós distintos" not in action_plan
     else:
         assert findings == ()
+        assert _replicas_display(workload) == "🟢 Concluído"

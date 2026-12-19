@@ -66,6 +66,7 @@ from kubeoptix_core_ai.normalize.workload import enrich_workload
 from kubeoptix_core_ai.parsers.configmap import parse_configmap
 from kubeoptix_core_ai.parsers.csv import (
     catalog_keys_for_packagemanifest,
+    operator_upgrade_status,
     packagemanifest_lookup_stems,
     parse_clusterserviceversion,
     parse_packagemanifest,
@@ -344,6 +345,7 @@ class WorkloadLoader:
             pvcs=tuple(pvcs),
             service_accounts=service_accounts,
             external_secrets=external_secrets,
+            certificates=certificates,
         )
 
         try:
@@ -862,8 +864,10 @@ def _load_inventory_resources(
             pkg, channel, channel_csv = catalog
             upgrade = "Unknown"
             if channel_csv:
-                upgrade = (
-                    "AtLatestKnown" if op.name == channel_csv else "UpgradeAvailable"
+                upgrade = operator_upgrade_status(
+                    op.name,
+                    op.version,
+                    channel_csv,
                 )
             op = op.model_copy(
                 update={

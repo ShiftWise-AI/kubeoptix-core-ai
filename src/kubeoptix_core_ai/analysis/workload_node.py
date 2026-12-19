@@ -11,6 +11,7 @@ from kubeoptix_core_ai.analysis.helpers import (
     derive_scheduling_pool_selector,
     format_cpu_millicores,
     format_memory_bytes,
+    has_pod_anti_affinity,
     has_required_node_affinity,
     matching_nodes,
     node_matches_workload,
@@ -27,6 +28,27 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
         return
 
     node_by_name = {n.name: n for n in ctx.nodes}
+    explicitly_marked_workers = tuple(
+        node
+        for node in ctx.nodes
+        if node.role == "worker" or "node-role.kubernetes.io/worker" in node.labels
+    )
+    worker_node_count = len(explicitly_marked_workers)
+    if not explicitly_marked_workers:
+        non_control_plane_nodes = tuple(
+            node
+            for node in ctx.nodes
+            if not any(
+                marker in node.labels
+                for marker in (
+                    "node-role.kubernetes.io/control-plane",
+                    "node-role.kubernetes.io/master",
+                )
+            )
+        )
+        worker_node_count = len(non_control_plane_nodes) or (
+            1 if len(ctx.nodes) == 1 else 0
+        )
 
     # Request por pod vs allocatable do nó
     for workload in ctx.workloads:
@@ -122,6 +144,44 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
         if workload.replicas_desired and workload.replicas_desired >= 2:
             for node_name, count in by_node.items():
                 if count >= 2:
+                    placement_constraints = (
+                        has_pod_anti_affinity(workload)
+                        or bool(workload.topology_spread_constraints)
+                    )
+                    single_worker_cluster = worker_node_count == 1
+                    single_worker_limited = (
+                        single_worker_cluster and placement_constraints
+                    )
+                    if single_worker_cluster:
+                        distribution_state = (
+                            "já declara regras de distribuição"
+                            if placement_constraints
+                            else "não declara regras de distribuição"
+                        )
+                        concentration_analysis = (
+                            f"`{workload.name}` possui {count} pod(s) no nó "
+                            f"`{node_name}`, {distribution_state}, mas o cluster "
+                            "possui apenas 1 worker node."
+                        )
+                    else:
+                        concentration_analysis = (
+                            f"`{workload.name}` possui {count} pod(s) no nó "
+                            f"`{node_name}`."
+                        )
+                    if single_worker_limited:
+                        recommendation = None
+                    elif single_worker_cluster:
+                        recommendation = (
+                            "Adicionar worker nodes para possibilitar distribuição entre nós."
+                        )
+                    elif placement_constraints:
+                        recommendation = (
+                            "Verificar a efetividade das regras de distribuição."
+                        )
+                    else:
+                        recommendation = (
+                            "Configurar podAntiAffinity ou topologySpread."
+                        )
                     builder.add(
                         category="WNODE",
                         severity=Severity.MEDIUM,
@@ -137,12 +197,25 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                                 description="Placements observados",
                                 value=str(dict(by_node)),
                             ),
+                            EvidenceItem(
+                                description="Worker nodes considerados",
+                                value=str(worker_node_count),
+                            ),
                         ),
-                        analysis=(
-                            f"`{workload.name}` possui {count} pod(s) no nó `{node_name}`."
+                        analysis=concentration_analysis,
+                        impact=(
+                            "A distribuição entre falhas de nó é fisicamente limitada "
+                            "pela existência de um único worker."
+                            if single_worker_cluster
+                            else "Reduz resiliência a falha de nó único."
                         ),
-                        impact="Reduz resiliência a falha de nó único.",
-                        recommendation="Configurar podAntiAffinity ou topologySpread.",
+                        recommendation=recommendation,
+                        limitation=(
+                            "As regras declaradas não criam um segundo domínio de falha; "
+                            "seriam necessários mais worker nodes."
+                            if single_worker_limited
+                            else None
+                        ),
                         sources=(workload.source,),
                     )
 

@@ -971,6 +971,8 @@ def _container_mem_request(workload: Workload) -> str:
 
 
 def _replicas_display(workload: Workload) -> str:
+    if workload.is_job_completed:
+        return "🟢 Concluído"
     desired = workload.replicas_desired
     ready = workload.replicas_ready
     if desired is None and ready is None:
@@ -2346,36 +2348,125 @@ def _routes_table(routes: tuple[RouteSpec, ...]) -> str:
 
 
 def _storage_table(ctx: AnalysisContext) -> str:
-    rows: list[tuple[str, ...]] = []
+    pvc_by_name = {pvc.name: pvc for pvc in ctx.pvcs}
     workloads_by_pvc: dict[str, set[str]] = {}
+    events_by_pvc: dict[str, list[EventSpec]] = {}
+    template_claim_prefixes: list[tuple[str, str]] = []
     for workload in ctx.workloads:
         for volume in workload.volumes:
-            if volume.claim_name:
+            if volume.volume_type == "persistentVolumeClaim" and volume.claim_name:
                 workloads_by_pvc.setdefault(volume.claim_name, set()).add(workload.name)
-    for pvc in ctx.pvcs:
+        for template_name in workload.volume_claim_templates:
+            template_claim_prefixes.append(
+                (f"{template_name}-{workload.name}", workload.name)
+            )
+            workloads_by_pvc.setdefault(
+                f"{template_name} (volumeClaimTemplate: {workload.name})", set()
+            ).add(workload.name)
+
+    for event in ctx.events:
+        if event.event_type != "Warning" or event.reason != "FailedMount":
+            continue
+        message = event.message or ""
+        names = set(re.findall(
+            r"persistentvolumeclaim\s+[\"']?([a-z0-9][a-z0-9.-]*)",
+            message,
+            flags=re.IGNORECASE,
+        ))
+        names.update(
+            re.findall(
+                r"\bpvc-[a-z0-9][a-z0-9-]*\b",
+                message,
+                flags=re.IGNORECASE,
+            )
+        )
+        if not names:
+            names.add(f"FailedMount event: {event.name}")
+        for name in names:
+            events_by_pvc.setdefault(name, []).append(event)
+
+    names = set(pvc_by_name) | set(workloads_by_pvc) | set(events_by_pvc)
+    rows: list[tuple[str, ...]] = []
+    for pvc_name in sorted(names):
+        pvc = pvc_by_name.get(pvc_name)
         request = (
             pvc.storage_request.raw
-            if pvc.storage_request is not None
+            if pvc is not None and pvc.storage_request is not None
             else "—"
         )
+        status = (
+            f"{pvc.volume_name or '—'} / {pvc.phase or '—'}"
+            if pvc is not None
+            else "Declarado; PVC não coletado"
+            if "(volumeClaimTemplate:" not in pvc_name
+            else "volumeClaimTemplate"
+        )
+        events = events_by_pvc.get(pvc_name, [])
+        if events:
+            status += f"; Warning FailedMount ({len(events)})"
+        workload_names = set(workloads_by_pvc.get(pvc_name, ()))
+        workload_names.update(
+            workload_name
+            for prefix, workload_name in template_claim_prefixes
+            if pvc_name.startswith(f"{prefix}-")
+        )
+        workload_names.update(
+            name
+            for event in events
+            if (name := ctx.event_workload_name(event))
+        )
+        if events:
+            workload_names.update(f"Event/{event.name}" for event in events)
+        request = f"`{request}`" if request != "—" else request
+        storage_class = pvc.storage_class if pvc is not None else None
+        access_modes = pvc.access_modes if pvc is not None else ()
         rows.append(
             (
-                f"`{pvc.name}`",
-                pvc.storage_class or "—",
-                ", ".join(pvc.access_modes) or "—",
-                f"`{request}`" if request != "—" else request,
-                f"{pvc.volume_name or '—'} / {pvc.phase or '—'}",
-                ", ".join(f"`{name}`" for name in sorted(workloads_by_pvc.get(pvc.name, ())))
-                or "—",
+                f"`{pvc_name}`",
+                storage_class or "—",
+                ", ".join(access_modes) or "—",
+                request,
+                status,
+                ", ".join(f"`{name}`" for name in sorted(workload_names)) or "—",
                 "Não coletado",
             )
         )
+
+    for quota in ctx.resource_quotas:
+        quota_key = next(
+            (
+                key
+                for source in (quota.hard, quota.declared_hard, quota.used)
+                for key in source
+                if key == "persistentvolumeclaims"
+                or key.endswith("/persistentvolumeclaims")
+            ),
+            None,
+        )
+        if quota_key is None:
+            continue
+        hard = quota.hard.get(quota_key, quota.declared_hard.get(quota_key, "—"))
+        used = quota.used.get(quota_key, "—")
+        rows.append(
+            (
+                f"`ResourceQuota/{quota.name}`",
+                "—",
+                "—",
+                f"`{used} / {hard}`",
+                "persistentvolumeclaims",
+                "—",
+                "Não coletado",
+            )
+        )
+
+    if not rows:
+        return "_Nenhum dado disponível._"
     return _md_table(
         (
             "PVC",
             "StorageClass",
             "Access mode",
-            "Request",
+            "Request / quota",
             "PV/status",
             "Workloads",
             "Uso/backup",

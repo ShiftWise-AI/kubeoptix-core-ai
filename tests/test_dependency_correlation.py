@@ -4,18 +4,26 @@ from base64 import b64encode
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
+
+from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.dependencies import build_dependency_edges
+from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
+from kubeoptix_core_ai.analysis.secrets import analyze_secrets
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.errors import ParseError
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
+from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.inventory import (
     DependencyStatus,
+    RouteSpec,
     SecretSpec,
     WorkloadResourceReference,
 )
+from kubeoptix_core_ai.models.security import ServiceAccountSpec
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec
-from kubeoptix_core_ai.models.workload import Workload
+from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle, Workload
 from kubeoptix_core_ai.parsers.endpoints import parse_endpoint_slice, parse_endpoints
 from kubeoptix_core_ai.parsers.route import parse_route
 from kubeoptix_core_ai.parsers.secret import parse_secret
@@ -188,6 +196,160 @@ def test_endpoint_slice_requires_explicit_service_label(tmp_path: Path) -> None:
     )
 
     assert endpoint_slice.service_name == ""
+
+
+def test_collected_certificate_secret_matches_workload_and_route_dependencies() -> None:
+    secret_name = "assessment-tls-rsa"
+    source = DataSourceRef(
+        file_path="/tmp/certificate.yaml",
+        resource_kind="Secret",
+        resource_name=secret_name,
+        namespace="demo",
+    )
+    certificate = CertificateSpec(
+        name=f"Secret/{secret_name}#1",
+        namespace="demo",
+        secret_name=secret_name,
+        source=source,
+    )
+    workload_source = DataSourceRef(
+        file_path="/tmp/deployment.yaml",
+        resource_kind="Deployment",
+        resource_name="api",
+        namespace="demo",
+    )
+    workload = Workload(
+        namespace="demo",
+        name="api",
+        app_group="api",
+        kind="Deployment",
+        resource_references=(
+            WorkloadResourceReference(
+                resource_kind="Secret",
+                name=secret_name,
+                usage="volume",
+                source=FieldRef(
+                    file_path=workload_source.file_path,
+                    field_path="spec.template.spec.volumes[0].secret",
+                ),
+            ),
+        ),
+        source=workload_source,
+    )
+    route = RouteSpec(
+        name="api",
+        namespace="demo",
+        tls_secret=secret_name,
+        source=DataSourceRef(
+            file_path="/tmp/route.yaml",
+            resource_kind="Route",
+            resource_name="api",
+            namespace="demo",
+        ),
+    )
+    dependencies = build_dependency_edges(
+        namespace="demo",
+        workloads=(workload,),
+        services=(),
+        endpoints=(),
+        routes=(route,),
+        configmaps=(),
+        secrets=(),
+        pvcs=(),
+        certificates=(certificate,),
+    )
+    secret_edges = [edge for edge in dependencies if edge.target_kind == "Secret"]
+
+    assert len(secret_edges) == 2
+    assert all(edge.status is DependencyStatus.MATCHED for edge in secret_edges)
+
+    builder = FindingBuilder()
+    analyze_secrets(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="demo",
+                workloads=(workload,),
+                dependencies=dependencies,
+                certificates=(certificate,),
+            ),
+            nodes=(),
+        ),
+        builder,
+    )
+    assert not builder.findings
+
+
+@pytest.mark.parametrize(
+    "secret_name",
+    ["default-dockercfg-abc12", "builder-token-abc12"],
+)
+def test_openshift_managed_image_pull_secrets_emit_one_info_finding(
+    secret_name: str,
+) -> None:
+    service_accounts = (
+        ServiceAccountSpec(
+            name="default",
+            namespace="demo",
+            image_pull_secret_names=(secret_name,),
+            source=DataSourceRef(
+                file_path="/tmp/default.yaml",
+                resource_kind="ServiceAccount",
+                resource_name="default",
+            ),
+        ),
+        ServiceAccountSpec(
+            name="builder",
+            namespace="demo",
+            image_pull_secret_names=(secret_name,),
+            source=DataSourceRef(
+                file_path="/tmp/builder.yaml",
+                resource_kind="ServiceAccount",
+                resource_name="builder",
+            ),
+        ),
+    )
+    dependencies = build_dependency_edges(
+        namespace="demo",
+        workloads=(),
+        services=(),
+        endpoints=(),
+        routes=(),
+        configmaps=(),
+        secrets=(),
+        pvcs=(),
+        service_accounts=service_accounts,
+    )
+    builder = FindingBuilder()
+
+    analyze_secrets(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="demo",
+                workloads=(),
+                secrets=(
+                    SecretSpec(
+                        name=secret_name,
+                        namespace="demo",
+                        secret_type="kubernetes.io/dockercfg",
+                        source=DataSourceRef(
+                            file_path="/tmp/secret.yaml",
+                            resource_kind="Secret",
+                            resource_name=secret_name,
+                        ),
+                    ),
+                ),
+                service_accounts=service_accounts,
+                dependencies=dependencies,
+            ),
+            nodes=(),
+        ),
+        builder,
+    )
+
+    findings = builder.findings
+    assert len(findings) == 1
+    assert findings[0].severity.value == "INFO"
+    assert "2 origem(ns)" in findings[0].analysis
 
 
 def test_workload_resource_refs_include_usage_and_no_secret_value(tmp_path: Path) -> None:

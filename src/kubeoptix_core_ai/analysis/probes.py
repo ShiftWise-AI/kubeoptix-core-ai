@@ -32,7 +32,10 @@ def analyze_probes(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     for workload in ctx.workloads:
         replicas = _replica_reference(workload)
         for container in workload.containers:
-            if container.readiness_probe is None:
+            if (
+                container.readiness_probe is None
+                and workload.kind not in {"Job", "CronJob"}
+            ):
                 severity = Severity.HIGH if replicas is not None and replicas >= 2 else Severity.MEDIUM
                 builder.add(
                     category="PROBE",
