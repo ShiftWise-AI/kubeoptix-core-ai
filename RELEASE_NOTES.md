@@ -33,6 +33,11 @@
   host security controls, default-deny isolation, Pod and namespace selectors,
   IP blocks, ports, protocols, and explicit coverage limitations. Sensitive
   Secret data is never retained. (#69)
+- Explainable predictive ML for CPU, memory, and storage time series with
+  configurable minimum sample counts, calibrated confidence intervals, quality
+  metrics, drift detection, role and environment-aware fleet baselines, and
+  reversible low-confidence risks for OOM, Pending, rollout, and saturation.
+  Insufficient or low-quality series fall back to deterministic analysis. (#71)
 
 ### Fixed
 
