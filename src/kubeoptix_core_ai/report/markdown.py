@@ -68,6 +68,7 @@ from kubeoptix_core_ai.report.finding_groups import (
     finding_section_ids,
     group_identical_res_findings,
     grouped_finding_analysis,
+    grouped_finding_analysis_locale,
     severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
@@ -724,6 +725,25 @@ def _limitation_domain(domain: str) -> str:
             ))
             for part in parts
         )
+        or any(
+            suffix in lowered
+            for suffix in (
+                ".openshift.io", ".coreos.com", ".ansible.com", ".noobaa.io",
+                ".velero.io", ".metal3.io", ".3scale.net",
+            )
+        )
+        or ("." in lowered and any(
+            marker in lowered
+            for marker in ("crd", "customresource", "operator", "platform")
+        ))
+        or any(
+            name in lowered
+            for name in (
+                "appliedclusterresourcequotas", "awxbackups", "backingstores",
+                "backups", "baremetalhosts", "buckets", "catalogsources",
+                "subscriptions", "clusterserviceversions",
+            )
+        )
     ):
         return _OPERATOR_CRDS
     if "pods.metrics" in lowered or "metric" in lowered:
@@ -741,6 +761,7 @@ def _limitation_domain(domain: str) -> str:
 
 def _limitation_summary_rows(
     metadata: tuple[CollectionMetadata, ...],
+    has_runtime_metrics: bool | None = None,
 ) -> list[tuple[str, ...]]:
     grouped: dict[str, list[CollectionMetadata]] = {}
     for item in metadata:
@@ -751,7 +772,7 @@ def _limitation_summary_rows(
             item.state in {CollectionState.COLLECTED, CollectionState.CONFIGURED}
             and (item.completeness is None or item.completeness == 1)
             for item in items
-        ):
+        ) and not (domain == "Métricas de runtime" and has_runtime_metrics is False):
             continue
         states = Counter(
             CollectionState.PARTIAL
@@ -767,13 +788,20 @@ def _limitation_summary_rows(
         reason = counts
         if domain != _OPERATOR_CRDS and len(items) == 1 and items[0].limitation:
             reason = items[0].limitation
+        effect = "Consultar a qualidade e completude da coleta."
+        if domain == _OPERATOR_CRDS:
+            effect = "CRDs não coletados ou vazios podem ocultar estado de operadores e recursos de plataforma."
+        if domain == "Métricas de runtime" and has_runtime_metrics is False:
+            state = "Indisponível"
+            reason = "Nenhum container do namespace possui métricas válidas utilizáveis em PodMetrics."
+            effect = "CPU e memória reais não podem ser usadas para dimensionamento; a análise fica limitada a requests e limits declarados."
         unit = "item" if len(items) == 1 else "itens"
         counted_rows.append((
             (
                 f"{domain} ({len(items)} {unit})",
                 state,
                 reason,
-                "Consultar a qualidade e completude da coleta.",
+                effect,
             ),
             len(items),
         ))
@@ -1800,8 +1828,12 @@ def _acceptance_criterion(finding: Finding) -> str:
 def _action_plan_table(
     findings: tuple[Finding, ...],
     section_ids: dict[str, str],
+    locale: str = "pt-BR",
 ) -> str:
-    actionable = [f for f in findings if f.recommendation]
+    actionable = [
+        f for f in findings
+        if f.severity in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM)
+    ]
     if not actionable:
         return "_Nenhuma ação recomendada com os dados atuais._\n"
 
@@ -1809,20 +1841,47 @@ def _action_plan_table(
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     actionable.sort(key=lambda f: (order.get(f.severity, 5), f.id))
 
-    rows: list[tuple[str, ...]] = []
-    seen: set[tuple[str, str]] = set()
+    def effort(finding: Finding) -> str:
+        rule = finding.rule_id or ""
+        category = finding.category
+        if rule.startswith(("CERT-", "RBAC-", "SCC-", "NETPOL-", "REPLICA-PDB-", "PROBE-", "EVENT-HPA")):
+            return "Médio"
+        if category in {"SECRET", "STORAGE", "OPER", "QOS", "MEM", "CPU", "RES"}:
+            return "Alto" if category in {"OPER", "STORAGE"} else "Médio"
+        return "Baixo"
+
+    grouped_actions: dict[tuple[str, str], list[Finding]] = {}
     for finding in actionable:
         criterion = _acceptance_criterion(finding)
         key = (finding.recommendation or "", criterion)
-        if key in seen:
-            continue
-        seen.add(key)
+        grouped_actions.setdefault(key, []).append(finding)
+
+    rows: list[tuple[str, ...]] = []
+    for (_, criterion), members in grouped_actions.items():
+        primary = min(members, key=lambda f: (order.get(f.severity, 5), f.id))
+        finding_ids = ", ".join(_finding_link(item.id, section_ids) for item in sorted(members, key=lambda f: f.id))
+        resources = sorted({
+            resource
+            for item in members
+            for resource in finding_resources(item, {})
+        })
+        resources_cell = ", ".join(resources) if resources else "—"
+        finding_cell = f"{finding_ids}; Recursos: {resources_cell}"
+        effort_values = {effort(item) for item in members}
+        effort_cell = "Alto" if "Alto" in effort_values else "Médio" if "Médio" in effort_values else "Baixo"
+        effort_labels = {
+            "pt-BR": {"Baixo": "Baixo", "Médio": "Médio", "Alto": "Alto"},
+            "en-US": {"Baixo": "Low", "Médio": "Medium", "Alto": "High"},
+            "es-ES": {"Baixo": "Bajo", "Médio": "Medio", "Alto": "Alto"},
+            "it-IT": {"Baixo": "Basso", "Médio": "Medio", "Alto": "Alto"},
+        }
+        effort_cell = effort_labels.get(locale, effort_labels["pt-BR"])[effort_cell]
         rows.append(
             (
-                _severity_priority(finding.severity),
-                finding.recommendation or "—",
-                _finding_link(finding.id, section_ids),
-                "—",
+                _severity_priority(primary.severity),
+                primary.recommendation or "—",
+                finding_cell,
+                effort_cell,
                 criterion,
             )
         )
@@ -1873,7 +1932,7 @@ def _prioritized_findings_section(
             source_id for item in group for source_id in source_registry.finding_ids(item)
         )) or "—"
         count = len(group)
-        analysis = grouped_finding_analysis(group)
+        analysis = grouped_finding_analysis_locale(group, locale)
         if primary.severity == Severity.INFO and not primary.id.startswith("ML-"):
             summary = " ".join(analysis.splitlines())
             if count > 1:
@@ -1888,7 +1947,14 @@ def _prioritized_findings_section(
             continue
         blocks.extend([f"### {primary.id}", ""])
         if count > 1:
-            blocks.extend([f"> **{count} ocorrências agrupadas:** {primary.id} … {group[-1].id}", ""])
+            ids_line = ", ".join(f"`{item.id}`" for item in group)
+            occurrences = (
+                "occurrences" if locale.startswith("en")
+                else "ocurrencias" if locale.startswith("es")
+                else "occorrenze" if locale.startswith("it")
+                else "ocorrências"
+            )
+            blocks.extend([f"> **{count} {occurrences} agrupadas:** {ids_line}", ""])
         blocks.extend([
             _md_table(
                 ("Categoria", "Severidade", "Confiança", "Estado da evidência", "Ocorrências"),
@@ -1985,10 +2051,17 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     ]
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     findings = sorted(report.findings, key=lambda finding: (order[finding.severity], finding.id))
-    for group in group_identical_res_findings(findings)[:5]:
+    seen_summaries: set[str] = set()
+    for group in group_identical_res_findings(findings):
         finding = group[0]
         token = semantic_label(finding.severity.value, locale).split(" ", 1)[0]
-        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {grouped_finding_analysis(group)}")
+        summary = grouped_finding_analysis_locale(group, locale)
+        if summary in seen_summaries:
+            continue
+        seen_summaries.add(summary)
+        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {summary}")
+        if len(seen_summaries) >= 5:
+            break
     if not findings:
         lines.append("_Nenhum finding nesta categoria._")
     return "\n".join(lines)
@@ -2086,10 +2159,15 @@ def _executive_narrative(
             f"request total ({wl_diag.memory_requests.display}) no snapshot coletado."
         )
 
-    probe_high = [f for f in report.findings if f.category == "PROBE" and f.severity == Severity.HIGH]
-    if probe_high:
+    readiness_missing = [
+        f for f in report.findings
+        if f.category == "PROBE"
+        and (f.rule_id or "").startswith("PROBE-READINESS-MISSING")
+    ]
+    if readiness_missing:
         themes.append(
-            f"1. **Probes ausentes**: {len(probe_high)} containers sem readinessProbe — "
+            f"1. **Probes ausentes**: {len(readiness_missing)} findings de containers sem readinessProbe "
+            "(critério: rule_id PROBE-READINESS-MISSING; total alinhado à Seção 14) — "
             "Services podem encaminhar tráfego a pods não prontos."
         )
 
@@ -2196,7 +2274,7 @@ def _derive_conclusion_priorities(findings: tuple[Finding, ...]) -> str:
         and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("Events Warning (HPA/volume/probes)")
+        topics.append("tratamento dos Events Warning correlacionados")
     if any(f.category == "CPU" for f in findings) and not any(
         f.category == "MEM" and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
@@ -2911,6 +2989,46 @@ def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
     )
 
 
+def _pod_inventory_log_reconciliation(ctx: AnalysisContext) -> str:
+    placements = {
+        placement.pod_name
+        for workload in ctx.workloads
+        for placement in workload.placements
+    }
+    logged = {log.pod_name for log in ctx.pod_logs}
+    placement_only = sorted(placements - logged)
+    log_only = sorted(logged - placements)
+    completed_jobs = sorted({
+        placement.pod_name
+        for workload in ctx.workloads
+        if workload.is_job_completed
+        for placement in workload.placements
+    })
+    parts = [
+        f"Reconciliação de Pods: **{len(placements)}** no inventário da Seção 3 e "
+        f"**{len(logged)}** distintos na tabela de logs da Seção 11."
+    ]
+    if placement_only:
+        parts.append(
+            "Pods sem entrada de log (avulsos/órfãos ou sem coleta): "
+            + ", ".join(f"`{name}`" for name in placement_only)
+            + "."
+        )
+    if log_only:
+        parts.append(
+            "Pods presentes apenas nos logs: "
+            + ", ".join(f"`{name}`" for name in log_only)
+            + "."
+        )
+    if completed_jobs:
+        parts.append(
+            "Pods de Jobs concluídos: "
+            + ", ".join(f"`{name}`" for name in completed_jobs)
+            + "."
+        )
+    return " ".join(parts)
+
+
 def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
     if not logs:
         return "_Nenhum log de pod coletado._\n"
@@ -3245,7 +3363,10 @@ class MarkdownReportGenerator:
             locale=self._locale,
             include_sources=False,
         )
-        limitation_rows = _limitation_summary_rows(report.collection_metadata)
+        limitation_rows = _limitation_summary_rows(
+            report.collection_metadata,
+            has_runtime_metrics=ctx.has_runtime_metrics,
+        )
 
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
@@ -3327,6 +3448,8 @@ class MarkdownReportGenerator:
                 ("Indicador", "Valor", "Estado/evidência"),
                 overview_rows,
             ),
+            "",
+            _pod_inventory_log_reconciliation(ctx),
             "",
             "![Matriz de maturidade dos workloads][fig-workload-scorecard]",
             "",
@@ -3518,7 +3641,7 @@ class MarkdownReportGenerator:
             "",
             "## 15. Plano de ação",
             "",
-            _action_plan_table(report.findings, section_ids),
+            _action_plan_table(report.findings, section_ids, self._locale),
             "",
             "---",
             "",

@@ -124,7 +124,8 @@ def test_grouped_format_lists_per_workload_evidence() -> None:
 
     sources = _SourceRegistry()
     rendered = _prioritized_findings_section(findings, sources, "pt-BR", ())
-    assert "2 ocorrências agrupadas:** RES-PROBE-001 … RES-PROBE-002" in rendered
+    assert "2 ocorrências agrupadas:** `RES-PROBE-001`, `RES-PROBE-002`" in rendered
+    assert "…" not in rendered
     assert "`Deployment/alpha` (container: `sidecar`), `Deployment/beta` (container: `sidecar`)" in rendered
     assert "**Análise**\n\nContainers sem `livenessProbe` configurada" in rendered
     assert "/app/data/assessment" not in rendered
