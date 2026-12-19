@@ -54,6 +54,13 @@
 
 ### Fixed
 
+- Corrected editorial PNG geometry and dynamic layouts, including ellipsized
+  and wrapped labels, explicit SVG text positioning, real assessment data,
+  conditional BestEffort sizing, warning-event causal chains, compact ML
+  panels, and unmatched architecture dependencies. Markdown reports now group
+  repeated findings, compact probe and TLS tables, deduplicate dependencies,
+  cap limitations summaries, and avoid CPU optimization recommendations when
+  no requests or runtime metrics exist. (#109)
 - Refined assessment Markdown structure and report density across 17 analytical
   sections, including strict Markdown syntax, findings and container-profile
   consolidation, compact operator and TLS tables, localized conditional
