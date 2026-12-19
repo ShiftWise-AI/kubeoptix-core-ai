@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from kubeoptix_core_ai.models.evidence import CollectionState
+from kubeoptix_core_ai.models.evidence import CollectionState, TemporalScope
 from kubeoptix_core_ai.parsers.collection_metadata import load_collection_metadata
 
 
@@ -17,6 +17,32 @@ def _write_manifest(root: Path, run_id: str, manifest: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(manifest), encoding="utf-8")
     return path
+
+
+def test_metric_series_source_has_series_temporal_scope(tmp_path: Path) -> None:
+    _write_manifest(
+        tmp_path,
+        "series",
+        {
+            "schema_version": 1,
+            "collection_start": "2026-12-18T10:00:00Z",
+            "collection_end": "2026-12-18T11:00:00Z",
+            "collection_status": "collected",
+            "scope": {"namespaces": [NAMESPACE], "expected_artifacts": []},
+            "sources": [
+                {
+                    "namespace": NAMESPACE,
+                    "resource": "metric-series",
+                    "status": "collected",
+                }
+            ],
+        },
+    )
+
+    metadata = load_collection_metadata(tmp_path, NAMESPACE)
+    series = next(item for item in metadata if item.domain == "metric-series")
+
+    assert series.temporal_scope is TemporalScope.SERIES
 
 
 def test_loads_havaster_states_provenance_and_completeness(tmp_path: Path) -> None:

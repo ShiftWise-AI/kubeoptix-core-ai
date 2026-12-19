@@ -252,13 +252,30 @@ rules. It is disabled with `--no-ml` or `KUBEOPTIX_ML_ENABLED=false`.
 | Isolation Forest | `ml/anomalies.py` | Multivariate anomalies (unusual feature combinations) |
 | K-Means | `ml/clustering.py` | Natural resource-profile groups for right-sizing comparison |
 | Cosine similarity | `ml/similarity.py` | Similar numeric profiles for in-namespace benchmarking |
+| Temporal forecast | `ml/forecast.py` | Short-horizon CPU, memory, and storage trends with confidence intervals, calibration, drift, and risk guardrails |
 
 **Feature vector:** each workload is encoded as a fixed 14-dimensional vector
 (requests, limits, replicas, probes, scheduling flags, usage/request ratios when
 PodMetrics exist). See `FEATURE_NAMES` in `ml/features.py`.
 
-**Execution order:** statistics → comparison → anomalies → clustering →
-similarity.
+**Execution order:** temporal forecast → statistics → comparison → anomalies →
+clustering → similarity.
+
+Fleet comparisons are restricted to peers with the same inferred workload role
+and environment. Forecasts require `KUBEOPTIX_ML_MIN_SERIES_POINTS` valid
+samples (default: 6), publish MAE/MAPE and interval coverage from rolling
+backtests, and fall back to deterministic findings when the series is absent,
+irregular, or poorly calibrated. `MetricSeries` artifacts from Havaster are
+accepted under `resources/metric-series/`; CPU is normalized to millicores and
+memory/storage to bytes. PodMetrics can also form a series when multiple
+timestamped snapshots are supplied.
+
+Forecast horizon, seasonality, and drift sensitivity are configured with
+`KUBEOPTIX_ML_FORECAST_HORIZON_STEPS`,
+`KUBEOPTIX_ML_SEASONAL_PERIOD`, and
+`KUBEOPTIX_ML_DRIFT_THRESHOLD`. OOM, Pending, rollout, and saturation findings
+remain LOW-confidence signals, never elevate deterministic severity, and
+recommend only small, reversible actions.
 
 **Explicitly not used** (evaluated and rejected for this use case):
 
@@ -267,9 +284,10 @@ similarity.
 - pandas (namespace-scale data fits lists/NumPy)
 - External model APIs or cloud inference
 
-ML findings use IDs `ML-<CATEGORY>-NNN`, categories `MLSTAT`, `MLCOMP`,
-`MLANOM`, `MLCLUST`, `MLSIM`, and are tagged with the standard limitation:
-*statistical outlier ≠ operational defect*.
+ML findings use IDs `ML-<CATEGORY>-NNN`, including categories `MLSTAT`,
+`MLCOMP`, `MLANOM`, `MLCLUST`, `MLSIM`, `MLFLEET`, `MLFORECAST`, `MLDRIFT`,
+and `MLRISK`. They are tagged with the standard limitation: *statistical
+outlier or forecast ≠ confirmed operational defect*.
 
 Further detail: [`src/kubeoptix_core_ai/ml/README.md`](src/kubeoptix_core_ai/ml/README.md).
 
@@ -305,10 +323,11 @@ capped at **MEDIUM** or **LOW** and use lower severities (INFO/LOW) by design.
 ### Overall trust boundaries
 
 The produced report is **high confidence for configuration facts** present in
-the dump and **moderate confidence for sizing and optimization advice** that
-depends on a single PodMetrics snapshot without historical series. Validation
-with 7–30 days of metrics before production changes is recommended in the
-report conclusion when runtime data exists.
+the dump and **moderate confidence for sizing and optimization advice** based
+on a single PodMetrics snapshot. Time-series forecasts are published only when
+the configured sample minimum is met and include quality, confidence interval,
+and drift evidence. Validation with 7–30 days of metrics before production
+changes remains recommended when runtime data exists.
 
 Disable the ML layer (`--no-ml`) for a **fully rule-based report** with the
 highest per-item confidence — at the cost of missing relative/statistical signals

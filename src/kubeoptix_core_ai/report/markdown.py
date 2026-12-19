@@ -100,7 +100,19 @@ from kubeoptix_core_ai.visualization.pipeline import (
 REPORT_FILE_ENCODING = "utf-8"
 REPORT_FILE_LANGUAGE = "pt-BR"
 
-_ML_CATEGORIES = frozenset({"MLSTAT", "MLCOMP", "MLANOM", "MLCLUST", "MLSIM", "MLFLEET"})
+_ML_CATEGORIES = frozenset(
+    {
+        "MLSTAT",
+        "MLCOMP",
+        "MLANOM",
+        "MLCLUST",
+        "MLSIM",
+        "MLFLEET",
+        "MLFORECAST",
+        "MLDRIFT",
+        "MLRISK",
+    }
+)
 _SECTION_CATEGORIES: dict[str, tuple[str, ...]] = {
     "cpu": ("CPU", "RES"),
     "memory": ("MEM",),
@@ -139,6 +151,9 @@ _FINDING_CATEGORY_LEGEND: tuple[tuple[str, str], ...] = (
     ("MLCLUST", "Agrupamento (clustering) de workloads"),
     ("MLSIM", "Similaridade entre workloads"),
     ("MLFLEET", "Comparação com percentis da frota corporativa"),
+    ("MLFORECAST", "Previsão temporal com intervalo de confiança"),
+    ("MLDRIFT", "Mudança temporal ou drift de baseline"),
+    ("MLRISK", "Risco preditivo de capacidade ou disponibilidade"),
 )
 
 _SEVERITY_LEGEND: tuple[tuple[str, str], ...] = (
@@ -304,9 +319,9 @@ _TOOLS_AND_ANALYTICS_REFERENCES: tuple[tuple[str, str], ...] = (
     ),
     (
         "Métodos estatísticos robustos (z-score via mediana/MAD, IQR, "
-        "distância ao centroide, similaridade por cosseno)",
+        "distância ao centroide, similaridade por cosseno e regressão temporal)",
         "Análise offline sobre features numéricas estruturadas dos workloads; "
-        "findings `MLSTAT`, `MLCOMP` e `MLSIM`. Executada localmente, sem LLM "
+        "findings estatísticos e preditivos. Executada localmente, sem LLM "
         "externo nem APIs de IA generativa.",
     ),
 )
@@ -2457,8 +2472,8 @@ class MarkdownReportGenerator:
             "Job → CronJob, etc.). A pasta `apps/{app_group}/` é varrida "
             "recursivamente e fundida com `resources/`. ReplicaSets históricos "
             "não geram workloads duplicados.\n\n"
-            "**Não analisados nesta versão:** conteúdo de Secrets (apenas referências "
-            "por nome), NetworkPolicies, séries temporais."
+            "**Não analisados sem evidência coletada:** conteúdo de Secrets "
+            "(apenas referências por nome), NetworkPolicies e séries temporais."
         )
         if diag.processed_files:
             inventory_details.append("\nArquivos processados (amostra):\n")
