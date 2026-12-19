@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+import zipfile
 from collections import Counter
 from dataclasses import replace
 from io import BytesIO
@@ -38,6 +39,7 @@ from kubeoptix_core_ai.report.markdown import (
     REPORT_FILE_LANGUAGE,
     MarkdownReportGenerator,
     write_assessment_report,
+    write_assessment_package,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from scripts.benchmark_report_structure import benchmark_report_structure
@@ -546,6 +548,27 @@ def test_write_assessment_report_filename(analysis_tree: Path, tmp_path: Path) -
     assert "# Relatório de Assessment" in content
     assert "Relatório" in content
     assert "Análise" in content or "análise" in content.lower()
+
+
+def test_write_assessment_package_contains_report_and_appendix(
+    analysis_tree: Path,
+    tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
+
+    package = write_assessment_package(bundle, tmp_path / "output")
+
+    assert package == tmp_path / "output" / f"ml-{EXAMPLE_NAMESPACE}.zip"
+    assert package.is_file()
+    with zipfile.ZipFile(package) as archive:
+        assert archive.namelist() == [
+            f"ml-{EXAMPLE_NAMESPACE}.md",
+            f"ml-{EXAMPLE_NAMESPACE}_appendix.md",
+        ]
 
 
 def test_write_assessment_report_utf8_encoding(analysis_tree: Path, tmp_path: Path) -> None:

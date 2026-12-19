@@ -43,7 +43,10 @@ from kubeoptix_core_ai.models.certificate import (
 from kubeoptix_core_ai.models.evidence import CollectionMetadata
 from kubeoptix_core_ai.models.finding import Finding
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-from kubeoptix_core_ai.report.markdown import build_appendix_filename
+from kubeoptix_core_ai.report.markdown import (
+    build_appendix_filename,
+    build_package_filename,
+)
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -779,7 +782,7 @@ def _validate_report_filename(filename: str) -> str:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"message": "Nome de arquivo inválido."},
         )
-    if not cleaned.lower().endswith(".md"):
+    if not cleaned.lower().endswith((".md", ".zip")):
         cleaned = f"{cleaned}.md"
     return cleaned
 
@@ -809,6 +812,14 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
 
     report_path.unlink()
     appendix_path = reports_dir / build_appendix_filename(report_path.stem)
+    markdown_path = report_path
+    if report_path.suffix.lower() == ".zip":
+        markdown_path = reports_dir / f"{report_path.stem}.md"
+        appendix_path = reports_dir / build_appendix_filename(markdown_path.stem)
+        if markdown_path.is_file():
+            markdown_path.unlink()
+    else:
+        appendix_path = reports_dir / build_appendix_filename(report_path.stem)
     if appendix_path.is_file():
         appendix_path.unlink()
     deleted_assets = False
@@ -1051,12 +1062,20 @@ def download_reports() -> StreamingResponse:
                 detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
             )
 
+        packages = sorted(
+            path
+            for path in reports_dir.iterdir()
+            if path.suffix.lower() == ".zip" and not path.is_symlink() and path.is_file()
+        )
         reports = sorted(
             path
             for path in reports_dir.iterdir()
-            if path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file()
+            if path.suffix.lower() == ".md"
+            and "_appendix" not in path.stem
+            and not path.is_symlink()
+            and path.is_file()
         )
-        if not reports:
+        if not packages and not reports:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
@@ -1065,8 +1084,14 @@ def download_reports() -> StreamingResponse:
         archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
         try:
             with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
+                for package in packages:
+                    zipped.write(package, arcname=package.name)
                 for report in reports:
-                    zipped.write(report, arcname=report.name)
+                    if not any(
+                        package.stem == report.stem
+                        for package in packages
+                    ):
+                        zipped.write(report, arcname=report.name)
             archive.seek(0)
         except Exception:
             archive.close()

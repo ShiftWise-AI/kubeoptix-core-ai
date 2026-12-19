@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -102,8 +103,13 @@ def test_assessment_service_run_single_namespace(
     assert report.report_path.is_file()
     assert report.workloads_analyzed >= 1
     assert report.finding_count > 0
-    assert report.report_path.name == f"ml-{EXAMPLE_NAMESPACE}.md"
-    assert report.report_path.read_text(encoding="utf-8").startswith("---")
+    assert report.report_path.name == f"ml-{EXAMPLE_NAMESPACE}.zip"
+    assert report.report_path.is_file()
+    with zipfile.ZipFile(report.report_path) as archive:
+        assert archive.namelist() == [
+            f"ml-{EXAMPLE_NAMESPACE}.md",
+            f"ml-{EXAMPLE_NAMESPACE}_appendix.md",
+        ]
 
 
 def test_assessment_service_run_reports_progress_until_markdown_exists(
@@ -150,4 +156,4 @@ def test_assessment_service_run_multiple_namespaces(
     assert namespaces == {EXAMPLE_NAMESPACE, OTHER_NAMESPACE}
     for item in result.reports:
         assert item.report_path.is_file()
-        assert item.report_path.name == f"ml-{item.namespace}.md"
+        assert item.report_path.name == f"ml-{item.namespace}.zip"

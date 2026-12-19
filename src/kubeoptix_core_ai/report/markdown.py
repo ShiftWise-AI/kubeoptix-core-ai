@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
 import unicodedata
 from base64 import b64encode
 from collections import Counter
@@ -3377,6 +3378,37 @@ def write_assessment_report(
         appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
     appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
     return path
+
+
+def build_package_filename(namespace: str) -> str:
+    clean_namespace = namespace.removeprefix("ml-")
+    return f"ml-{clean_namespace}.zip"
+
+
+def write_assessment_package(
+    bundle: AssessmentBundle,
+    output_dir: Path,
+    *,
+    inline_images: bool = True,
+    locale: str | None = None,
+) -> Path:
+    """Gera o relatório, o apêndice e o pacote ZIP de entrega."""
+    report_path = write_assessment_report(
+        bundle,
+        output_dir,
+        inline_images=inline_images,
+        locale=locale,
+    )
+    appendix_path = output_dir / build_appendix_filename(bundle.analysis.namespace)
+    package_path = output_dir / build_package_filename(bundle.analysis.namespace)
+    with zipfile.ZipFile(
+        package_path,
+        mode="w",
+        compression=zipfile.ZIP_DEFLATED,
+    ) as archive:
+        archive.write(report_path, arcname=report_path.name)
+        archive.write(appendix_path, arcname=appendix_path.name)
+    return package_path
 
 
 def write_assessment_pdf(

@@ -128,7 +128,7 @@ def test_report_status_polls_until_markdown_exists(
     assert final["total"] >= final["processed"]
     assert final["report"] is not None
     assert Path(final["report"]).is_file()
-    assert final["report"].endswith(f"ml-{EXAMPLE_NAMESPACE}.md")
+    assert final["report"].endswith(f"ml-{EXAMPLE_NAMESPACE}.zip")
     assert final["current_stage"] == "Finalização"
     assert final["current_file"] is not None
 
@@ -153,6 +153,32 @@ def test_download_reports_as_zip(reports_client: TestClient, endpoint: str) -> N
         assert archive.read("first.md") == b"# first\n"
         assert archive.read("second.MD") == "# segundo\n".encode("utf-8")
         assert all(item.compress_type == zipfile.ZIP_DEFLATED for item in archive.infolist())
+
+
+@pytest.mark.parametrize("endpoint", ["/api/reports/download", "/reports/download"])
+def test_download_reports_prefers_namespace_packages(
+    reports_client: TestClient,
+    endpoint: str,
+) -> None:
+    reports_dir = api._get_assessment_service().reports_dir
+    reports_dir.mkdir(parents=True)
+    (reports_dir / "ml-example-ns-prd.md").write_text("# report\n", encoding="utf-8")
+    (reports_dir / "ml-example-ns-prd_appendix.md").write_text(
+        "# Apêndices\n",
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(
+        reports_dir / "ml-example-ns-prd.zip",
+        mode="w",
+    ) as archive:
+        archive.writestr("ml-example-ns-prd.md", "# report\n")
+        archive.writestr("ml-example-ns-prd_appendix.md", "# Apêndices\n")
+
+    response = reports_client.get(endpoint)
+
+    assert response.status_code == 200
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        assert archive.namelist() == ["ml-example-ns-prd.zip"]
 
 
 @pytest.mark.parametrize("directory_exists", [False, True])
