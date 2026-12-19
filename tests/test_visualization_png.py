@@ -105,6 +105,62 @@ def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> N
         assert drawing.getroot().get("width") == "1400"
 
 
+def test_quota_saturation_uses_dynamic_canvas_tracks_and_alert_marker(tmp_path: Path) -> None:
+    quota = SimpleNamespace(
+        hard={"secrets": "20", "pods": "50", "requests.cpu": "10"},
+        used={"secrets": "12", "pods": "10", "requests.cpu": "8"},
+    )
+    bundle = SimpleNamespace(
+        analysis=SimpleNamespace(findings=()),
+        context=SimpleNamespace(
+            workloads=(),
+            events=(),
+            resource_quotas=(quota,),
+        ),
+    )
+
+    path = tmp_path / "quota_saturation.png"
+    report_charts.render_quota_saturation_png(bundle, path, locale="pt-BR")
+
+    svg = tmp_path / "quota_saturation.svg"
+    drawing = ET.parse(svg)
+    root = drawing.getroot()
+    assert root.get("width") == "1400"
+    assert float(root.get("height")) == pytest.approx(372)
+
+    tracks = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") == "#F1F5F9"
+    ]
+    assert len(tracks) == 3
+    assert all(float(element.get("x")) == 80 for element in tracks)
+    assert all(float(element.get("width")) == 1240 for element in tracks)
+    assert all(float(element.get("height")) == 22 for element in tracks)
+
+    fills = {
+        element.get("fill"): float(element.get("width", "0"))
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") in ("#2563EB", "#D97706", "#DC2626")
+    }
+    assert fills["#D97706"] == pytest.approx(744)
+    assert fills["#2563EB"] == pytest.approx(248)
+    assert fills["#DC2626"] == pytest.approx(992)
+
+    alert_lines = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}path")
+        if element.get("stroke") == "#EF4444"
+    ]
+    assert len(alert_lines) == 1
+    assert alert_lines[0].get("d", "").startswith("M1072")
+    assert alert_lines[0].get("stroke-dasharray") == "8 6"
+
+    texts = {
+        "".join(element.itertext())
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    }
+    assert {"Alerta 80%", "12 / 20 (60%)", "10 / 50 (20%)", "8 / 10 (80%)", "secrets", "pods", "requests.cpu"} <= texts
+
+
 @pytest.mark.parametrize(
     ("method_name", "filename"),
     (

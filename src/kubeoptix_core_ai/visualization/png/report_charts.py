@@ -791,22 +791,76 @@ def render_quota_saturation_png(
             rows.append((resource, pct, f"{quota.used.get(resource, '0')} / {hard_raw} ({pct:.0f}%)"))
     if not rows:
         rows = [("secrets", 0, "0 / 0 (0%)"), ("pods", 0, "0 / 0 (0%)"), ("pvcs", 0, "0 / 0 (0%)")]
-    height = 130 + len(rows) * 46 + 62
-    drawing = _canvas("Saturação da ResourceQuota", height, locale)
+    height = 130 + len(rows) * 64 + 50
+    drawing = _canvas(
+        "Saturação da ResourceQuota",
+        height,
+        locale,
+        "Consumo de recursos versus limites estabelecidos no namespace",
+    )
+
+    track_x = 80
+    track_w = 1240
+    track_h = 22
+    track_y_start = 196
+    row_spacing = 64
+
+    for pct in range(0, 101, 20):
+        tick_x = track_x + track_w * pct / 100
+        if pct:
+            drawing.append(drawsvg.Line(
+                tick_x, track_y_start - 8, tick_x, height - 38,
+                stroke="#E2E8F0", stroke_width=1,
+            ))
+        drawing.append(drawsvg.Text(
+            f"{pct}%", 12, tick_x,
+            height - 18,
+            fill="#475569", font_family="DejaVu Sans",
+            text_anchor="middle",
+        ))
+
+    alert_x = track_x + track_w * 0.80
+    drawing.append(drawsvg.Line(
+        alert_x, 151, alert_x, track_y_start + len(rows) * row_spacing - row_spacing + track_h,
+        stroke="#EF4444", stroke_width=2, stroke_dasharray="8 6",
+    ))
+    badge_w = 82
+    badge_h = 24
+    drawing.append(drawsvg.Rectangle(
+        alert_x - badge_w / 2, 140, badge_w, badge_h,
+        rx=6, fill="#FEF2F2", stroke="#FCA5A5", stroke_width=1,
+    ))
+    drawing.append(drawsvg.Text(
+        "Alerta 80%", 12, alert_x, 157,
+        fill="#DC2626", font_family="DejaVu Sans", font_weight="bold",
+        text_anchor="middle",
+    ))
+
     for index, (resource, value, display) in enumerate(rows):
-        y = 116 + index * 46
+        y = track_y_start + index * row_spacing
+        clamped = max(0.0, min(100.0, value))
+        value_color = "#DC2626" if clamped >= 80 else "#D97706" if clamped >= 60 else "#2563EB"
         drawing.append(drawsvg.Text(
-            ellipsize(resource, 26), 13, 32, centered_text_y(y, 28, 13),
+            resource, 14, track_x, y - 8,
             fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
+            font_weight="bold",
         ))
-        drawing.append(drawsvg.Rectangle(295, y, 885, 28, rx=14, fill=_THEME["track_bg"]))
-        color = "#DC2626" if value >= 85 else "#F59E0B" if value >= 60 else "#16A34A"
-        drawing.append(drawsvg.Rectangle(295, y, 885 * value / 100, 28, rx=14, fill=color))
         drawing.append(drawsvg.Text(
-            ellipsize(display, 30), 12, 1196, centered_text_y(y, 28, 12),
-            fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
+            display, 14, 1320, y - 8,
+            fill=value_color, font_family="DejaVu Sans",
+            font_weight="bold", text_anchor="end",
         ))
-    _footer(drawing, "Uso / limite", locale)
+        drawing.append(drawsvg.Rectangle(
+            track_x, y, track_w, track_h,
+            rx=6, fill="#F1F5F9",
+        ))
+        if value > 0:
+            clamped = max(0.0, min(100.0, value))
+            color = "#DC2626" if clamped >= 80 else "#D97706" if clamped >= 60 else "#2563EB"
+            drawing.append(drawsvg.Rectangle(
+                track_x, y, track_w * clamped / 100, track_h,
+                rx=6, fill=color,
+            ))
     save_drawing(drawing, output_path)
 
 
