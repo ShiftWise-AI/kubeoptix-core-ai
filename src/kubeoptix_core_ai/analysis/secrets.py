@@ -9,12 +9,25 @@ from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.inventory import DependencyStatus
+from kubeoptix_core_ai.models.source import FieldRef
 
 _COMPLETE_STATES = {
     CollectionState.COLLECTED,
     CollectionState.EMPTY,
     CollectionState.NOT_FOUND,
 }
+
+
+def _field_evidence(field_refs: tuple[FieldRef, ...]) -> tuple[EvidenceItem, ...]:
+    return tuple(
+        EvidenceItem(
+            description="Campo utilizado na correlação da dependência",
+            field_path=field.field_path,
+            value=field.raw_value,
+            file_path=field.file_path,
+        )
+        for field in field_refs
+    )
 
 
 def _secret_inventory_complete(ctx: AnalysisContext) -> bool:
@@ -185,7 +198,7 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             ),
             namespace=ctx.namespace,
             workload=edge.source_name if edge.source_kind != "ServiceAccount" else None,
-            evidence=edge.evidence,
+            evidence=_field_evidence(edge.evidence),
             analysis=(
                 f"`{edge.source_kind}/{edge.source_name}` referencia Secret "
                 f"`{edge.target_name}` por `{edge.relation}`, mas a correlação "
