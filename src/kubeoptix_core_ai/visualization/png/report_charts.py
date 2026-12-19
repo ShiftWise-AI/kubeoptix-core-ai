@@ -31,8 +31,6 @@ from kubeoptix_core_ai.models.security import (
     NetworkPolicyRuleSpec,
     NetworkPolicySpec,
 )
-from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
-from kubeoptix_core_ai.report.i18n_report_messages import REPORT_MESSAGES
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.png._drawsvg import (
     OUTER_PADDING,
@@ -61,9 +59,14 @@ _SEVERITY_COLORS = {
 
 def _t(text: str, locale: str) -> str:
     """Exact catalog lookup first, so substring patterns cannot split a phrase."""
+    from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
+
     locale = validate_locale(locale)
-    if locale != "pt-BR" and text in REPORT_MESSAGES:
-        return REPORT_MESSAGES[text][("en-US", "es-ES", "it-IT").index(locale)]
+    if locale != "pt-BR":
+        from kubeoptix_core_ai.report.i18n_report_messages import REPORT_MESSAGES
+
+        if text in REPORT_MESSAGES:
+            return REPORT_MESSAGES[text][("en-US", "es-ES", "it-IT").index(locale)]
     return translate_report(text, locale)
 
 
@@ -187,6 +190,25 @@ def render_findings_pareto_png(
         ))
     _footer(drawing, "Dados registrados no assessment", locale)
     save_drawing(drawing, output_path)
+
+
+def _workload_status(
+    workload: Workload,
+    findings: tuple[Any, ...],
+    category: str,
+    locale: str,
+) -> str:
+    matching = [
+        finding for finding in findings
+        if finding.workload == workload.name and finding.category == category
+    ]
+    if not matching:
+        if category == "REPLICA" and workload.is_job_completed:
+            return f"🟢 {_t('Concluído', locale)}"
+        return "🟢"
+    if any(finding.severity in (Severity.CRITICAL, Severity.HIGH) for finding in matching):
+        return "🔴"
+    return "🟠"
 
 
 _MATURITY_COLORS = {
