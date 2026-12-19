@@ -11,6 +11,7 @@ from kubeoptix_core_ai.analysis.storage import analyze_storage
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.models.finding import Severity
+from kubeoptix_core_ai.models.inventory import DependencyEdge, DependencyStatus
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import (
@@ -129,6 +130,55 @@ def test_limit_range_preserves_admission_defaults_separately_from_usage(
     assert limit_range.limits[0].default["cpu"] == "500m"
     assert "default=" in finding.evidence[0].value
     assert "não equivalem a uso" in (finding.limitation or "")
+
+
+def test_unmatched_secret_dependency_converts_field_refs_to_evidence(tmp_path: Path) -> None:
+    source = DataSourceRef(
+        file_path=str(tmp_path / "deployment.yaml"),
+        resource_kind="Deployment",
+        resource_name="api",
+        namespace="demo",
+    )
+    edge = DependencyEdge(
+        source_kind="Deployment",
+        source_name="api",
+        target_kind="Secret",
+        target_name="missing-token",
+        relation="envFrom",
+        status=DependencyStatus.UNMATCHED,
+        namespace="demo",
+        evidence=(
+            FieldRef(
+                file_path=str(tmp_path / "deployment.yaml"),
+                field_path="spec.template.spec.containers[0].envFrom",
+                raw_value="Secret/missing-token",
+            ),
+        ),
+        sources=(source,),
+    )
+    builder = FindingBuilder()
+
+    analyze_secrets(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="demo",
+                workloads=(),
+                dependencies=(edge,),
+            ),
+            nodes=(),
+        ),
+        builder,
+    )
+
+    finding = next(
+        finding for finding in builder.findings if finding.category == "SECRET"
+    )
+    assert len(finding.evidence) == 1
+    assert finding.evidence[0].field_path == (
+        "spec.template.spec.containers[0].envFrom"
+    )
+    assert finding.evidence[0].value == "Secret/missing-token"
+    assert finding.evidence[0].file_path == str(tmp_path / "deployment.yaml")
 
 
 def test_external_secret_never_persists_status_message_and_reports_sync_state(
