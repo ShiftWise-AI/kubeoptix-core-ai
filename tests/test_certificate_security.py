@@ -131,13 +131,20 @@ def test_platform_ca_metadata_is_retained_but_not_assessed(
     assert all(finding.sources[0].resource_name not in {
         "openshift-service-ca.crt", "kube-root-ca.crt",
     } for finding in findings)
-    markdown = MarkdownReportGenerator("en-US").generate(bundle)
+    generator = MarkdownReportGenerator("en-US")
+    markdown = generator.generate(bundle)
     section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
     assert "**Certificates identified:** 4" in section
     assert "excluded from this assessment" in section
     assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
     assert "configmaps/kube-root-ca.crt/ca.crt#1" not in section
-    assert "configmaps/openshift-service-ca.crt" in markdown.split("## 9.", 1)[1]
+    appendix = (
+        generator.generate_appendix(bundle)
+        if hasattr(generator, "generate_appendix")
+        else markdown.split("## 9.", 1)[1]
+    )
+    assert "configmaps/openshift-service-ca.crt" in appendix
+    assert "configmaps/kube-root-ca.crt" in appendix
 
 
 @pytest.mark.parametrize(
