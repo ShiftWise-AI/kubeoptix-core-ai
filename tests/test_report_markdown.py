@@ -210,7 +210,7 @@ def test_markdown_paths_are_centralized_in_source_appendix(
         bundle.config.workloads_base
     )
     assert str(relative_path) in appendix
-    assert "Fonte(s)" in main
+    assert "Fontes" in main
     assert "`S-" in main
     assert "| Source ID |" in appendix
     assert "## Apêndice E — Evidências detalhadas por finding" in appendix
@@ -869,6 +869,71 @@ def test_report_navigation_and_assets_match_pandoc(
     for line in markdown.splitlines():
         if re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line):
             assert line.count("|") - 1 <= 7
+
+
+def test_markdown_acceptance_table_and_localization_invariants(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
+    markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
+
+    from tests.test_report_markdown_pure import assert_pure_markdown
+
+    assert_pure_markdown(markdown)
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
+        if re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line):
+            assert line.count("|") - 1 <= 7
+            assert index >= 2 and not lines[index - 2].strip()
+    assert "#/routes/" not in markdown
+    assert "Constatação comum aos recursos listados: Cadeia" not in markdown
+    assert ": Réplicas desejadas" not in markdown
+    assert ": Campo utilizado" not in markdown
+    assert "(s)" not in markdown
+    assert "matched" not in markdown
+    assert "unmatched" not in markdown
+    assert "routes_to" not in markdown
+    assert "publishes_endpoints" not in markdown
+    assert "0 CRITICAL" not in markdown
+
+    section15 = markdown.split("## 15.", 1)[1].split("## 16.", 1)[0]
+    expected_ids = {
+        finding.id
+        for finding in bundle.analysis.findings
+        if finding.severity in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM)
+    }
+    assert expected_ids and expected_ids.issubset(
+        {finding_id for finding_id in expected_ids if finding_id in section15}
+    )
+    effort_header = next(
+        (line for line in section15.splitlines() if "| Esforço |" in line),
+        None,
+    )
+    if effort_header:
+        effort_index = effort_header.count("|", 0, effort_header.index("Esforço"))
+        for line in section15.splitlines():
+            if line.startswith("| ") and "|---" not in line:
+                cells = [cell.strip() for cell in line.strip("|").split("|")]
+                if len(cells) > effort_index:
+                    assert cells[effort_index] != "—"
+
+    section16 = markdown.split("## 16.", 1)[1].split("## 17.", 1)[0]
+    data_rows = [
+        line for line in section16.splitlines()
+        if line.startswith("| ")
+        and not re.fullmatch(r"\|(?:\s*:?-+:?\s*\|)+", line)
+        and not line.startswith("| Domínio ")
+    ]
+    assert len(data_rows) <= 15
+    for suffix in (
+        "*.ansible.com", "*.noobaa.io", "*.velero.io",
+        "*.metal3.io", "*.coreos.com",
+    ):
+        assert suffix not in section16
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)

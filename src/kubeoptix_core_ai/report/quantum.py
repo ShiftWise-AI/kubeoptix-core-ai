@@ -189,21 +189,23 @@ def render_route_tls_observations(
         f"#### {t('Routes and TLS observations')}",
         f"- {t('Collector TLS client')}: {safe(evidence.tls_client)}",
         f"- {t('TLS probe summary')}: " + (
-            f"{safe(summary.status)}, eligible={safe(summary.eligible)}, attempted={safe(summary.attempted)}, "
+            f"{safe(summary.status)}, "
+            f"{dict(pt='elegíveis', en='eligible', es='elegibles', it='idonei')[locale[:2]]}={safe(summary.eligible)}, "
+            f"attempted={safe(summary.attempted)}, "
             f"verified={safe(summary.verified)}, failed={safe(summary.failed)}" if summary else unknown
         ),
         "",
         f"**{t('Route status and termination')}**",
         "",
         table(tuple(t(k) for k in ("Route", "Host", "Termination", "Status")), [
-            (f"{name} (`#/routes/{index}`)", safe(route.host), safe(route.tls_termination), observation[0])
+            (name, safe(route.host), safe(route.tls_termination), observation[0])
             for index, (route, name, observation) in enumerate(route_rows)
         ]),
         "",
         f"**{t('Cryptographic parameters and diagnostics')}**",
         "",
         table(tuple(t(k) for k in (
-            "Route", *crypto_headers, "Certificate signature", "Certificate public key", *diagnostic_headers,
+            "Route", *crypto_headers, "Certificate signature", "Certificate public key", "Verification error",
         )), [
             (name, *observation[1:4],
              ", ".join(safe(c.signature_algorithm) for c in certificates
@@ -212,13 +214,12 @@ def render_route_tls_observations(
              ", ".join(safe(c.public_key_algorithm) for c in certificates
                        if c.source.resource_kind == "Route" and c.source.resource_name == route.name
                        and c.resource_key == "certificate") or unknown,
-             *observation[4:])
+             observation[4])
             for route, name, observation in route_rows
         ]),
     ]
     additional = [
-        (f"{safe(route.name)} (`#/routes/{index}/tls_observation/unverified_observation`)",
-         *fields(route.tls_observation.unverified_observation))
+        (safe(route.name), *fields(route.tls_observation.unverified_observation)[:4])
         for index, route in enumerate(evidence.routes)
         if route.tls_observation is not None and route.tls_observation.unverified_observation is not None
     ]
@@ -228,7 +229,7 @@ def render_route_tls_observations(
             "",
             t("This additional observation does not authenticate the server and may reach a different backend."),
             "",
-            table(tuple(t(k) for k in ("Route", "Status", *crypto_headers, *diagnostic_headers)), additional),
+            table(tuple(t(k) for k in ("Route", "Status", *crypto_headers, "Verification error")), additional),
         ])
     return "\n".join(sections)
 

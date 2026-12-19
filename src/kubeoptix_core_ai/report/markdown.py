@@ -536,7 +536,7 @@ def _md_table(
     ]
     for row in rows:
         lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
-    return "\n".join(lines) + "\n"
+    return "\n" + "\n".join(lines) + "\n"
 
 
 def _collection_metadata_section(
@@ -908,18 +908,19 @@ def _hpa_summary(workload: Workload) -> str:
             hpa_parts.append(f"min={workload.hpa.min_replicas}")
         if workload.hpa.max_replicas is not None:
             hpa_parts.append(f"max={workload.hpa.max_replicas}")
-        if workload.hpa.metrics:
-            hpa_parts.append(f"métricas: {', '.join(workload.hpa.metrics)}")
         if workload.hpa.current_replicas is not None:
             hpa_parts.append(f"current={workload.hpa.current_replicas}")
         if workload.hpa.desired_replicas is not None:
             hpa_parts.append(f"desired={workload.hpa.desired_replicas}")
         if workload.hpa.conditions:
-            conditions = ", ".join(
-                f"{condition.condition_type}={condition.status}"
-                for condition in workload.hpa.conditions
-            )
-            hpa_parts.append(f"conditions: {conditions}")
+            short_conditions = []
+            for condition in workload.hpa.conditions[:2]:
+                short_conditions.append(
+                    f"{condition.condition_type}={condition.status}"
+                    .replace("True", "True")
+                    .replace("False", "False")
+                )
+            hpa_parts.append(" · ".join(short_conditions))
         elif (
             workload.hpa.current_replicas is None
             and workload.hpa.desired_replicas is None
@@ -928,12 +929,6 @@ def _hpa_summary(workload: Workload) -> str:
             and workload.hpa.observed_generation is None
         ):
             hpa_parts.append("status indisponível")
-        if workload.hpa.current_metrics:
-            hpa_parts.append(
-                f"current metrics: {', '.join(workload.hpa.current_metrics)}"
-            )
-        if workload.hpa.last_scale_time:
-            hpa_parts.append(f"lastScaleTime={workload.hpa.last_scale_time}")
         if workload.hpa.behavior is not None:
             hpa_parts.append("behavior configurado")
         parts.append("HPA: " + (", ".join(hpa_parts) if hpa_parts else workload.hpa.name))
@@ -946,16 +941,15 @@ def _hpa_summary(workload: Workload) -> str:
 def _pdb_summary(workload: Workload) -> str:
     if workload.pdb is None:
         return "—"
-    parts: list[str] = [workload.pdb.name]
+    parts: list[str] = []
     if workload.pdb.min_available is not None:
         parts.append(f"minAvailable={workload.pdb.min_available}")
     if workload.pdb.max_unavailable is not None:
         parts.append(f"maxUnavailable={workload.pdb.max_unavailable}")
     if workload.pdb.disruptions_allowed is not None:
-        parts.append(f"disruptionsAllowed={workload.pdb.disruptions_allowed}")
-    if workload.pdb.current_healthy is not None:
-        parts.append(f"currentHealthy={workload.pdb.current_healthy}")
-    return ", ".join(parts)
+        parts.append(f"({workload.pdb.disruptions_allowed} disrupções)")
+    summary = " · ".join(parts)
+    return f"PDB: {summary}" if summary else f"PDB: {workload.pdb.name}"
 
 
 def _update_strategy_summary(workload: Workload) -> str:
@@ -2121,9 +2115,9 @@ def _executive_narrative(
         workloads=counted(report.workloads_analyzed, "workload", "workloads"),
         nodes=counted(report.worknodes_considered, "nó worker", "nós worker"),
         findings=report.finding_count,
-        critical=len(by_sev[Severity.CRITICAL]),
-        high=len(by_sev[Severity.HIGH]),
-        medium=len(by_sev[Severity.MEDIUM]),
+        critical=f"{len(by_sev[Severity.CRITICAL])} {semantic_label('critical', locale).split(' ', 1)[-1]}",
+        high=f"{len(by_sev[Severity.HIGH])} {semantic_label('high', locale).split(' ', 1)[-1]}",
+        medium=f"{len(by_sev[Severity.MEDIUM])} {semantic_label('medium', locale).split(' ', 1)[-1]}",
     ))
 
     themes: list[str] = []
@@ -2725,8 +2719,6 @@ def _scheduling_table(workloads: tuple[Workload, ...]) -> str:
         rows.append(
             (
                 f"`{workload.name}`",
-                _selector_summary(workload),
-                _affinity_summary(workload),
                 ", ".join(tolerations) or "—",
                 "Configurado" if workload.topology_spread_constraints else "Ausente",
                 placement,
@@ -2735,8 +2727,6 @@ def _scheduling_table(workloads: tuple[Workload, ...]) -> str:
     return _md_table(
         (
             "Workload",
-            "Selector/affinity",
-            "Afinidade",
             "Taints/tolerations",
             "Topology spread",
             "Nós observados",
@@ -2749,22 +2739,18 @@ def _availability_table(workloads: tuple[Workload, ...]) -> str:
     rows = [
         (
             f"`{workload.name}`",
-            _replicas_display(workload),
             _hpa_summary(workload),
             _pdb_summary(workload),
             _update_strategy_summary(workload),
-            _probe_summary(workload),
         )
         for workload in workloads
     ]
     return _md_table(
         (
             "Workload",
-            "Desejadas/prontas",
-            "HPA/VPA",
+            "HPA",
             "PDB",
             "Estratégia/rollout",
-            "Probes",
         ),
         rows,
     )
@@ -3495,6 +3481,8 @@ class MarkdownReportGenerator:
                     "a configuração é 100% QoS BestEffort e o gráfico de sizing foi omitido."
                 )
             ),
+            "",
+            "### Saturação de ResourceQuota",
             "",
             (
                 "![Saturação da ResourceQuota][fig-quota-saturation]"
