@@ -7,12 +7,23 @@ from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
-from PIL import Image, ImageColor
+from PIL import Image, ImageColor, ImageFont
 
 from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
 from kubeoptix_core_ai.models.finding import Severity
-from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.inventory import (
+    EventSpec,
+    RouteSpec,
+    ServicePortSpec,
+    ServiceSpec,
+)
 from kubeoptix_core_ai.models.node import WorkNode
+from kubeoptix_core_ai.models.security import (
+    LabelSelectorSpec,
+    NetworkPolicyPeerSpec,
+    NetworkPolicyRuleSpec,
+    NetworkPolicySpec,
+)
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
@@ -159,6 +170,231 @@ def test_quota_saturation_uses_dynamic_canvas_tracks_and_alert_marker(tmp_path: 
         for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
     }
     assert {"Alerta 80%", "12 / 20 (60%)", "10 / 50 (20%)", "8 / 10 (80%)", "secrets", "pods", "requests.cpu"} <= texts
+
+
+def test_network_exposure_diagram_uses_three_columns_and_orthogonal_links(
+    tmp_path: Path,
+) -> None:
+    workload = _workload("application-api").model_copy(update={
+        "pod_template_labels": {"app": "api"},
+        "replicas_desired": 2,
+        "replicas_ready": 1,
+    })
+    route = RouteSpec(
+        name="api-route",
+        namespace="ns",
+        host="api.example.test",
+        target_service="application-api",
+        tls_termination="edge",
+        source=DataSourceRef(
+            file_path="/tmp/route.yaml", resource_kind="Route", resource_name="api-route",
+        ),
+    )
+    service = ServiceSpec(
+        name="application-api",
+        namespace="ns",
+        service_type="ClusterIP",
+        selector={"app": "api"},
+        ports=(ServicePortSpec(port=8080, protocol="TCP"),),
+        source=DataSourceRef(
+            file_path="/tmp/service.yaml",
+            resource_kind="Service",
+            resource_name="application-api",
+        ),
+    )
+    network_policy = NetworkPolicySpec(
+        name="api-policy",
+        namespace="ns",
+        pod_selector=LabelSelectorSpec(match_labels={"app": "api"}),
+        policy_types=("Ingress", "Egress"),
+        ingress=(NetworkPolicyRuleSpec(peers=(
+            NetworkPolicyPeerSpec(
+                pod_selector=LabelSelectorSpec(match_labels={"app": "frontend"}),
+            ),
+        )),),
+        egress=(NetworkPolicyRuleSpec(),),
+        source=DataSourceRef(
+            file_path="/tmp/policy.yaml",
+            resource_kind="NetworkPolicy",
+            resource_name="api-policy",
+        ),
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns",
+        routes=(route,),
+        services=(service,),
+        workloads=(workload,),
+        network_policies=(network_policy,),
+    ))
+
+    output = tmp_path / "network_exposure.png"
+    report_charts.render_network_exposure_png(bundle, output)
+    drawing = ET.parse(output.with_suffix(".svg"))
+    root = drawing.getroot()
+    texts = {
+        "".join(element.itertext())
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    }
+
+    assert root.get("width") == "1400"
+    assert "WORKLOADS" in texts
+    assert {"HTTPS", "TLS: edge", "Porta: 443", "ClusterIP", "Porta: 8080/TCP"} <= texts
+    assert "Pods: 1/2" in texts
+    assert "Ingress Policy: Restrito" in texts
+    assert "Egress Policy: Desprotegido" in texts
+    icon_classes = {
+        element.get("class", "")
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}svg")
+    }
+    assert {
+        "lucide lucide-cloud-cog",
+        "lucide lucide-network",
+        "lucide lucide-boxes",
+        "lucide lucide-lock-keyhole",
+        "lucide lucide-circle-check",
+        "lucide lucide-triangle-alert",
+    } <= icon_classes
+
+    rectangles = drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+    assert any(
+        element.get("stroke") == "#2563EB"
+        and float(element.get("x", "0")) == 45
+        and float(element.get("width", "0")) == 320
+        for element in rectangles
+    )
+    assert any(
+        element.get("stroke") == "#7C3AED"
+        and float(element.get("x", "0")) == 435
+        and float(element.get("width", "0")) == 300
+        for element in rectangles
+    )
+    assert any(
+        element.get("stroke") == "#CBD5E1"
+        and element.get("stroke-dasharray") == "8 6"
+        and float(element.get("x", "0")) == 805
+        and float(element.get("width", "0")) == 550
+        for element in rectangles
+    )
+
+    connectors = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}path")
+        if element.get("stroke") in {"#2563EB", "#7C3AED"}
+        and element.get("d", "").startswith(("M365,", "M735,"))
+    ]
+    assert len(connectors) == 2
+    assert all(
+        "H" in element.get("d", "")
+        and "V" in element.get("d", "")
+        and not any(command in element.get("d", "") for command in ("C", "Q", "S"))
+        for element in connectors
+    )
+
+
+def test_network_exposure_long_text_stays_inside_cards_and_badges(
+    tmp_path: Path,
+) -> None:
+    long_name = "stateful-workload-name-with-a-long-descriptive-suffix"
+    workload = _workload(long_name, "StatefulSet").model_copy(update={
+        "pod_template_labels": {"app": "long"},
+        "replicas_desired": 120,
+        "replicas_ready": 117,
+    })
+    route = RouteSpec(
+        name="long-route",
+        namespace="ns",
+        host="very-long-external-host-name-for-network-exposure.example.test",
+        target_service=long_name,
+        tls_termination="reencrypt",
+        source=DataSourceRef(
+            file_path="/tmp/route.yaml", resource_kind="Route", resource_name="long-route",
+        ),
+    )
+    service = ServiceSpec(
+        name=long_name,
+        namespace="ns",
+        service_type="LoadBalancer",
+        selector={"app": "long"},
+        ports=tuple(
+            ServicePortSpec(port=port, protocol="TCP")
+            for port in (8080, 8081, 8082, 8083, 8084)
+        ),
+        source=DataSourceRef(
+            file_path="/tmp/service.yaml",
+            resource_kind="Service",
+            resource_name=long_name,
+        ),
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns",
+        routes=(route,),
+        services=(service,),
+        workloads=(workload,),
+        network_policies=(),
+    ))
+    output = tmp_path / "long_network_exposure.png"
+    report_charts.render_network_exposure_png(bundle, output)
+    drawing = ET.parse(output.with_suffix(".svg"))
+    texts = drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    bold_fonts = {
+        11: ImageFont.truetype("DejaVuSans-Bold.ttf", 11),
+        15: ImageFont.truetype("DejaVuSans-Bold.ttf", 15),
+        16: ImageFont.truetype("DejaVuSans-Bold.ttf", 16),
+    }
+    regular_fonts = {
+        13: ImageFont.truetype("DejaVuSans.ttf", 13),
+    }
+
+    route_title = next(text for text in texts if (text.text or "").startswith("Route:"))
+    service_title = next(text for text in texts if (text.text or "").startswith("svc/"))
+    workload_title = next(text for text in texts if (text.text or "").startswith("StatefulSet:"))
+    pods_label = next(text for text in texts if (text.text or "").startswith("Pods:"))
+    assert float(route_title.get("x", "0")) + bold_fonts[16].getlength(route_title.text or "") <= 45 + 320 - 12
+    assert float(service_title.get("x", "0")) + bold_fonts[16].getlength(service_title.text or "") <= 435 + 300 - 12
+    pods_start = float(pods_label.get("x", "0")) - regular_fonts[13].getlength(pods_label.text or "")
+    assert float(workload_title.get("x", "0")) + bold_fonts[15].getlength(workload_title.text or "") <= pods_start - 12
+
+    rectangles = drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+    for text in texts:
+        if not (text.text or "").startswith(("Ingress Policy:", "Egress Policy:")):
+            continue
+        x, y = float(text.get("x", "0")), float(text.get("y", "0"))
+        badge = next(
+            rect for rect in rectangles
+            if rect.get("fill") in {"#DCFCE7", "#FFEDD5"}
+            and float(rect.get("x", "0")) <= x
+            and float(rect.get("x", "0")) + float(rect.get("width", "0")) >= x
+            and float(rect.get("y", "0")) <= y <= float(rect.get("y", "0")) + 22
+        )
+        text_width = bold_fonts[11].getlength(text.text or "")
+        assert x + text_width <= float(badge.get("x", "0")) + float(badge.get("width", "0")) - 6
+
+
+def test_network_exposure_canvas_height_tracks_largest_workload_stack(
+    tmp_path: Path,
+) -> None:
+    workloads = tuple(
+        _workload(f"api-{index}").model_copy(update={
+            "pod_template_labels": {"app": "api"},
+            "replicas_desired": 1,
+            "replicas_ready": 1,
+        })
+        for index in range(4)
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns",
+        routes=(),
+        services=(),
+        workloads=workloads,
+        network_policies=(),
+    ))
+    output = tmp_path / "network_exposure.png"
+
+    report_charts.render_network_exposure_png(bundle, output)
+
+    root = ET.parse(output.with_suffix(".svg")).getroot()
+    assert float(root.get("height", "0")) == 734
+    with Image.open(output) as image:
+        assert image.size == (1400, 734)
 
 
 @pytest.mark.parametrize(

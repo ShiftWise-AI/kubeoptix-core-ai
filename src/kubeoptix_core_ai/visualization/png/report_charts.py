@@ -4,13 +4,30 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import drawsvg
+from lucide.icons.boxes import Boxes
+from lucide.icons.circle_check import CircleCheck
+from lucide.icons.cloud_cog import CloudCog
+from lucide.icons.lock_keyhole import LockKeyhole
+from lucide.icons.network import Network
+from lucide.icons.triangle_alert import TriangleAlert
+from PIL import ImageFont
+from tagflow import document
 
 from kubeoptix_core_ai.models.finding import Severity
+from kubeoptix_core_ai.models.security import (
+    LabelSelectorSpec,
+    NetworkPolicyPeerSpec,
+    NetworkPolicyRuleSpec,
+    NetworkPolicySpec,
+)
 from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
 from kubeoptix_core_ai.report.i18n_report_messages import REPORT_MESSAGES
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
@@ -21,6 +38,7 @@ from kubeoptix_core_ai.visualization.png._drawsvg import (
     save_drawing,
     wrap_text_lines,
 )
+from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
 
 if TYPE_CHECKING:
     from kubeoptix_core_ai.models.workload import Workload
@@ -864,46 +882,189 @@ def render_quota_saturation_png(
     save_drawing(drawing, output_path)
 
 
-def _three_column_chart(
-    title: str,
-    columns: tuple[tuple[str, list[str]], tuple[str, list[str]], tuple[str, list[str]]],
-    output_path: Path,
+def _network_policy_selector_matches(
+    selector: LabelSelectorSpec,
+    labels: dict[str, str],
+) -> bool:
+    if any(labels.get(key) != value for key, value in selector.match_labels.items()):
+        return False
+    for expression in selector.match_expressions:
+        key = str(expression.get("key", ""))
+        operator = str(expression.get("operator", ""))
+        values = tuple(str(value) for value in expression.get("values") or [])
+        if operator == "In" and labels.get(key) not in values:
+            return False
+        if operator == "NotIn" and key in labels and labels[key] in values:
+            return False
+        if operator == "Exists" and key not in labels:
+            return False
+        if operator == "DoesNotExist" and key in labels:
+            return False
+        if operator not in {"In", "NotIn", "Exists", "DoesNotExist"}:
+            return False
+    return True
+
+
+def _network_policy_labels(workload: Workload) -> dict[str, str]:
+    labels = dict(workload.pod_template_labels)
+    for placement in workload.placements:
+        if placement.pod_labels:
+            labels.update(placement.pod_labels)
+            break
+    return labels
+
+
+def _policy_allows_all_peers(peer: NetworkPolicyPeerSpec) -> bool:
+    if peer.ip_block in {"0.0.0.0/0", "::/0"}:
+        return True
+    if peer.pod_selector is None and peer.namespace_selector is None and peer.ip_block is None:
+        return True
+    if peer.namespace_selector is None and peer.pod_selector is not None:
+        return (
+            not peer.pod_selector.match_labels
+            and not peer.pod_selector.match_expressions
+        )
+    return (
+        peer.namespace_selector is not None
+        and not peer.namespace_selector.match_labels
+        and not peer.namespace_selector.match_expressions
+        and (
+            peer.pod_selector is None
+            or (
+                not peer.pod_selector.match_labels
+                and not peer.pod_selector.match_expressions
+            )
+        )
+    )
+
+
+def _policy_rule_is_open(rule: NetworkPolicyRuleSpec) -> bool:
+    return not rule.peers or any(_policy_allows_all_peers(peer) for peer in rule.peers)
+
+
+def _workload_policy_is_restricted(
+    workload: Workload,
+    policies: tuple[NetworkPolicySpec, ...],
+    direction: str,
+) -> bool:
+    labels = _network_policy_labels(workload)
+    selected = tuple(
+        policy
+        for policy in policies
+        if policy.namespace in {"", workload.namespace}
+        and direction in policy.policy_types
+        and _network_policy_selector_matches(policy.pod_selector, labels)
+    )
+    if not selected:
+        return False
+    rules = (
+        rule
+        for policy in selected
+        for rule in (policy.ingress if direction == "Ingress" else policy.egress)
+    )
+    return not any(_policy_rule_is_open(rule) for rule in rules)
+
+
+@lru_cache(maxsize=8)
+def _network_text_font(font_size: int, bold: bool) -> ImageFont.FreeTypeFont:
+    filename = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    return ImageFont.truetype(filename, font_size)
+
+
+def _network_text_width(text: str, font_size: int, *, bold: bool = False) -> float:
+    return _network_text_font(font_size, bold).getlength(text)
+
+
+def _fit_network_text(
+    text: str,
+    max_width: float,
+    font_size: int,
     *,
-    locale: str,
-    arrow_color: str,
-    footer: str,
+    bold: bool = False,
+) -> str:
+    font = _network_text_font(font_size, bold)
+    if font.getlength(text) <= max_width:
+        return text
+    ellipsis = "…"
+    ellipsis_width = font.getlength(ellipsis)
+    if ellipsis_width > max_width:
+        return ""
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if font.getlength(text[:middle] + ellipsis) <= max_width:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + ellipsis
+
+
+def _draw_lucide_icon(
+    drawing: drawsvg.Drawing,
+    icon: Callable[..., AbstractContextManager[None]],
+    x: float,
+    y: float,
+    size: float,
+    color: str,
 ) -> None:
-    positions = ((40, 380), (480, 380), (930, 430))
-    card_lines = [
-        [line for item in items for line in wrap_text_lines(item, 44, max_lines=2)]
-        or ["Nenhum sinal registrado."]
-        for _, items in columns
-    ]
-    card_heights = [66 + 24 * len(lines) for lines in card_lines]
-    height = max(card_heights) + 190
-    drawing = _canvas(title, height, locale)
-    for index, ((heading, _), (x, width), lines) in enumerate(zip(columns, positions, card_lines, strict=True)):
-        y = 108
-        card_h = card_heights[index]
-        drawing.append(drawsvg.Rectangle(
-            x, y, width, card_h, rx=18, fill=_THEME["surface"],
-            stroke=_THEME["border"], stroke_width=2,
-        ))
-        drawing.append(drawsvg.Text(
-            ellipsize(_t(heading, locale), 38), 17, x + 18, y + 30,
-            fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
-        ))
-        for line_index, line in enumerate(lines[:10]):
-            drawing.append(drawsvg.Text(
-                line, 13, x + 18, y + 60 + line_index * 24,
-                fill=_THEME["text_secondary"], font_family="DejaVu Sans Mono",
-            ))
-    arrow_y = 108 + max(card_heights) / 2
-    for x1, x2 in ((410, 480), (860, 930)):
-        drawing.append(drawsvg.Line(x1, arrow_y, x2, arrow_y, stroke=arrow_color, stroke_width=4))
-        drawing.append(drawsvg.Lines(x2 - 9, arrow_y - 6, x2, arrow_y, x2 - 9, arrow_y + 6, close=True, fill=arrow_color))
-    _footer(drawing, footer, locale)
-    save_drawing(drawing, output_path)
+    with document() as markup:
+        with icon(
+            width=str(size),
+            height=str(size),
+            stroke=color,
+            stroke_width="1.8",
+        ):
+            pass
+    svg = markup.to_html().replace(
+        "<svg ",
+        f'<svg x="{x}" y="{y}" ',
+        1,
+    )
+    drawing.append(drawsvg.Raw(svg))
+
+
+def _draw_network_badge(
+    drawing: drawsvg.Drawing,
+    label: str,
+    x: float,
+    y: float,
+    *,
+    fill: str,
+    color: str,
+    icon: Callable[..., AbstractContextManager[None]] = CircleCheck,
+    width: float | None = None,
+) -> float:
+    label_width = _network_text_width(label, 11, bold=True)
+    badge_width = max(width or 0, label_width + 32)
+    drawing.append(drawsvg.Rectangle(
+        x, y, badge_width, 22, rx=6, fill=fill, stroke=color, stroke_width=1,
+    ))
+    _draw_lucide_icon(drawing, icon, x + 5, y + 5, 12, color)
+    drawing.append(drawsvg.Text(
+        label, 11, x + 22, y + 15, fill="#0F172A",
+        font_family="DejaVu Sans", font_weight="bold",
+    ))
+    return badge_width
+
+
+def _draw_network_connection(
+    drawing: drawsvg.Drawing,
+    source_x: float,
+    source_y: float,
+    target_x: float,
+    target_y: float,
+    lane_x: float,
+    color: str,
+) -> None:
+    path = drawsvg.Path(
+        fill="none", stroke=color, stroke_width=2.2,
+        stroke_linecap="round", stroke_linejoin="round",
+    ).M(source_x, source_y).H(lane_x).V(target_y).H(target_x - 8)
+    drawing.append(path)
+    drawing.append(drawsvg.Lines(
+        target_x - 9, target_y - 5, target_x, target_y,
+        target_x - 9, target_y + 5, close=True, fill=color,
+    ))
 
 
 def render_network_exposure_png(
@@ -913,27 +1074,330 @@ def render_network_exposure_png(
     locale: str = "pt-BR",
 ) -> None:
     ctx = bundle.context if bundle is not None else None
-    external = [
-        f"{route.name}: {route.host or 'host não informado'} ({route.tls_termination or 'sem TLS'})"
-        for route in ctx.routes
-    ] if ctx else []
-    policies = [
-        f"NetworkPolicies: {len(ctx.network_policies)}",
-        f"ServiceAccounts: {len(ctx.service_accounts)}",
-        f"SCCs: {len(ctx.security_context_constraints)}",
-    ] if ctx else []
-    workloads = [f"• {workload.kind}/{workload.name}" for workload in ctx.workloads[:10]] if ctx else []
-    if ctx and len(ctx.workloads) > 10:
-        workloads.append(f"+{len(ctx.workloads) - 10} outros")
-    _three_column_chart(
-        "Superfície de exposição e isolamento de rede",
-        (
-            ("Exposição externa", external),
-            ("Políticas & TLS", policies),
-            ("Pods / Workloads", workloads),
-        ),
-        output_path, locale=locale, arrow_color=_THEME["route_fill"], footer="Rede, rotas e políticas",
+    namespace = getattr(ctx, "namespace", "") if ctx else ""
+    routes = tuple(
+        sorted(
+            (
+                route for route in getattr(ctx, "routes", ())
+                if not namespace or route.namespace in {"", namespace}
+            ),
+            key=lambda route: route.name,
+        )
     )
+    services = tuple(
+        sorted(
+            (
+                service for service in getattr(ctx, "services", ())
+                if not namespace or service.namespace in {"", namespace}
+            ),
+            key=lambda service: service.name,
+        )
+    )
+    workloads = tuple(
+        sorted(
+            (
+                workload for workload in getattr(ctx, "workloads", ())
+                if not namespace or workload.namespace in {"", namespace}
+            ),
+            key=lambda workload: (workload.kind, workload.name),
+        )
+    )
+    policies = tuple(getattr(ctx, "network_policies", ())) if ctx else ()
+
+    route_x, route_w = 45, 320
+    service_x, service_w = 435, 300
+    namespace_x, namespace_w = 805, 550
+    workload_x, workload_w = 817, 526
+    header_y, header_h = 108, 34
+    cards_y, row_pitch = 180, 116
+    route_h, service_h, workload_h = 100, 100, 76
+    row_count = max(len(routes), len(services), len(workloads), 1)
+    cards_bottom = cards_y + (row_count - 1) * row_pitch + max(
+        route_h, service_h, workload_h,
+    )
+    footer_y = cards_bottom + 16
+    footer_h = 70
+    height = footer_y + footer_h + 20
+    drawing = _canvas(
+        "Superfície de exposição e isolamento de rede",
+        height,
+        locale,
+        "Análise de Exposição Externa, Roteamento Interno e Network Policies por Workload",
+    )
+
+    namespace_bottom = cards_y + (max(len(workloads), 1) - 1) * row_pitch + workload_h + 16
+    drawing.append(drawsvg.Rectangle(
+        namespace_x, 98, namespace_w, namespace_bottom - 98,
+        rx=14, fill="none", stroke="#CBD5E1", stroke_width=2,
+        stroke_dasharray="8 6",
+    ))
+    for x, width, title, color, icon in (
+        (route_x, route_w, "ROTAS EXTERNAS & TLS", "#1E40AF", CloudCog),
+        (service_x, service_w, "SERVIÇOS CLUSTERIP", "#6B21A8", Network),
+        (workload_x, 180, "WORKLOADS", "#475569", Boxes),
+    ):
+        drawing.append(drawsvg.Rectangle(
+            x, header_y, width, header_h, rx=9, fill=color,
+        ))
+        _draw_lucide_icon(drawing, icon, x + 10, header_y + 8, 18, "#FFFFFF")
+        drawing.append(drawsvg.Text(
+            _fit_network_text(_t(title, locale), width - 46, 15, bold=True),
+            15, x + 36, header_y + 22,
+            fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+    namespace_label = _t("Namespace: {namespace} [K8s]", locale).format(
+        namespace=namespace or "—",
+    )
+    drawing.append(drawsvg.Rectangle(
+        1020, header_y, 322, header_h, rx=8, fill="#94A3B8",
+    ))
+    drawing.append(drawsvg.Text(
+        _fit_network_text(namespace_label, 290, 13), 13, 1031, header_y + 22,
+        fill="#FFFFFF", font_family="DejaVu Sans",
+    ))
+
+    service_by_name = {service.name: service for service in services}
+    service_positions = {
+        service.name: cards_y + index * row_pitch + service_h / 2
+        for index, service in enumerate(services)
+    }
+    workload_positions = {
+        workload.name: cards_y + index * row_pitch + workload_h / 2
+        for index, workload in enumerate(workloads)
+    }
+    route_positions = {
+        route.name: cards_y + index * row_pitch + route_h / 2
+        for index, route in enumerate(routes)
+    }
+
+    route_edges: list[tuple[str, str]] = []
+    for route in routes:
+        for service_name in dict.fromkeys(
+            ((route.target_service,) if route.target_service else ())
+            + route.alternate_services
+        ):
+            if service_name in service_by_name:
+                route_edges.append((route.name, service_name))
+    service_edges: list[tuple[str, str]] = []
+    for service in services:
+        for workload in workloads_for_service(service, workloads):
+            service_edges.append((service.name, workload.name))
+
+    def lane(index: int, count: int, left: float, right: float) -> float:
+        if count <= 1:
+            return (left + right) / 2
+        return left + 8 + (right - left - 16) * index / (count - 1)
+
+    for index, (route_name, service_name) in enumerate(route_edges):
+        _draw_network_connection(
+            drawing, route_x + route_w, route_positions[route_name],
+            service_x, service_positions[service_name],
+            lane(index, len(route_edges), route_x + route_w, service_x),
+            "#2563EB",
+        )
+    for index, (service_name, workload_name) in enumerate(service_edges):
+        _draw_network_connection(
+            drawing, service_x + service_w, service_positions[service_name],
+            workload_x, workload_positions[workload_name],
+            lane(index, len(service_edges), service_x + service_w, workload_x),
+            "#7C3AED",
+        )
+
+    if routes:
+        for index, route in enumerate(routes):
+            y = cards_y + index * row_pitch
+            tls_mode = (route.tls_termination or "").strip()
+            has_tls = tls_mode.lower() not in {"", "none"}
+            drawing.append(drawsvg.Rectangle(
+                route_x, y, route_w, route_h, rx=12, fill="#FFFFFF",
+                stroke="#2563EB", stroke_width=1.6,
+            ))
+            drawing.append(drawsvg.Text(
+                _fit_network_text(
+                    _t("Route: {host}", locale).format(host=route.host or route.name),
+                    route_w - 28, 16, bold=True,
+                ),
+                16, route_x + 14, y + 25, fill="#0F172A",
+                font_family="DejaVu Sans", font_weight="bold",
+            ))
+            protocol = "HTTPS" if has_tls else "HTTP"
+            protocol_width = _draw_network_badge(
+                drawing, protocol, route_x + 14, y + 38,
+                fill="#DBEAFE", color="#1D4ED8", icon=LockKeyhole,
+            )
+            tls_label = _t("TLS: {mode}", locale).format(
+                mode=tls_mode or _t("Sem TLS", locale),
+            )
+            _draw_network_badge(
+                drawing, tls_label,
+                route_x + 14 + protocol_width + 8, y + 38,
+                fill="#DBEAFE", color="#1D4ED8",
+                icon=LockKeyhole,
+            )
+            port = 443 if has_tls else 80
+            drawing.append(drawsvg.Text(
+                _t("Porta: {port}", locale).format(port=port),
+                13, route_x + 14, y + 82, fill="#334155",
+                font_family="DejaVu Sans",
+            ))
+    else:
+        drawing.append(drawsvg.Text(
+            _t("Nenhuma Route coletada", locale), 14, route_x + 14, cards_y + 28,
+            fill="#64748B", font_family="DejaVu Sans",
+        ))
+
+    if services:
+        for index, service in enumerate(services):
+            y = cards_y + index * row_pitch
+            drawing.append(drawsvg.Rectangle(
+                service_x, y, service_w, service_h, rx=12, fill="#FFFFFF",
+                stroke="#7C3AED", stroke_width=1.6,
+            ))
+            drawing.append(drawsvg.Text(
+                _fit_network_text(f"svc/{service.name}", service_w - 28, 16, bold=True),
+                16,
+                service_x + 14, y + 25, fill="#0F172A",
+                font_family="DejaVu Sans", font_weight="bold",
+            ))
+            _draw_network_badge(
+                drawing, service.service_type or "ClusterIP",
+                service_x + 14, y + 38,
+                fill="#F3E8FF", color="#7C3AED", icon=Network,
+            )
+            ports = ", ".join(
+                f"{port.port if port.port is not None else '—'}/{port.protocol or 'TCP'}"
+                for port in service.ports
+            ) or "—"
+            port_label = _t("Porta: {port}", locale).format(port=ports)
+            drawing.append(drawsvg.Text(
+                _fit_network_text(port_label, service_w - 28, 13),
+                13, service_x + 14, y + 82, fill="#334155",
+                font_family="DejaVu Sans",
+            ))
+    else:
+        drawing.append(drawsvg.Text(
+            _t("Nenhum Service coletado", locale), 14, service_x + 14, cards_y + 28,
+            fill="#64748B", font_family="DejaVu Sans",
+        ))
+
+    if workloads:
+        for index, workload in enumerate(workloads):
+            y = cards_y + index * row_pitch
+            drawing.append(drawsvg.Rectangle(
+                workload_x, y, workload_w, workload_h, rx=11, fill="#FFFFFF",
+                stroke="#94A3B8", stroke_width=1.4,
+            ))
+            desired = str(workload.replicas_desired) if workload.replicas_desired is not None else "—"
+            ready = str(workload.replicas_ready) if workload.replicas_ready is not None else "—"
+            pods_label = _t("Pods: {ready}/{desired}", locale).format(
+                ready=ready, desired=desired,
+            )
+            pods_label = _fit_network_text(pods_label, 112, 13)
+            pods_width = _network_text_width(pods_label, 13)
+            title_width = workload_w - 28 - pods_width - 12
+            workload_label = _fit_network_text(
+                f"{workload.kind}: {workload.name}", title_width, 15, bold=True,
+            )
+            drawing.append(drawsvg.Text(
+                workload_label, 15, workload_x + 14, y + 22, fill="#0F172A",
+                font_family="DejaVu Sans", font_weight="bold",
+            ))
+            drawing.append(drawsvg.Text(
+                pods_label,
+                13, workload_x + workload_w - 14, y + 22,
+                fill="#0F172A", font_family="DejaVu Sans", text_anchor="end",
+            ))
+            ingress_restricted = _workload_policy_is_restricted(
+                workload, policies, "Ingress",
+            )
+            egress_restricted = _workload_policy_is_restricted(
+                workload, policies, "Egress",
+            )
+            ingress_label = _t(
+                "Ingress Policy: Restrito" if ingress_restricted
+                else "Ingress Policy: Aberto/Sem Policy",
+                locale,
+            )
+            egress_label = _t(
+                "Egress Policy: Restrito" if egress_restricted
+                else "Egress Policy: Desprotegido",
+                locale,
+            )
+            ingress_fill, ingress_color = (
+                ("#DCFCE7", "#15803D") if ingress_restricted
+                else ("#FFEDD5", "#C2410C")
+            )
+            egress_fill, egress_color = (
+                ("#DCFCE7", "#15803D") if egress_restricted
+                else ("#FFEDD5", "#C2410C")
+            )
+            ingress_width = _draw_network_badge(
+                drawing, ingress_label, workload_x + 14, y + 34,
+                fill=ingress_fill, color=ingress_color,
+                icon=CircleCheck if ingress_restricted else TriangleAlert,
+            )
+            _draw_network_badge(
+                drawing, egress_label,
+                workload_x + 14 + ingress_width + 8, y + 34,
+                fill=egress_fill, color=egress_color,
+                icon=CircleCheck if egress_restricted else TriangleAlert,
+            )
+    else:
+        drawing.append(drawsvg.Text(
+            _t("Nenhum Workload coletado", locale), 14,
+            workload_x + 14, cards_y + 28,
+            fill="#64748B", font_family="DejaVu Sans",
+        ))
+
+    drawing.append(drawsvg.Rectangle(
+        45, footer_y, 1310, footer_h, rx=10,
+        fill="#F8FAFC", stroke="#CBD5E1", stroke_width=1,
+    ))
+    drawing.append(drawsvg.Text(
+        _t("LEGENDA DE SEGURANÇA:", locale), 12, 60, footer_y + 20,
+        fill="#0F172A", font_family="DejaVu Sans", font_weight="bold",
+    ))
+    _draw_network_badge(
+        drawing, _t("Restrito", locale), 60, footer_y + 31,
+        fill="#DCFCE7", color="#15803D", width=92,
+    )
+    _draw_network_badge(
+        drawing, _t("Desprotegido/Aberto", locale), 164, footer_y + 31,
+        fill="#FFEDD5", color="#C2410C", icon=TriangleAlert,
+    )
+    drawing.append(drawsvg.Line(
+        346, footer_y + 42, 368, footer_y + 42,
+        stroke="#2563EB", stroke_width=2.5,
+    ))
+    drawing.append(drawsvg.Lines(
+        362, footer_y + 37, 370, footer_y + 42, 362, footer_y + 47,
+        close=True, fill="#2563EB",
+    ))
+    drawing.append(drawsvg.Text(
+        _t("Tráfego Externo / Edge TLS", locale), 11, 376, footer_y + 46,
+        fill="#0F172A", font_family="DejaVu Sans",
+    ))
+    drawing.append(drawsvg.Line(
+        575, footer_y + 42, 597, footer_y + 42,
+        stroke="#7C3AED", stroke_width=2.5,
+    ))
+    drawing.append(drawsvg.Lines(
+        591, footer_y + 37, 599, footer_y + 42, 591, footer_y + 47,
+        close=True, fill="#7C3AED",
+    ))
+    drawing.append(drawsvg.Text(
+        _t("Roteamento ClusterIP", locale), 11, 605, footer_y + 46,
+        fill="#0F172A", font_family="DejaVu Sans",
+    ))
+    drawing.append(drawsvg.Rectangle(
+        790, footer_y + 34, 16, 16, rx=3, fill="none",
+        stroke="#CBD5E1", stroke_width=1.4, stroke_dasharray="4 3",
+    ))
+    drawing.append(drawsvg.Text(
+        _t("Limite do Namespace Kubernetes", locale), 11, 814, footer_y + 46,
+        fill="#0F172A", font_family="DejaVu Sans",
+    ))
+    save_drawing(drawing, output_path)
 
 
 def warning_reason_counts(bundle: AssessmentBundle | None) -> Counter[str]:

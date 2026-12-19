@@ -101,6 +101,105 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Superficie de exposición y aislamiento de red",
         "Superficie di esposizione e isolamento di rete",
     ),
+    "Análise de Exposição Externa, Roteamento Interno e Network Policies por Workload": (
+        "External Exposure, Internal Routing and Network Policies by Workload",
+        "Análisis de exposición externa, enrutamiento interno y Network Policies por workload",
+        "Analisi dell'esposizione esterna, dell'instradamento interno e delle Network Policy per workload",
+    ),
+    "ROTAS EXTERNAS & TLS": (
+        "EXTERNAL ROUTES & TLS",
+        "RUTAS EXTERNAS Y TLS",
+        "ROUTE ESTERNE E TLS",
+    ),
+    "SERVIÇOS CLUSTERIP": (
+        "CLUSTERIP SERVICES",
+        "SERVICIOS CLUSTERIP",
+        "SERVIZI CLUSTERIP",
+    ),
+    "WORKLOADS": ("WORKLOADS", "WORKLOADS", "WORKLOAD"),
+    "Namespace: {namespace} [K8s]": (
+        "Namespace: {namespace} [K8s]",
+        "Namespace: {namespace} [K8s]",
+        "Namespace: {namespace} [K8s]",
+    ),
+    "Route: {host}": (
+        "Route: {host}",
+        "Route: {host}",
+        "Route: {host}",
+    ),
+    "TLS: {mode}": ("TLS: {mode}", "TLS: {mode}", "TLS: {mode}"),
+    "Porta: {port}": (
+        "Port: {port}",
+        "Puerto: {port}",
+        "Porta: {port}",
+    ),
+    "Sem TLS": ("No TLS", "Sin TLS", "Senza TLS"),
+    "Nenhuma Route coletada": (
+        "No Routes collected",
+        "No se recopilaron Routes",
+        "Nessuna Route raccolta",
+    ),
+    "Nenhum Service coletado": (
+        "No Services collected",
+        "No se recopilaron Services",
+        "Nessun Service raccolto",
+    ),
+    "Nenhum Workload coletado": (
+        "No Workloads collected",
+        "No se recopilaron workloads",
+        "Nessun workload raccolto",
+    ),
+    "Pods: {ready}/{desired}": (
+        "Pods: {ready}/{desired}",
+        "Pods: {ready}/{desired}",
+        "Pod: {ready}/{desired}",
+    ),
+    "Ingress Policy: Restrito": (
+        "Ingress Policy: Restricted",
+        "Ingress Policy: Restringida",
+        "Ingress Policy: Limitata",
+    ),
+    "Ingress Policy: Aberto/Sem Policy": (
+        "Ingress Policy: Open/No Policy",
+        "Ingress Policy: Abierta/Sin política",
+        "Ingress Policy: Aperta/Senza policy",
+    ),
+    "Egress Policy: Restrito": (
+        "Egress Policy: Restricted",
+        "Egress Policy: Restringida",
+        "Egress Policy: Limitata",
+    ),
+    "Egress Policy: Desprotegido": (
+        "Egress Policy: Unprotected",
+        "Egress Policy: Desprotegido",
+        "Egress Policy: Non protetto",
+    ),
+    "LEGENDA DE SEGURANÇA:": (
+        "SECURITY LEGEND:",
+        "LEYENDA DE SEGURIDAD:",
+        "LEGENDA DI SICUREZZA:",
+    ),
+    "Restrito": ("Restricted", "Restringido", "Limitato"),
+    "Desprotegido/Aberto": (
+        "Unprotected/Open",
+        "Desprotegido/Abierto",
+        "Non protetto/Aperto",
+    ),
+    "Tráfego Externo / Edge TLS": (
+        "External Traffic / Edge TLS",
+        "Tráfico externo / Edge TLS",
+        "Traffico esterno / Edge TLS",
+    ),
+    "Roteamento ClusterIP": (
+        "ClusterIP Routing",
+        "Enrutamiento ClusterIP",
+        "Instradamento ClusterIP",
+    ),
+    "Limite do Namespace Kubernetes": (
+        "Kubernetes Namespace Boundary",
+        "Límite del Namespace de Kubernetes",
+        "Confine del Namespace Kubernetes",
+    ),
     "Cadeia causal de eventos": (
         "Event causal chain",
         "Cadena causal de eventos",
