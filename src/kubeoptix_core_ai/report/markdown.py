@@ -11,14 +11,17 @@ import re
 import unicodedata
 from base64 import b64encode
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
+from kubeoptix_core_ai.analysis.certificates import (
+    assess_certificate,
+)
 from kubeoptix_core_ai.analysis.context import AnalysisContext
-from kubeoptix_core_ai.analysis.report import evidence_status_label
 from kubeoptix_core_ai.analysis.helpers import (
     aggregate_runtime_usage,
     derive_scheduling_pool_selector,
@@ -34,12 +37,13 @@ from kubeoptix_core_ai.analysis.namespace_partition import (
     MAX_ARCHITECTURE_DIAGRAMS,
     propose_namespace_partition_from_context,
 )
-from kubeoptix_core_ai.models.finding import AnalysisReport, Finding, Severity
+from kubeoptix_core_ai.analysis.report import evidence_status_label
 from kubeoptix_core_ai.models.evidence import (
     CollectionMetadata,
     CollectionState,
     TemporalScope,
 )
+from kubeoptix_core_ai.models.finding import AnalysisReport, Finding, Severity
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
     EventSpec,
@@ -49,11 +53,14 @@ from kubeoptix_core_ai.models.inventory import (
     SecretReference,
     ServiceSpec,
 )
-from kubeoptix_core_ai.analysis.certificates import (
-    assess_certificate,
-)
 from kubeoptix_core_ai.models.node import WorkNode
+from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
+from kubeoptix_core_ai.report.certificate_dashboard import (
+    QUANTUM_COLORS,
+    build_certificate_dashboard,
+    render_certificate_dashboard,
+)
 from kubeoptix_core_ai.report.finding_groups import (
     finding_section_ids,
     format_grouped_finding,
@@ -70,22 +77,16 @@ from kubeoptix_core_ai.report.i18n import (
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
-from kubeoptix_core_ai.report.certificate_dashboard import (
-    QUANTUM_COLORS,
-    build_certificate_dashboard,
-    render_certificate_dashboard,
-)
 from kubeoptix_core_ai.visualization.builders import localize_flowchart
 from kubeoptix_core_ai.visualization.datasets.architecture import (
-    build_report_architecture_diagram,
     build_proposed_namespace_architecture_diagram,
+    build_report_architecture_diagram,
 )
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
 from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
     manifests_for_namespace_architecture,
     manifests_for_proposed_namespace,
 )
-from kubeoptix_core_ai.visualization.png.export_config import PROPOSED_NAMESPACE_VIZ_PREFIX
 from kubeoptix_core_ai.visualization.markdown import (
     _markdown_architecture_image,
     _markdown_image,
@@ -97,6 +98,10 @@ from kubeoptix_core_ai.visualization.pipeline import (
     create_renderers,
     report_assets_prefix,
 )
+from kubeoptix_core_ai.visualization.png.export_config import (
+    PROPOSED_NAMESPACE_VIZ_PREFIX,
+)
+
 REPORT_FILE_ENCODING = "utf-8"
 REPORT_FILE_LANGUAGE = "pt-BR"
 
@@ -327,6 +332,156 @@ _TOOLS_AND_ANALYTICS_REFERENCES: tuple[tuple[str, str], ...] = (
 )
 
 
+@dataclass
+class _SourceEntry:
+    source_id: str
+    domain: str
+    file_path: str
+    field_path: str = "—"
+    resource: str = "—"
+    collected_at: str = "—"
+    freshness: str = "—"
+    findings: set[str] = field(default_factory=set)
+
+
+class _SourceRegistry:
+    def __init__(self, roots: tuple[Path, ...] = ()) -> None:
+        self._roots = roots
+        self._entries: dict[tuple[str, str, str, str], _SourceEntry] = {}
+
+    def _display_path(self, file_path: str) -> str:
+        path = Path(file_path)
+        for root in self._roots:
+            try:
+                return str(Path(root.name) / path.relative_to(root))
+            except ValueError:
+                continue
+        return file_path
+
+    def register(
+        self,
+        *,
+        domain: str,
+        file_path: str,
+        field_path: str = "—",
+        resource: str = "—",
+        collected_at: str = "—",
+        freshness: str = "—",
+        finding_id: str | None = None,
+    ) -> str:
+        file_path = self._display_path(file_path)
+        key = (domain, file_path, field_path, resource)
+        entry = self._entries.get(key)
+        if entry is None:
+            entry = _SourceEntry(
+                source_id=f"S-{len(self._entries) + 1:03d}",
+                domain=domain,
+                file_path=file_path,
+                field_path=field_path,
+                resource=resource,
+                collected_at=collected_at,
+                freshness=freshness,
+            )
+            self._entries[key] = entry
+        if finding_id:
+            entry.findings.add(finding_id)
+        return f"`{entry.source_id}`"
+
+    def register_data_source(
+        self,
+        source: DataSourceRef,
+        *,
+        finding_id: str | None = None,
+        field_path: str = "—",
+        domain: str | None = None,
+    ) -> str:
+        return self.register(
+            domain=domain or source.resource_kind,
+            file_path=source.file_path,
+            field_path=field_path,
+            resource=f"{source.resource_kind}/{source.resource_name}",
+            finding_id=finding_id,
+        )
+
+    def register_collection_metadata(self, metadata: tuple[CollectionMetadata, ...]) -> None:
+        for item in metadata:
+            collected_at = item.collected_at.isoformat() if item.collected_at else "—"
+            freshness = (
+                f"{item.freshness_seconds:g} s"
+                if item.freshness_seconds is not None
+                else "—"
+            )
+            if item.provenance:
+                for source in item.provenance:
+                    resource = " / ".join(
+                        value
+                        for value in (
+                            source.resource_kind,
+                            source.resource_name,
+                            source.namespace,
+                        )
+                        if value
+                    ) or "—"
+                    self.register(
+                        domain=item.domain,
+                        file_path=source.source_file,
+                        field_path=source.field_path or "—",
+                        resource=resource,
+                        collected_at=collected_at,
+                        freshness=freshness,
+                    )
+
+    def finding_ids(self, finding: Finding) -> str:
+        source_ids: list[str] = []
+        for source in finding.sources:
+            source_ids.append(
+                self.register_data_source(
+                    source,
+                    finding_id=finding.id,
+                    domain=finding.category,
+                )
+            )
+        for evidence in finding.evidence:
+            if not evidence.file_path:
+                continue
+            source_ids.append(
+                self.register(
+                    domain=finding.category,
+                    file_path=evidence.file_path,
+                    field_path=evidence.field_path or "—",
+                    resource=finding.workload or "—",
+                    finding_id=finding.id,
+                )
+            )
+        return ", ".join(dict.fromkeys(source_ids)) or "—"
+
+    def table(self) -> str:
+        rows = [
+            (
+                f"`{entry.source_id}`",
+                entry.domain,
+                entry.resource,
+                f"`{entry.file_path}`",
+                f"`{entry.field_path}`" if entry.field_path != "—" else "—",
+                f"{entry.collected_at} / {entry.freshness}",
+                ", ".join(f"`{finding}`" for finding in sorted(entry.findings)) or "—",
+            )
+            for entry in self._entries.values()
+        ]
+        return _md_table(
+            (
+                "Source ID",
+                "Domínio/objeto",
+                "Recurso",
+                "Arquivo ou endpoint",
+                "Campo/path",
+                "Coletado/frescor",
+                "Finding(s)",
+            ),
+            rows,
+        )
+
+
 def _relative_path(path: str, base: Path) -> str:
     try:
         return str(Path(path).relative_to(base))
@@ -481,6 +636,182 @@ def _collection_metadata_section(
             ),
         ]
     )
+
+
+def _collection_quality_section(
+    metadata: tuple[CollectionMetadata, ...],
+    locale: str,
+) -> str:
+    state_labels = {
+        CollectionState.COLLECTED: "Coletado",
+        CollectionState.CONFIGURED: "Configurado",
+        CollectionState.NOT_CONFIGURED: "Não configurado",
+        CollectionState.ABSENT_IN_MANIFEST: "Ausente no manifest",
+        CollectionState.NOT_COLLECTED: "Não coletado",
+        CollectionState.NOT_AUTHORIZED: "Não autorizado",
+        CollectionState.NOT_AVAILABLE: "Não disponível",
+        CollectionState.NOT_FOUND: "Não encontrado",
+        CollectionState.PARTIAL: "Parcial",
+        CollectionState.EMPTY: "Vazio",
+        CollectionState.FAILED: "Falhou",
+        CollectionState.EXPIRED: "Expirado",
+        CollectionState.OUT_OF_SCOPE: "Fora do escopo",
+        CollectionState.NOT_APPLICABLE: "Não aplicável",
+        CollectionState.UNKNOWN: "Desconhecido",
+    }
+    temporal_labels = {
+        TemporalScope.SNAPSHOT: "Snapshot pontual",
+        TemporalScope.WINDOW: "Janela temporal",
+        TemporalScope.SERIES: "Série temporal",
+    }
+    rows: list[tuple[str, ...]] = []
+    for item in metadata:
+        window = " — ".join(
+            value.isoformat()
+            for value in (item.collection_start, item.collection_end)
+            if value is not None
+        ) or "—"
+        rows.append(
+            (
+                item.domain,
+                state_labels[item.state],
+                temporal_labels[item.temporal_scope],
+                window,
+                f"{item.freshness_seconds:g} s"
+                if item.freshness_seconds is not None
+                else "—",
+                f"{item.completeness * 100:.0f}%"
+                if item.completeness is not None
+                else "—",
+                item.limitation or "—",
+            )
+        )
+    return "\n".join(
+        [
+            "Estados explícitos: **Coletado**, **Parcial**, **Vazio**, "
+            "**Não coletado**, **Não autorizado**, **Não encontrado**, "
+            "**Expirado**, **Não aplicável** ou **Desconhecido**.",
+            "",
+            _md_table(
+                (
+                    "Domínio",
+                    "Estado",
+                    "Escopo temporal",
+                    "Janela/frescor",
+                    "Frescor",
+                    "Completude",
+                    "Limitação",
+                ),
+                rows,
+            ),
+        ]
+    )
+
+
+def _overall_completeness(report: AnalysisReport) -> str:
+    values = [
+        item.completeness
+        for item in report.collection_metadata
+        if item.completeness is not None
+    ]
+    if not values:
+        return "Desconhecida"
+    if all(item >= 1 for item in values):
+        return "Completa"
+    if any(item > 0 for item in values):
+        return "Parcial"
+    return "Desconhecida"
+
+
+def _finding_observed_facts(finding: Finding, locale: str) -> str:
+    if not finding.evidence:
+        return "- Evidência estruturada registrada na fonte referenciada."
+    sensitive = re.compile(
+        r"secret|token|credential|password|private.?key|chave privada",
+        re.IGNORECASE,
+    )
+    lines: list[str] = []
+    for item in finding.evidence:
+        line = f"- {item.description}"
+        if item.value:
+            value = (
+                "[redigido]"
+                if sensitive.search(f"{item.description} {item.field_path or ''}")
+                else translate_report(item.value, locale)
+            )
+            line += f": `{value}`"
+        if item.container:
+            line += f" (container `{item.container}`)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _prioritized_finding(
+    finding: Finding,
+    source_registry: _SourceRegistry,
+    locale: str,
+) -> str:
+    validation = "Reexecutar a coleta e confirmar o estado após aplicar a recomendação."
+    source_ids = source_registry.finding_ids(finding)
+    scope = " / ".join(
+        value for value in (finding.namespace, finding.workload, finding.container) if value
+    )
+    return "\n".join(
+        [
+            f"### {finding.id}",
+            "",
+            f"**Título:** {_finding_short_title(finding)}",
+            "",
+            _md_table(
+                (
+                    "Categoria",
+                    "Prioridade/severidade",
+                    "Confiança",
+                    "Estado da evidência",
+                    "Escopo",
+                    "Fonte(s)",
+                ),
+                [(
+                    f"`{finding.category}`",
+                    finding.severity.value,
+                    finding.confidence.value,
+                    evidence_status_label(finding.evidence_status),
+                    scope or "—",
+                    source_ids,
+                )],
+                (":---:", ":---:", ":---:", ":---:", ":---", ":---"),
+            ),
+            "",
+            "**Evidência observada**",
+            "",
+            _finding_observed_facts(finding, locale),
+            "",
+            "**Análise**",
+            "",
+            finding.analysis,
+            "",
+            "**Impacto potencial**",
+            "",
+            finding.impact or "Não determinado com os dados disponíveis.",
+            "",
+            "**Recomendação**",
+            "",
+            finding.recommendation or "Validar a evidência antes de definir uma ação.",
+            "",
+            "**Limitação**",
+            "",
+            finding.limitation
+            or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
+            "",
+            "**Validação sugerida**",
+            "",
+            validation,
+        ]
+    )
+
+
+def _finding_short_title(finding: Finding) -> str:
+    return finding.analysis.strip().splitlines()[0]
 
 
 def _probe_summary(workload: Workload) -> str:
@@ -831,6 +1162,7 @@ def _append_architecture_image_block(
     image_path: str | None,
     manifests: tuple[Path, ...],
     yaml_sources: tuple[str, ...],
+    include_sources: bool = True,
 ) -> None:
     if image_path is None:
         lines.append(
@@ -840,7 +1172,7 @@ def _append_architecture_image_block(
         return
     lines.append(f"**Inventário YAML:** {_architecture_manifest_breakdown(manifests)}")
     lines.append("")
-    if yaml_sources:
+    if include_sources and yaml_sources:
         lines.append("**Manifests YAML utilizados:**")
         for source in yaml_sources[:12]:
             lines.append(f"- `{source}`")
@@ -856,6 +1188,7 @@ def _proposed_namespaces_section(
     diagram_renderer: DiagramRenderer | None,
     *,
     locale: str,
+    include_sources: bool = True,
 ) -> str:
     partition = propose_namespace_partition_from_context(bundle.context)
     if not partition.groups:
@@ -955,6 +1288,7 @@ def _proposed_namespaces_section(
             image_path=result.image_relpath if result else None,
             manifests=manifests,
             yaml_sources=result.yaml_sources if result else (),
+            include_sources=include_sources,
         )
     return "\n".join(lines)
 
@@ -979,8 +1313,8 @@ def _render_architecture_text_fallback(bundle: AssessmentBundle, locale: str = "
             target = route.target_service or "service-indefinido"
             client = translate_report("Cliente externo", locale)
             route_lines.append(f"[{client}] --> Route/{route.name} ({route.host or 'host-indefinido'})")
-            route_lines.append(f"    |")
-            route_lines.append(f"    v")
+            route_lines.append("    |")
+            route_lines.append("    v")
             route_lines.append(f"Service/{target}")
             if target in workload_by_service:
                 for workload_name in workload_by_service[target]:
@@ -989,8 +1323,8 @@ def _render_architecture_text_fallback(bundle: AssessmentBundle, locale: str = "
         route_lines.append(f"[{translate_report('Cliente externo', locale)}] --> [Namespace]")
         for service in sorted(svc_by_name):
             target_names = workload_by_service.get(service, [])
-            route_lines.append(f"    |")
-            route_lines.append(f"    v")
+            route_lines.append("    |")
+            route_lines.append("    v")
             route_lines.append(f"Service/{service}")
             for workload_name in target_names:
                 route_lines.append(f"          --> Workload/{workload_name}")
@@ -1894,6 +2228,171 @@ def _routes_table(routes: tuple[RouteSpec, ...]) -> str:
     )
 
 
+def _storage_table(ctx: AnalysisContext) -> str:
+    rows: list[tuple[str, ...]] = []
+    workloads_by_pvc: dict[str, set[str]] = {}
+    for workload in ctx.workloads:
+        for volume in workload.volumes:
+            if volume.claim_name:
+                workloads_by_pvc.setdefault(volume.claim_name, set()).add(workload.name)
+    for pvc in ctx.pvcs:
+        request = (
+            pvc.storage_request.raw
+            if pvc.storage_request is not None
+            else "—"
+        )
+        rows.append(
+            (
+                f"`{pvc.name}`",
+                pvc.storage_class or "—",
+                ", ".join(pvc.access_modes) or "—",
+                f"`{request}`" if request != "—" else request,
+                f"{pvc.volume_name or '—'} / {pvc.phase or '—'}",
+                ", ".join(f"`{name}`" for name in sorted(workloads_by_pvc.get(pvc.name, ())))
+                or "—",
+                "Não coletado",
+            )
+        )
+    return _md_table(
+        (
+            "PVC",
+            "StorageClass",
+            "Access mode",
+            "Request",
+            "PV/status",
+            "Workloads",
+            "Uso/backup",
+        ),
+        rows,
+    )
+
+
+def _security_summary_table(ctx: AnalysisContext) -> str:
+    rows = [
+        (
+            "RBAC e identidades",
+            str(len(ctx.rbac_roles) + len(ctx.role_bindings)),
+            "Coletado" if ctx.rbac_roles or ctx.role_bindings else "Não coletado",
+            "Permissões efetivas dependem da completude de Roles e Bindings coletados.",
+        ),
+        (
+            "ServiceAccounts",
+            str(len(ctx.service_accounts)),
+            "Coletado" if ctx.service_accounts else "Não coletado",
+            "Somente metadados; nenhum token é emitido.",
+        ),
+        (
+            "SCC",
+            str(len(ctx.security_context_constraints)),
+            "Coletado" if ctx.security_context_constraints else "Não coletado",
+            "A SCC efetiva por workload não é inferida sem contexto de admissão.",
+        ),
+        (
+            "NetworkPolicy",
+            str(len(ctx.network_policies)),
+            "Coletado" if ctx.network_policies else "Não encontrado",
+            "Ausência de NetworkPolicy não comprova tráfego efetivo.",
+        ),
+        (
+            "Secret references/metadata",
+            str(len(ctx.secret_references) + len(ctx.secrets)),
+            "Coletado"
+            if ctx.secret_references or ctx.secrets
+            else "Não encontrado",
+            "Somente nomes, chaves e relações; valores são excluídos.",
+        ),
+    ]
+    return _md_table(
+        ("Domínio", "Quantidade", "Estado", "Interpretação segura"),
+        rows,
+    )
+
+
+def _security_context_table(ctx: AnalysisContext) -> str:
+    rows: list[tuple[str, ...]] = []
+    for workload in ctx.workloads:
+        pod = workload.pod_security_context
+        for container in workload.containers:
+            security = container.security_context
+            rows.append(
+                (
+                    f"`{workload.name}`",
+                    f"`{container.name}`",
+                    workload.service_account_name or "—",
+                    "Sim" if pod and pod.run_as_non_root else "Não" if pod and pod.run_as_non_root is False else "—",
+                    "Sim" if security and security.privileged else "Não" if security and security.privileged is False else "—",
+                    "Sim" if security and security.allow_privilege_escalation else "Não" if security and security.allow_privilege_escalation is False else "—",
+                    ", ".join(security.capabilities_drop) if security and security.capabilities_drop else "—",
+                )
+            )
+    return _md_table(
+        (
+            "Workload",
+            "Container",
+            "ServiceAccount",
+            "runAsNonRoot",
+            "Privileged",
+            "Escalation",
+            "Capabilities drop",
+        ),
+        rows,
+    )
+
+
+def _scheduling_table(workloads: tuple[Workload, ...]) -> str:
+    rows = []
+    for workload in workloads:
+        placement = ", ".join(
+            sorted({item.node_name for item in workload.placements if item.node_name})
+        ) or "—"
+        rows.append(
+            (
+                f"`{workload.name}`",
+                _selector_summary(workload),
+                _affinity_summary(workload),
+                ", ".join(str(item) for item in (workload.tolerations or ())) or "—",
+                "Configurado" if workload.topology_spread_constraints else "Ausente",
+                placement,
+            )
+        )
+    return _md_table(
+        (
+            "Workload",
+            "Selector/affinity",
+            "Afinidade",
+            "Taints/tolerations",
+            "Topology spread",
+            "Nós observados",
+        ),
+        rows,
+    )
+
+
+def _availability_table(workloads: tuple[Workload, ...]) -> str:
+    rows = [
+        (
+            f"`{workload.name}`",
+            _replicas_display(workload),
+            _hpa_summary(workload),
+            _pdb_summary(workload),
+            _update_strategy_summary(workload),
+            _probe_summary(workload),
+        )
+        for workload in workloads
+    ]
+    return _md_table(
+        (
+            "Workload",
+            "Desejadas/prontas",
+            "HPA/VPA",
+            "PDB",
+            "Estratégia/rollout",
+            "Probes",
+        ),
+        rows,
+    )
+
+
 def _configmaps_table(
     configmaps: tuple[ConfigMapSpec, ...],
     referenced: set[str],
@@ -2341,66 +2840,114 @@ class MarkdownReportGenerator:
         )
         ns = report.namespace
         generated = format_locale_datetime(bundle.generated_at, self._locale)
-        architecture_title = "3. Arquitetura reversa e redistribuição"
-        inventory_title = "4. Inventário de namespaces e workloads"
-        resources_title = "5. Recursos de CPU e memória"
-        security_title = "6. ConfigMaps e dados sensíveis (secrets, chaves, certificados)"
-        observability_title = "7. Observabilidade (métricas, logs, monitoramento)"
-        appendices: dict[str, list[str]] = {
-            architecture_title: [_architecture_legend()],
-            inventory_title: [
-                f"**Fonte dos dados:** `{bundle.config.workloads_base / ns}`",
-                f"**Worknodes:** `{bundle.config.worknodes_path}`",
-            ],
-            resources_title: [],
-            security_title: [
-                f"- `{certificate.source.resource_kind}/{certificate.source.resource_name}`"
-                f" ← `{certificate.source.file_path}`"
-                for certificate in ctx.certificates
-            ],
-            observability_title: [],
-        }
-        appendix_ids = {title: str(index) for index, title in enumerate(appendices)}
-        arch_findings = _findings_by_categories(report.findings, _SECTION_CATEGORIES["architecture"])
-        for finding in arch_findings:
-            heading = translate_report(f"{finding.id} — Redistribuição sugerida do namespace", self._locale)
-            section_ids[finding.id] = generate_markdown_slug(heading)
-
-        def technical_link(title: str) -> str:
-            return f"{{{{TECHNICAL:{appendix_ids[title]}}}}}"
-
-        def append_findings(title: str, findings: tuple[Finding, ...], intro: str) -> str:
-            sources = _finding_sources(findings, section_ids)
-            if sources:
-                appendices[title].append(sources)
-            return _section_findings(_findings_without_sources(findings), intro)
-
         ml_status = semantic_label("enabled", self._locale) if report.ml_enabled else (
             "⚪ " + translate_report("Desativado", self._locale)
         )
+
+        sources = _SourceRegistry(
+            (bundle.config.workloads_base, bundle.config.worknodes_path)
+        )
+        sources.register_collection_metadata(report.collection_metadata)
+        inventory_sources: list[DataSourceRef] = []
+        inventory_sources.extend(workload.source for workload in ctx.workloads)
+        inventory_sources.extend(node.source for node in ctx.nodes)
+        inventory_sources.extend(service.source for service in ctx.services)
+        inventory_sources.extend(route.source for route in ctx.routes)
+        inventory_sources.extend(pvc.source for pvc in ctx.pvcs)
+        inventory_sources.extend(configmap.source for configmap in ctx.configmaps)
+        inventory_sources.extend(secret.source for secret in ctx.secrets)
+        inventory_sources.extend(operator.source for operator in ctx.operators)
+        inventory_sources.extend(event.source for event in ctx.events)
+        inventory_sources.extend(certificate.source for certificate in ctx.certificates)
+        for source in inventory_sources:
+            sources.register_data_source(source)
+        prioritized = tuple(
+            finding
+            for severity in (
+                Severity.CRITICAL,
+                Severity.HIGH,
+                Severity.MEDIUM,
+                Severity.LOW,
+                Severity.INFO,
+            )
+            for finding in report.findings
+            if finding.severity == severity
+        )
+        for finding in prioritized:
+            sources.finding_ids(finding)
+
+        scope_rows = [
+            ("Namespace(s) analisado(s)", f"`{ns}`"),
+            (
+                "Janela temporal",
+                "Registrada na tabela de completude e frescor",
+            ),
+            (
+                "Fontes de coleta",
+                "Arquivos YAML e metadados do dump do namespace",
+            ),
+            (
+                "Objetos encontrados/processados",
+                f"{diag.files_found_count} / {diag.files_processed_count}",
+            ),
+            ("Erros de parsing", str(len(diag.parse_errors))),
+            ("Arquivos ignorados", str(diag.files_ignored_count)),
+        ]
+        overview_rows = [
+            ("Workloads canônicos", str(len(ctx.workloads)), "Coletado"),
+            ("Pods", str(sum(len(workload.placements) for workload in ctx.workloads)), "Coletado"),
+            ("Services", str(len(ctx.services)), "Coletado" if ctx.services else "Não encontrado"),
+            ("Routes", str(len(ctx.routes)), "Coletado" if ctx.routes else "Não encontrado"),
+            ("PVCs", str(len(ctx.pvcs)), "Coletado" if ctx.pvcs else "Não encontrado"),
+            ("WorkNodes", str(len(ctx.nodes)), "Coletado" if ctx.nodes else "Não coletado"),
+            ("NetworkPolicies", str(len(ctx.network_policies)), "Coletado" if ctx.network_policies else "Não encontrado"),
+            ("Findings", str(report.finding_count), "Coletado"),
+        ]
+        compute_table, dependency_table = _workloads_tables(ctx.workloads)
+        certificate = _certificate_assessment_section(
+            ctx,
+            self._locale,
+            bundle.generated_at,
+            assets_dir=assets_dir,
+            assets_prefix=assets_prefix,
+        )
+        redistribution = _proposed_namespaces_section(
+            bundle,
+            renderers.diagram if renderers is not None else None,
+            locale=self._locale,
+            include_sources=False,
+        )
+
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
-            f"# Relatório de Assessment — Namespace `{ns}`",
+            f"# Relatório de Assessment — `{ns}`",
             "",
             _md_table(
-                ("Namespace", "Data de geração", "Gerado por", "Workloads analisados",
-                 "Worknodes considerados", "Camada ML local"),
-                [(f"`{ns}`", f"`{generated}`", "`kubeoptix-core-ai`",
-                  str(report.workloads_analyzed), str(report.worknodes_considered), ml_status)],
-                (":---", ":---", ":---", "---:", "---:", ":---:"),
+                (
+                    "Namespace",
+                    "Gerado em",
+                    "Versão do Core-AI",
+                    "Workloads analisados",
+                    "WorkNodes considerados",
+                    "ML local",
+                    "Completude geral",
+                ),
+                [(
+                    f"`{ns}`",
+                    generated,
+                    "`kubeoptix-core-ai`",
+                    str(report.workloads_analyzed),
+                    str(report.worknodes_considered),
+                    ml_status,
+                    _overall_completeness(report),
+                )],
             ),
-            "> **ℹ️ Escopo:** Este relatório foi produzido exclusivamente a partir dos artefatos "
-            "YAML ingeridos pelo agente. Nenhum dado foi inventado; onde a evidência "
-            "é insuficiente, isso é indicado explicitamente. **Request/limit** "
-            "referem-se a configuração declarada; **usage** refere-se a métricas de "
-            "runtime (PodMetrics), quando disponíveis.",
+            "> **Escopo e interpretação:** este relatório usa apenas os dados coletados "
+            "para o namespace e o intervalo informados. Requests/limits são "
+            "configuração declarada; usage é métrica observada. Um snapshot não "
+            "equivale a uma série histórica. As fontes técnicas estão no Apêndice A.",
             "",
             "{REPORT_NAVIGATION}",
-            "",
-            _collection_metadata_section(
-                report.collection_metadata,
-                self._locale,
-            ),
             "",
             "---",
             "",
@@ -2408,151 +2955,341 @@ class MarkdownReportGenerator:
             "",
             _executive_summary(report, self._locale, section_ids),
             "",
+            "### Estado geral",
+            "",
+            "\n\n".join(_executive_narrative(report, bundle)),
+            "",
+            "> A ausência de finding não confirma ausência de risco quando os dados necessários não foram coletados.",
+            "",
             "---",
             "",
-            "## 2. Plano de ação",
+            "## 2. Escopo, coleta e qualidade dos dados",
+            "",
+            "### Escopo",
+            "",
+            _md_table(("Item", "Resultado"), scope_rows),
+            "",
+            "### Completude e frescor",
+            "",
+            _collection_quality_section(report.collection_metadata, self._locale),
+            "",
+            "### Método",
+            "",
+            _md_table(
+                ("Método", "Estado"),
+                [
+                    ("Análise determinística", "Ativa"),
+                    (
+                        "Análise estatística/ML",
+                        "Ativa" if report.ml_enabled else "Desativada",
+                    ),
+                    (
+                        "Baseline comparativa",
+                        "Não registrada",
+                    ),
+                    (
+                        "Regras e modelos",
+                        "Consulte o Apêndice C",
+                    ),
+                ],
+            ),
+            "",
+            "---",
+            "",
+            "## 3. Visão geral do namespace",
+            "",
+            _md_table(
+                ("Indicador", "Valor", "Estado/evidência"),
+                overview_rows,
+            ),
+            "### Visualização do namespace",
+            "",
+            render_section_visualizations(visualizations.by_section("namespace_overview")),
+            "",
+            "---",
+            "",
+            "## 4. Inventário de workloads e dependências",
+            "",
+            "### Workloads",
+            "",
+            compute_table,
+            "### Dependências declaradas",
+            "",
+            dependency_table,
+            "",
+            "### Services",
+            "",
+            _services_table(ctx.services),
+            "",
+            "---",
+            "",
+            "## 5. Recursos e capacidade",
+            "",
+            "### CPU e memória por workload",
+            "",
+            compute_table,
+            "",
+            "### Namespace e pools de nós",
+            "",
+            _namespace_totals_table(bundle),
+            "",
+            "### Comparativo request / limit / uso (snapshot)",
+            "",
+            _resource_balance_table(bundle),
+            "",
+            _resource_configuration_suggestions(bundle, self._locale),
+            "",
+            "---",
+            "",
+            "## 6. Disponibilidade, escalabilidade e rollout",
+            "",
+            "### Réplicas, HPA, VPA, PDB e probes",
+            "",
+            _availability_table(ctx.workloads),
+            "",
+            _hpa_configuration_suggestions(bundle),
+            "",
+            "---",
+            "",
+            "## 7. Scheduling e placement",
+            "",
+            _scheduling_table(ctx.workloads),
+            "",
+            "### Worknodes e topologia",
+            "",
+            _worknodes_inventory_table(ctx.nodes),
+            "",
+            "### Distribuição observada por datacenter",
+            "",
+            _dc_placement_table(ctx.workloads, ctx.nodes),
+            "",
+            "---",
+            "",
+            "## 8. Storage",
+            "",
+            _storage_table(ctx),
+            "",
+            "> Uso de storage e backups permanecem não coletados quando o dump não contém esses sinais.",
+            "",
+            "---",
+            "",
+            "## 9. Exposição e comunicação",
+            "",
+            "### Services, Routes e Ingress",
+            "",
+            _routes_table(ctx.routes),
+            "",
+            "### Dependências internas/externas",
+            "",
+            _md_table(
+                ("Origem", "Destino", "Relação", "Estado"),
+                [
+                    (
+                        f"`{edge.source_kind}/{edge.source_name}`",
+                        f"`{edge.target_kind}/{edge.target_name}`",
+                        edge.relation,
+                        edge.status.value,
+                    )
+                    for edge in ctx.dependencies
+                ],
+            ),
+            "",
+            "> Configuração declarada e comunicação observada são sinais distintos; "
+            "ausência de NetworkPolicy não comprova fluxo efetivo.",
+            "",
+            "---",
+            "",
+            "## 10. Segurança e isolamento",
+            "",
+            _security_summary_table(ctx),
+            "",
+            "### Contexto de segurança dos workloads",
+            "",
+            _security_context_table(ctx),
+            "",
+            "### ConfigMaps e referências a Secrets",
+            "",
+            _configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)),
+            "",
+            _secrets_table(ctx.secret_references),
+            "",
+            "{KUBEOPTIX_CERTIFICATE_SECTION}",
+            "",
+            "---",
+            "",
+            "## 11. Observabilidade e eventos",
+            "",
+            "### Métricas, logs e coleta",
+            "",
+            _runtime_metrics_table(ctx.workloads),
+            "",
+            _pod_logs_table(ctx.pod_logs),
+            "",
+            "### Events relevantes",
+            "",
+            _events_summary_table(ctx.events),
+            "",
+            "---",
+            "",
+            "## 12. Operadores e ciclo de vida",
+            "",
+            _operators_table(ctx.operators),
+            "",
+            "> PackageManifest representa catálogo; CSV representa estado de instalação.",
+            "",
+            "---",
+            "",
+            "## 13. Arquitetura e dependências",
+            "",
+            _namespace_architecture_section(
+                bundle,
+                renderers.diagram if renderers is not None else None,
+                locale=self._locale,
+                include_legend=True,
+            ),
+            "",
+            "### Redistribuição sugerida do namespace" if redistribution else "",
+            "",
+            redistribution,
+            "",
+            "---",
+            "",
+            "## 14. Findings priorizados",
+            "",
+            *(
+                block
+                for finding in prioritized
+                for block in (                _prioritized_finding(finding, sources, self._locale), "")
+            ),
+            "_Nenhum finding registrado._" if not prioritized else "",
+            "",
+            "---",
+            "",
+            "## 15. Plano de ação",
             "",
             _action_plan_table(report.findings, section_ids),
             "",
             "---",
             "",
-            f"## {architecture_title}",
+            "## 16. Limitações e itens não avaliados",
             "",
-            _namespace_architecture_section(
-                bundle, renderers.diagram if renderers is not None else None,
-                locale=self._locale, include_legend=False,
+            _md_table(
+                ("Domínio", "Estado", "Motivo", "Efeito na conclusão"),
+                [
+                    (
+                        item.domain,
+                        (
+                            "Não coletado"
+                            if item.state
+                            in (
+                                CollectionState.NOT_COLLECTED,
+                                CollectionState.NOT_AVAILABLE,
+                                CollectionState.NOT_AUTHORIZED,
+                            )
+                            else "Parcial"
+                            if item.state == CollectionState.PARTIAL
+                            else "Não aplicável"
+                            if item.state
+                            in (
+                                CollectionState.NOT_APPLICABLE,
+                                CollectionState.OUT_OF_SCOPE,
+                            )
+                            else "Avaliado"
+                        ),
+                        item.limitation or "Sem limitação registrada.",
+                        "Consultar a qualidade e completude da coleta.",
+                    )
+                    for item in report.collection_metadata
+                ],
             ),
-        ]
-        redistribution = _proposed_namespaces_section(
-            bundle, renderers.diagram if renderers is not None else None,
-            locale=self._locale,
-        )
-        if redistribution:
-            sections.extend(["### Redistribuição sugerida do namespace", "", redistribution])
-        for finding in arch_findings:
-            sections.append(_architecture_finding(finding, self._locale))
-            sources = _finding_sources((finding,), section_ids)
-            if sources:
-                appendices[architecture_title].append(sources)
-            if finding.evidence:
-                appendices[architecture_title].append("**Evidências:**")
-                appendices[architecture_title].extend(
-                    f"- {item.description}: {item.value or '—'}"
-                    for item in finding.evidence
+            "",
+            "### Limitações gerais",
+            "",
+            "\n".join(f"- {item}" for item in report.limitations)
+            if report.limitations
+            else "- A conclusão está limitada aos artefatos e à janela coletados.",
+            "",
+            "---",
+            "",
+            "## 17. Conclusão",
+            "",
+            _conclusion_text(report, bundle),
+            "",
+            "---",
+            "",
+            "# Apêndices",
+            "",
+            "## Apêndice A — Registro de fontes e evidências",
+            "",
+            sources.table(),
+            "",
+            "### Convenções de evidência",
+            "",
+            "- **Observado:** valor presente diretamente na fonte.",
+            "- **Derivado:** resultado calculado; a fórmula deve ser registrada.",
+            "- **Inferido:** interpretação com confiança e alternativas.",
+            "- **Ausente:** diferenciar não encontrado, não coletado e não avaliado.",
+            "- **Sensível:** valores de Secret, token, credencial e chave privada são excluídos.",
+            "",
+            "## Apêndice B — Fontes metodológicas e documentação",
+            "",
+            _references_section(),
+            "",
+            "## Apêndice C — Métodos, regras e modelos",
+            "",
+            _md_table(
+                ("ID/versão", "Tipo", "Inputs", "Parâmetros", "Limitação"),
+                [
+                    (
+                        f"{item.domain}: {item.rule_version or item.model_version or 'não registrado'}",
+                        "Determinístico"
+                        if item.rule_version
+                        else "Estatístico/ML"
+                        if item.model_version
+                        else "Não classificado",
+                        ", ".join(
+                            source.field_path or source.source_file
+                            for source in item.provenance
+                        )
+                        or "—",
+                        "Não registrado",
+                        item.limitation or "Sem limitação registrada.",
+                    )
+                    for item in report.collection_metadata
+                ],
+            ),
+            "",
+            "## Apêndice D — Inventário técnico detalhado",
+            "",
+            "Arquivos processados (amostra):",
+            "",
+            *(
+                f"- `{_relative_path(path, bundle.config.workloads_base)}`"
+                for path in diag.processed_files[:50]
+            ),
+            "",
+            _worknodes_role_summary(ctx.nodes),
+            "",
+            _placement_table(ctx.workloads, ctx.nodes),
+            "",
+            "## Apêndice E — Evidências detalhadas por finding",
+            "",
+            *(
+                block
+                for finding in prioritized
+                for block in (
+                    f"**{finding.id}**",
+                    f"- Sources: {sources.finding_ids(finding)}",
+                    _finding_observed_facts(finding, self._locale),
+                    "",
                 )
-        sections.extend(["", technical_link(architecture_title), "", "---", "", f"## {inventory_title}", ""])
-        sections.append(_md_table(
-            ("Arquivos encontrados", "Arquivos a processar", "Arquivos processados",
-             "Arquivos ignorados", "Erros de parsing"),
-            [(str(diag.files_found_count), str(diag.files_to_process_count),
-              str(diag.files_processed_count), str(diag.files_ignored_count), str(len(diag.parse_errors)))],
-            ("---:",) * 5,
-        ))
-        inventory_details = appendices[inventory_title]
-        inventory_details.extend(["", "#### Fontes de dados", ""])
-        inventory_details.append(
-            "Tipos de artefato considerados nesta execução:\n\n"
-            "- Workloads: Deployment, StatefulSet, DaemonSet, DeploymentConfig, "
-            "Job, CronJob, ReplicationController (`apps/{app}/` e `resources/`)\n"
-            "- Pods (`apps/*/pods/`, `resources/pods/`)\n"
-            "- Autoscaling: HPA, VPA (`apps/*/hpa|vpa/` ou `resources/`)\n"
-            "- PDB (`apps/*/pdb/` ou `resources/poddisruptionbudgets.policy/`)\n"
-            "- PodMetrics (`apps/*/pods.metrics.k8s.io/`, `resources/pods.metrics.k8s.io/`)\n"
-            "- PVCs (`apps/*/persistentvolumeclaims/`, `resources/persistentvolumeclaims/`)\n"
-            "- Services (`resources/services/`, `apps/*/services/`)\n"
-            "- Routes (`resources/routes.route.openshift.io/`, `apps/*/routes/`)\n"
-            "- ConfigMaps (`resources/configmaps/`, `apps/*/configmaps/`)\n"
-            "- Secrets (referências por nome nos workloads)\n"
-            "- ClusterServiceVersions / PackageManifests (OLM)\n"
-            "- Events (`resources/events/`, `resources/events.events.k8s.io/`)\n"
-            "- Logs de pods (`apps/*/pod-logs/*.log`)\n"
-            "- Worknodes (`worknodes/*.yaml`)\n\n"
-            "**Correlação:** pods são associados ao controller canônico via "
-            "ownerReferences (Pod → ReplicaSet → Deployment, Pod → StatefulSet, "
-            "Job → CronJob, etc.). A pasta `apps/{app_group}/` é varrida "
-            "recursivamente e fundida com `resources/`. ReplicaSets históricos "
-            "não geram workloads duplicados.\n\n"
-            "**Não analisados sem evidência coletada:** conteúdo de Secrets "
-            "(apenas referências por nome), NetworkPolicies e séries temporais."
-        )
-        if diag.processed_files:
-            inventory_details.append("\nArquivos processados (amostra):\n")
-            base = bundle.config.workloads_base
-            for path in diag.processed_files[:20]:
-                inventory_details.append(f"- `{_relative_path(path, base)}`")
-            if len(diag.processed_files) > 20:
-                inventory_details.append(f"- _… e mais {len(diag.processed_files) - 20} arquivo(s)_")
-
-        compute_table, strategy_table = _workloads_tables(ctx.workloads)
-        sections.extend([
-            "### 4.1 Computação, réplicas e probes", "", compute_table,
-            "### 4.2 Estratégia, escalabilidade, configuração e placement", "", strategy_table,
-            "### 4.3 Worknodes e topologia", "", _worknodes_inventory_table(ctx.nodes),
-            "### 4.4 Distribuição observada por datacenter", "",
-            _dc_placement_table(ctx.workloads, ctx.nodes),
-            "### Services", "", _services_table(ctx.services),
-            "### Routes (exposição externa)", "", _routes_table(ctx.routes),
-            "### Logs de pods (amostra)", "", _pod_logs_table(ctx.pod_logs),
-        ])
-        inventory_findings = _findings_by_categories(report.findings, ("ROUTE",))
-        if inventory_findings:
-            sections.append(append_findings(
-                inventory_title, inventory_findings, "Findings de inventário / observabilidade:"
-            ))
-
-        inventory_details.extend(["", "#### Placement observado", "", _placement_table(ctx.workloads, ctx.nodes)])
-        sections.append("\n" + technical_link(inventory_title))
-        sections.extend(["", "---", "", f"## {resources_title}", ""])
-        sections.append(_namespace_totals_table(bundle))
-        sections.append("\n### Comparativo request / limit / uso (snapshot)\n")
-        sections.append(_resource_balance_table(bundle))
-        sections.append(_resource_configuration_suggestions(bundle, self._locale))
-        sections.append(_hpa_configuration_suggestions(bundle))
-        sections.append("\n### Visualizações\n")
-        sections.append(render_section_visualizations(visualizations.by_section("namespace_overview")))
-        resource_findings = tuple(
-            finding
-            for finding in report.findings
-            if finding.category not in (
-                "ROUTE", "CONFIG", "LOG", "ARCH", "EVENT", "OPER",
-            )
-        )
-        if resource_findings:
-            sections.append(append_findings(resources_title, resource_findings, "Principais achados"))
-        sections.append("\n" + technical_link(resources_title))
-
-        sections.extend(["", "---", "", f"## {security_title}", ""])
-        if ctx.configmaps:
-            sections.append(_configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)))
-        sections.append(_secrets_table(ctx.secret_references))
-        security_findings = _findings_by_categories(report.findings, ("CONFIG",))
-        if security_findings:
-            sections.append(append_findings(security_title, security_findings, "Principais achados"))
-        sections.extend(["", "{KUBEOPTIX_CERTIFICATE_SECTION}", "", technical_link(security_title)])
-
-        sections.extend(["", "---", "", f"## {observability_title}", ""])
-        sections.append(_runtime_metrics_table(ctx.workloads))
-        sections.append(_events_summary_table(ctx.events))
-        observability_findings = _findings_by_categories(report.findings, ("LOG", "EVENT", "OPER"))
-        if observability_findings:
-            sections.append(append_findings(observability_title, observability_findings, "Principais achados"))
-        sections.append(technical_link(observability_title))
-
-        sections.extend(["", "---", "", "## 8. Referências utilizadas", ""])
-        sections.append(_references_section())
-
-        certificate = _certificate_assessment_section(
-            ctx, self._locale, bundle.generated_at,
-            assets_dir=assets_dir, assets_prefix=assets_prefix,
-        )
-        sections.extend(["", "---", "", "## 9. Apêndices", ""])
-        for title, details in appendices.items():
-            sections.extend([
-                f"### Detalhes técnicos — {title}", "",
-                f"{{{{BACK:{appendix_ids[title]}}}}}", "",
-                *(details or ["_Nenhum dado disponível._"]), "",
-            ])
-
+            ),
+            "_Nenhum finding registrado._" if not prioritized else "",
+            "",
+            "## Apêndice F — Glossário",
+            "",
+            _acronyms_legend(),
+        ]
         content = translate_report("\n".join(sections) + "\n", self._locale)
         if ctx.quantum_evidence is not None:
             from kubeoptix_core_ai.report.quantum import render_route_tls_observations
@@ -2561,26 +3298,12 @@ class MarkdownReportGenerator:
                 ctx.quantum_evidence, self._locale, ctx.assessment_certificates,
             )
         content = content.replace("{KUBEOPTIX_CERTIFICATE_SECTION}", certificate)
-        for title, details in appendices.items():
-            localized_title = translate_report(title, self._locale)
-            appendix_title = translate_report(f"Detalhes técnicos — {title}", self._locale)
-            content = content.replace(
-                technical_link(title),
-                _section_link(
-                    f"{translate_report('Ver detalhes técnicos de', self._locale)} {localized_title}",
-                    appendix_title,
-                ),
-            ).replace(
-                f"{{{{BACK:{appendix_ids[title]}}}}}",
-                _section_link(
-                    f"{translate_report('Voltar para', self._locale)} {localized_title}",
-                    localized_title,
-                ),
-            )
 
-        major_titles = re.findall(r"^## (.+)$", content, re.MULTILINE)
         navigation = [f"### {translate_report('Navegação do relatório', self._locale)}", ""]
-        navigation.extend(f"- {_section_link(title, title)}" for title in major_titles)
+        navigation.extend(
+            f"- {_section_link(title, title)}"
+            for title in re.findall(r"^## (.+)$", content, re.MULTILINE)
+        )
         content = content.replace("{REPORT_NAVIGATION}", "\n".join(navigation))
         return embed_markdown_images(_prepare_report_content(content), markdown_dir=None)
 

@@ -14,7 +14,6 @@ from kubeoptix_core_ai.report.finding_groups import (
 )
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-
 from tests.conftest import EXAMPLE_NAMESPACE
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -63,7 +62,7 @@ def test_group_identical_res_findings_merges_same_pattern(
         assert len(severities) == 1
 
 
-def test_markdown_groups_res_findings_in_sections(
+def test_markdown_prioritizes_each_res_finding(
     plfat_like_tree: tuple[Path, Path],
 ) -> None:
     base, nodes = plfat_like_tree
@@ -71,16 +70,21 @@ def test_markdown_groups_res_findings_in_sections(
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
     md = MarkdownReportGenerator().generate(bundle)
 
-    assert "(2 workloads" in md
-    assert "**Workloads afetados (2):**" in md
-    analysis_blocks = md.count("**Análise:**") + md.count("| ID | Workload | Evidência |")
-    grouped = len(group_identical_res_findings(bundle.analysis.findings))
-    assert analysis_blocks == grouped
-    assert analysis_blocks < bundle.analysis.finding_count
+    assert "## 14. Findings priorizados" in md
+    findings_section = md.split("## 14. Findings priorizados", 1)[1].split(
+        "## 15. Plano de ação", 1
+    )[0]
+    assert all(f"### {finding.id}" in findings_section for finding in bundle.analysis.findings)
+    assert findings_section.count("**Análise**") == bundle.analysis.finding_count
 
 
 def test_grouped_format_lists_per_workload_evidence() -> None:
-    from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Finding, Severity
+    from kubeoptix_core_ai.models.finding import (
+        Confidence,
+        EvidenceItem,
+        Finding,
+        Severity,
+    )
 
     template = dict(
         category="PROBE",
@@ -114,7 +118,12 @@ def test_grouped_format_lists_per_workload_evidence() -> None:
 
 
 def test_group_identical_ml_findings_renders_compact_table() -> None:
-    from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Finding, Severity
+    from kubeoptix_core_ai.models.finding import (
+        Confidence,
+        EvidenceItem,
+        Finding,
+        Severity,
+    )
 
     template = dict(
         category="MLSIM",

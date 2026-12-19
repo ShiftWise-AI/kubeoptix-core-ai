@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
+import base64
 import json
 import re
+import shutil
 import subprocess
-import base64
 from collections import Counter
 from dataclasses import replace
 from io import BytesIO
@@ -18,19 +18,6 @@ import yaml
 from PIL import Image
 
 from kubeoptix_core_ai.config import AnalyzerConfig
-from kubeoptix_core_ai.report.finding_groups import finding_section_ids
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
-from kubeoptix_core_ai.report.markdown import (
-    REPORT_FILE_ENCODING,
-    REPORT_FILE_LANGUAGE,
-    _REDHAT_TECHNICAL_DOCUMENTATION,
-    _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION,
-    MarkdownReportGenerator,
-    write_assessment_report,
-)
-from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-from kubeoptix_core_ai.models.inventory import EventSpec
-from kubeoptix_core_ai.models.finding import Severity
 from kubeoptix_core_ai.models.evidence import (
     CollectionMetadata,
     CollectionState,
@@ -38,10 +25,22 @@ from kubeoptix_core_ai.models.evidence import (
     EvidenceProvenance,
     TemporalScope,
 )
+from kubeoptix_core_ai.models.finding import Severity
+from kubeoptix_core_ai.models.inventory import EventSpec
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import HPASpec
+from kubeoptix_core_ai.report.finding_groups import finding_section_ids
+from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
+from kubeoptix_core_ai.report.markdown import (
+    _REDHAT_TECHNICAL_DOCUMENTATION,
+    _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION,
+    REPORT_FILE_ENCODING,
+    REPORT_FILE_LANGUAGE,
+    MarkdownReportGenerator,
+    write_assessment_report,
+)
+from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from scripts.benchmark_report_structure import benchmark_report_structure
-
 from tests.conftest import EXAMPLE_NAMESPACE
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -84,23 +83,28 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "babel-lang: brazil\n" in md
     assert "# Relatório de Assessment" in md
     assert "## 1. Sumário executivo" in md
-    assert "## 2. Plano de ação" in md
-    assert "## 3. Arquitetura reversa e redistribuição" in md
-    assert "## 4. Inventário de namespaces e workloads" in md
-    assert "## 5. Recursos de CPU e memória" in md
-    assert "## 7. Observabilidade (métricas, logs, monitoramento)" in md
-    assert "## 8. Referências utilizadas" in md
+    assert "## 2. Escopo, coleta e qualidade dos dados" in md
+    assert "## 3. Visão geral do namespace" in md
+    assert "## 4. Inventário de workloads e dependências" in md
+    assert "## 5. Recursos e capacidade" in md
+    assert "## 10. Segurança e isolamento" in md
+    assert "## 11. Observabilidade e eventos" in md
+    assert "## 14. Findings priorizados" in md
+    assert "## 15. Plano de ação" in md
+    assert "## 16. Limitações e itens não avaliados" in md
+    assert "## 17. Conclusão" in md
+    assert "## Apêndice A — Registro de fontes e evidências" in md
     assert "backend-acesso-app" in md
-    assert "| Namespace | Data de geração |" in md
-    assert "**Fonte dos dados:**" in md
+    assert "| Namespace | Gerado em |" in md
+    assert "| Source ID |" in md
     assert "request" in md.lower()
     assert "PodMetrics" in md or "uso real" in md.lower()
     assert "Principais achados" in md
     assert "Pool de scheduling relevante" in md
-    assert "### 4.3 Worknodes e topologia" in md
+    assert "### Worknodes e topologia" in md
     assert "| Nó | Pool | Região | Zona | Datacenter | Papel | Recursos alloc |" in md
-    assert "### 4.4 Distribuição observada por datacenter" in md
-    assert "Estado da coleta e qualidade da evidência" in md
+    assert "### Distribuição observada por datacenter" in md
+    assert "Completude e frescor" in md
     assert "### Perfis declarados de containers" in md
     assert "### HPA (Horizontal Pod Autoscaler)" in md
     assert "| Métrica | Request | Limit | Razão |" in md
@@ -108,6 +112,54 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
         "Os valores sugeridos reproduzem apenas requests e limits declarados nos "
         "manifests do assessment." in md
     )
+
+
+def test_markdown_paths_are_centralized_in_source_appendix(
+    analysis_tree: Path, tmp_path: Path
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
+    main, appendix = markdown.split("\n# Apêndices\n", 1)
+
+    source_path = bundle.context.workloads[0].source.file_path
+    assert source_path not in main
+    assert source_path not in appendix
+    relative_path = Path(bundle.config.workloads_base.name) / Path(source_path).relative_to(
+        bundle.config.workloads_base
+    )
+    assert str(relative_path) in appendix
+    assert "Fonte(s)" in main
+    assert "`S-" in main
+    assert "| Source ID |" in appendix
+    assert "## Apêndice E — Evidências detalhadas por finding" in appendix
+
+
+def test_markdown_redacts_sensitive_finding_values(
+    analysis_tree: Path, tmp_path: Path
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    finding = bundle.analysis.findings[0]
+    evidence = finding.evidence[0].model_copy(
+        update={"description": "Secret token observado", "value": "super-secret-token"}
+    )
+    finding = finding.model_copy(update={"evidence": (evidence,)})
+    bundle = replace(
+        bundle,
+        analysis=bundle.analysis.model_copy(update={"findings": (finding,)}),
+    )
+
+    markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
+
+    assert "super-secret-token" not in markdown
+    assert "[redigido]" in markdown
 
 
 def test_markdown_renders_collection_provenance_and_snapshot_scope(
@@ -241,7 +293,7 @@ def test_executive_summary_counts_and_orders_actual_severities(
     )
     bundle = replace(bundle, analysis=bundle.analysis.model_copy(update={"findings": findings}))
     markdown = MarkdownReportGenerator("en-US").generate(bundle)
-    summary = markdown.split("## 1.", 1)[1].split("## 2.", 1)[0]
+    summary = markdown.split("## 1.", 1)[1].split("\n### ", 1)[0]
     assert "| **4** | **1** | **1** | **1** | **1** |" in summary
     entries = [line for line in summary.splitlines() if line.startswith("1. ")]
     assert [line[3:4] for line in entries] == ["🔴", "🟠", "🟡", "🔵"]
@@ -376,7 +428,7 @@ def test_markdown_report_is_fully_localized(
     assert f"lang: {locale}" in md
     assert f"# {title}" in md
     assert f"## 1. {summary}" in md
-    assert f"## 2. {action_plan}" in md
+    assert f"## 15. {action_plan}" in md
     profile_headings = {"en-US": "Declared container profiles", "es-ES": "Perfiles declarados de contenedores", "it-IT": "Profili dichiarati dei container"}
     assert f"### {profile_headings[locale]}" in md
     assert resource_description in md
@@ -391,7 +443,7 @@ def test_markdown_report_is_fully_localized(
         "es-ES": "Impacto potencial",
         "it-IT": "Impatto potenziale",
     }
-    assert f"**{impact_labels[locale]}:**" in md
+    assert f"**{impact_labels[locale]}**" in md
     for portuguese_text in (
         "Este relatório foi produzido",
         "foi analisado com",
@@ -406,6 +458,53 @@ def test_markdown_report_is_fully_localized(
         "Fontes consultadas para fundamentar",
     ):
         assert portuguese_text not in md
+
+
+@pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
+def test_markdown_new_sections_do_not_leak_portuguese_prose(
+    analysis_tree: Path,
+    tmp_path: Path,
+    locale: str,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    markdown = MarkdownReportGenerator(locale).generate(bundle)
+
+    for portuguese_text in (
+        "Escopo e interpretação",
+        "Efeito na conclusão",
+        "PDB não correlacionado",
+        "Scheduling, affinity e distribuição de pods",
+        "Priorizar probes de saúde, distribuição de réplicas",
+        "não comprova pressão persistente",
+        "Pods dos workloads",
+        "Workloads do namespace",
+        "RBAC não coletada",
+        "SCC não coletada",
+        "NetworkPolicy não coletada",
+        "A necessidade depende do tempo de inicialização",
+        "Correlação workload × worknode |",
+        "Operadores (OLM/CSV) e atualização de canal",
+        "Comparação estatística entre workloads",
+        "Detecção de anomalias estatísticas",
+        "Comparação com percentis da frota corporativa",
+        "Problema significativo que requer atenção prioritária",
+        "Desvio relevante; planejar correção",
+        "Informativo; sem ação obrigatória",
+        " Não registrada |",
+        " ou **Unknown**",
+    ):
+        assert portuguese_text not in markdown
+    if locale == "en-US":
+        assert "Motivo |" not in markdown
+        assert "No registrado |" not in markdown
+    elif locale == "es-ES":
+        assert " | Motivo |" not in markdown
+    else:
+        assert "No registrado |" not in markdown
 
 
 def test_markdown_distinguishes_usage_from_request(
@@ -467,7 +566,7 @@ def test_references_section(analysis_tree: Path, tmp_path: Path) -> None:
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
     md = MarkdownReportGenerator().generate(bundle)
 
-    refs_start = md.index("## 8. Referências utilizadas")
+    refs_start = md.index("## Apêndice B — Fontes metodológicas e documentação")
     refs = md[refs_start:]
 
     assert "### Documentação técnica — Red Hat" in refs
@@ -488,7 +587,7 @@ def test_references_section(analysis_tree: Path, tmp_path: Path) -> None:
     assert "OpenShift for Developers" in refs
     assert "Kubernetes Patterns" in refs
     assert "Site Reliability Engineering" in refs
-    assert refs.startswith("## 8. Referências utilizadas")
+    assert refs.startswith("## Apêndice B — Fontes metodológicas e documentação")
 
 
 def test_action_plan_section(analysis_tree: Path, tmp_path: Path) -> None:
@@ -499,7 +598,7 @@ def test_action_plan_section(analysis_tree: Path, tmp_path: Path) -> None:
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE)
     md = MarkdownReportGenerator().generate(bundle)
 
-    assert "## 2. Plano de ação" in md
+    assert "## 15. Plano de ação" in md
     assert "Lista consolidada" in md or "Prioridade" in md
     assert "| Prioridade | Ação |" in md
 
@@ -514,7 +613,7 @@ def test_structure_benchmark_accepts_new_report_order(analysis_tree: Path, tmp_p
     path.write_text(MarkdownReportGenerator("pt-BR").generate(bundle), encoding="utf-8")
     metrics = benchmark_report_structure(path, path)
     assert metrics["structure_score"] == 1.0
-    assert metrics["sections_expected"] == 9
+    assert metrics["sections_expected"] == 18
     assert metrics["architecture_ok"] is True
 
 
@@ -581,23 +680,23 @@ def test_report_navigation_and_assets_match_pandoc(
     assert "{REPORT_NAVIGATION}" not in markdown
     major_ids = {anchor for level, anchor in headers if level == 2}
     major_headings = re.findall(r"^## (.+)$", markdown, re.MULTILINE)
-    assert [heading.split(".", 1)[0] for heading in major_headings] == list("123456789")
+    numbered_headings = [heading for heading in major_headings if re.match(r"^\d+\.", heading)]
+    assert [heading.split(".", 1)[0] for heading in numbered_headings] == [
+        str(number) for number in range(1, 18)
+    ]
     navigation = markdown.split("\n## ", 1)[0]
     fragment_counts = Counter(unquote(anchor) for anchor in re.findall(r"\]\(#([^)]+)\)", navigation))
     assert all(fragment_counts[anchor] >= 1 for anchor in major_ids)
-    appendix = markdown.split("## 9.", 1)[1]
-    appendix_headers = [anchor for level, anchor in headers if level == 3 and anchor.startswith(
-        ("detalhes-técnicos", "technical-details", "detalles-técnicos", "dettagli-tecnici")
-    )]
-    assert len(appendix_headers) >= 2
-    for anchor in appendix_headers:
-        assert sum(unquote(urlsplit(link).fragment) == anchor for link in links) >= 1
-    appendix_sections = re.split(r"(?m)^### ", appendix)[1:]
-    assert len(appendix_sections) == len(appendix_headers)
-    for appendix_section in appendix_sections:
-        backlink = re.search(r"\]\(#([^)]+)\)", appendix_section)
-        assert backlink and unquote(backlink.group(1)) in major_ids
-    main, appendix = markdown.split("## 9.", 1)
+    appendix_title = {
+        "pt-BR": "Apêndices",
+        "en-US": "Appendices",
+        "es-ES": "Apéndices",
+        "it-IT": "Appendici",
+    }[locale]
+    main, appendix = markdown.split(f"\n# {appendix_title}\n", 1)
+    appendix_headings = re.findall(r"^## (.+)$", appendix, re.MULTILINE)
+    assert len(appendix_headings) == 6
+    assert all(source_id in appendix for source_id in ("S-001", "S-002"))
     assert "#### " in main and "`P-01`" in main
     assert "| `backend-acesso-app` | Deployment |" in main
     assert "resources.requests.cpu" not in appendix
@@ -655,7 +754,8 @@ def test_grouped_findings_link_to_their_pandoc_heading(
     config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
-    assert "(2 workloads" in markdown
+    assert "`RES-" in markdown
+    assert "## 14. Findings priorizados" in markdown
     _validate_with_pandoc(markdown, tmp_path)
 
 
@@ -682,13 +782,13 @@ def test_inventory_and_event_tables_stay_in_main_sections(
     bundle = replace(bundle, context=replace(bundle.context, bundle=updated))
     markdown = MarkdownReportGenerator("pt-BR").generate(bundle)
     inventory = markdown.split("## 4.", 1)[1].split("## 5.", 1)[0]
-    observability = markdown.split("## 7.", 1)[1].split("## 8.", 1)[0]
-    security = markdown.split("## 6.", 1)[1].split("## 7.", 1)[0]
-    appendix = markdown.split("## 9.", 1)[1]
-    assert "### Services" in inventory and "### Routes" in inventory
+    observability = markdown.split("## 11.", 1)[1].split("## 12.", 1)[0]
+    security = markdown.split("## 10.", 1)[1].split("## 11.", 1)[0]
+    appendix = markdown.split("# Apêndices", 1)[1]
+    assert "### Services" in inventory
     assert "| ConfigMap |" in security
     assert "Warning" in observability
-    assert "| ConfigMap |" not in appendix
+    assert "| ConfigMap | Chaves |" not in appendix
     assert "service_backend_acesso_app.yaml" in appendix
 
 

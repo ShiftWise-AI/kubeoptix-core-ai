@@ -186,12 +186,12 @@ def test_architecture_section_in_namespace_overview(
     assets_dir = tmp_path / "assets"
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
 
-    overview_start = md.index("## 3. Arquitetura reversa")
-    cpu_start = md.index("## 4. Inventário de namespaces e workloads")
+    overview_start = md.index("## 13. Arquitetura e dependências")
+    cpu_start = md.index("## 14. Findings priorizados")
     overview = md[overview_start:cpu_start]
 
-    assert "## 3. Arquitetura reversa" in md
-    assert "## 5. Recursos de CPU e memória" in md
+    assert "## 13. Arquitetura e dependências" in md
+    assert "## 5. Recursos e capacidade" in md
     assert "### Arquitetura reversa (fallback textual)" in overview or "Fluxo de entrada" in overview
     assert (
         "Diagrama gerado a partir dos manifests YAML" in overview
@@ -339,8 +339,8 @@ def test_architecture_section_suggests_namespace_split(
 
     assets = tmp_path / "assets"
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets)
-    overview_start = md.index("## 3. Arquitetura reversa")
-    cpu_start = md.index("## 4. Inventário de namespaces e workloads")
+    overview_start = md.index("## 13. Arquitetura e dependências")
+    cpu_start = md.index("## 14. Findings priorizados")
     overview = md[overview_start:cpu_start]
     assert "### Redistribuição sugerida do namespace" in overview or "Namespace sugerido" in overview
     assert "Grupo de aplicação" in overview
