@@ -63,6 +63,8 @@ def _entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
     entries = []
     for route in bundle.context.routes:
         details = [route.host] if route.host else []
+        if route.target_port is not None:
+            details.append(f"target_port={route.target_port}")
         if route.tls_termination:
             tls = f"TLS: {route.tls_termination}"
             if route.tls_insecure_policy:
@@ -94,7 +96,10 @@ def _entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
             )
             entries.append(_EntryPoint(
                 "Ingress", metadata.get("name") or path.stem, source_from_document(path, doc), services,
-                tuple(dict.fromkeys(rule["host"] for rule in rules if rule.get("host"))),
+                (
+                    *tuple(dict.fromkeys(rule["host"] for rule in rules if rule.get("host"))),
+                    *(("TLS: edge",) if spec.get("tls") else ()),
+                ),
                 tuple(tls["secretName"] for tls in spec.get("tls") or () if tls.get("secretName")),
             ))
     return tuple(entries)
@@ -127,10 +132,24 @@ def build_report_architecture_diagram(
             return
         config_id = f"{kind}:{name}"
         source = configs.get((kind, name))
+        details: tuple[str, ...] = ()
+        if source is not None:
+            if kind == "Secret":
+                secret = next((item for item in ctx.secrets if item.name == name), None)
+                secret_type = secret.secret_type if secret and secret.secret_type else "Opaque"
+                details = (f"type={'TLS / ' if owner.startswith(('Route:', 'Ingress:')) else ''}{secret_type}",)
+            elif kind == "PVC":
+                claim = next((item for item in ctx.pvcs if item.name == name), None)
+                if claim and claim.storage_request:
+                    details = (f"storage={claim.storage_request.raw}",)
+                else:
+                    details = ("type=PVC",)
+            else:
+                details = ("type=ConfigMap",)
         nodes.setdefault(config_id, DiagramNode(
             id=config_id, node_type="config", label=f"{kind}/{name}", subgraph=_SUBGRAPH_CURRENT,
             provenance=(from_source(source),) if source else (),
-            details=() if source else ("unmatched",),
+            details=details if source else ("unmatched",),
         ))
         edges.append(DiagramEdge(
             source_id=owner, target_id=config_id, edge_type="references",
@@ -145,6 +164,10 @@ def build_report_architecture_diagram(
         details = []
         if workload.replicas_ready is not None and workload.replicas_desired is not None:
             details.append(f"{translate_report('Réplicas prontas', locale)}: {workload.replicas_ready}/{workload.replicas_desired}")
+            details.append(f"replicas={workload.replicas_desired}/{workload.replicas_ready}")
+        container_names = tuple(dict.fromkeys(container.name for container in workload.containers if container.name))
+        if container_names:
+            details.append(f"containers={', '.join(container_names)}")
         details.extend(dict.fromkeys(container.image for container in workload.containers if container.image))
         linked_sources = (
             *(resource.source for resource in (workload.hpa, workload.vpa, workload.pdb) if resource is not None),
@@ -179,7 +202,8 @@ def build_report_architecture_diagram(
         )
         nodes[service_id] = DiagramNode(
             id=service_id, node_type="service", label=f"Service/{service.name}",
-            provenance=(from_source(service.source),), details=ports,
+            provenance=(from_source(service.source),),
+            details=(f"service_type={service.service_type or 'ClusterIP'}", *ports),
         )
         for workload in targets:
             edges.append(DiagramEdge(
@@ -212,10 +236,24 @@ def build_report_architecture_diagram(
             add_reference(route_id, "Secret", name, entry.source)
 
     service_names = set(backends)
+    selected_workload_names = {workload.name for workload in workloads}
     for workload in workloads:
         for service_name, field, _ in extract_service_calls(workload, service_names, ctx.configmaps):
             service_id = f"service:{service_name}"
             targets = [service_id] if service_id in nodes else []
+            for target_workload in backends[service_name]:
+                if (
+                    target_workload.name == workload.name
+                    or target_workload.name not in selected_workload_names
+                ):
+                    continue
+                edges.append(DiagramEdge(
+                    source_id=workload_id(workload),
+                    target_id=workload_id(target_workload),
+                    edge_type="calls",
+                    communication_scope="internal",
+                    evidence=(from_source(workload.source, field_path=field),),
+                ))
             if proposal:
                 remote = {
                     destinations[wl.name] for wl in backends[service_name]

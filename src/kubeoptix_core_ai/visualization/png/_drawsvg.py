@@ -58,19 +58,33 @@ def report_canvas(height: int = REPORT_HEIGHT) -> drawsvg.Drawing:
     return drawing
 
 
-def save_drawing(drawing: drawsvg.Drawing, output_path: Path) -> None:
-    """Save the inspection SVG and rasterize it at its native dimensions."""
+def save_drawing(
+    drawing: drawsvg.Drawing,
+    output_path: Path,
+    *,
+    raster_width: int | None = None,
+) -> None:
+    """Save the inspection SVG and rasterize it at native or requested width."""
     svg_output = drawing.as_svg()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.with_suffix(".svg").write_text(
         svg_output,
         encoding="utf-8",
     )
-    png = resvg_py.svg_to_bytes(
-        svg_string=svg_output,
-        background=WHITE,
-        font_family="DejaVu Sans",
-        monospace_family="DejaVu Sans Mono",
-    )
+    if raster_width is None:
+        png = resvg_py.svg_to_bytes(
+            svg_string=svg_output,
+            background=WHITE,
+            font_family="DejaVu Sans",
+            monospace_family="DejaVu Sans Mono",
+        )
+    else:
+        png = resvg_py.svg_to_bytes(
+            svg_string=svg_output,
+            width=raster_width,
+            background=WHITE,
+            font_family="DejaVu Sans",
+            monospace_family="DejaVu Sans Mono",
+        )
     with Image.open(BytesIO(png)) as rendered:
         rendered.convert("RGB").save(output_path)
