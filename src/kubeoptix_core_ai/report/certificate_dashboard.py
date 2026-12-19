@@ -25,6 +25,7 @@ class CertificateDashboard:
     quantum: dict[str, int]
     expiration: dict[str, int]
     namespaces: tuple[tuple[str, int, int, str], ...]
+    algorithms: dict[str, tuple[str, ...]]
 
 
 def build_certificate_dashboard(
@@ -35,9 +36,19 @@ def build_certificate_dashboard(
     quantum = dict.fromkeys(("QUANTUM_SAFE", "QUANTUM_HYBRID", "QUANTUM_VULNERABLE", "QUANTUM_LEGACY", "QUANTUM_UNKNOWN"), 0)
     expiration = dict.fromkeys(("Expired", "0–7 days", "8–30 days", "31–60 days", "61–90 days", "More than 90 days", "Unknown"), 0)
     by_namespace: dict[str, list[CertificateAssessment]] = {}
+    algorithms: dict[str, set[str]] = {status: set() for status in quantum}
     for assessment in assessments:
         status = assessment.quantum_resistance.value
-        quantum[status if status in quantum else "QUANTUM_UNKNOWN"] += 1
+        status = status if status in quantum else "QUANTUM_UNKNOWN"
+        quantum[status] += 1
+        algorithms[status].update(
+            algorithm.strip()
+            for algorithm in (
+                assessment.certificate.public_key_algorithm,
+                assessment.certificate.signature_algorithm,
+            )
+            if algorithm and algorithm.strip()
+        )
         not_after = assessment.certificate.not_after
         if not_after is None:
             window = "Unknown"
@@ -67,7 +78,10 @@ def build_certificate_dashboard(
             risk,
         ))
     namespaces.sort(key=lambda row: (rank[row[3]], -row[1], -row[2], row[0]))
-    return CertificateDashboard(len(assessments), quantum, expiration, tuple(namespaces))
+    return CertificateDashboard(
+        len(assessments), quantum, expiration, tuple(namespaces),
+        {status: tuple(sorted(values, key=lambda value: (value.casefold(), value))) for status, values in algorithms.items()},
+    )
 
 
 def render_certificate_dashboard(
@@ -75,55 +89,84 @@ def render_certificate_dashboard(
 ) -> None:
     import drawsvg
 
-    from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_WIDTH, report_canvas, save_drawing
+    from kubeoptix_core_ai.visualization.png._drawsvg import ellipsize, report_canvas, save_drawing
+    from kubeoptix_core_ai.visualization.png.composition import _draw_ring
 
     t = lambda text: certificate_message(text, locale)
-    left, width = 48, REPORT_WIDTH - 96
-    rows = data.namespaces[:4]
-    table_top = 436
-    height = table_top + max(len(rows), 1) * 30 + 34
-    drawing = report_canvas(height)
-    drawing.append(drawsvg.Text(t("Digital Certificate Security"), x=left, y=40, font_size=26, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Certificate assessment overview"), x=left, y=68, font_size=15, fill="#64748B"))
-    tile_w = (width - 2 * 24) / 3
+    drawing = report_canvas(640)
+    drawing.append(drawsvg.Text(t("Digital Certificate Security & Quantum Readiness"), x=40, y=37, font_size=25, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Executive dashboard · Certificate classification and post-quantum readiness"), x=40, y=66, font_size=15, fill="#64748B"))
+
+    vulnerable = data.quantum["QUANTUM_VULNERABLE"]
+    expired = data.expiration["Expired"]
+
+    def percent(count: int) -> str:
+        value = count / data.total * 100 if data.total else 0
+        if 0 < value < 0.1:
+            return "<0.1%"
+        return f"{value:.1f}".removesuffix(".0") + "%"
+
     for index, (label, value, color) in enumerate((
-        ("Certificates identified", data.total, "#0F172A"),
-        ("Quantum vulnerable", data.quantum["QUANTUM_VULNERABLE"], "#DC2626"),
-        ("Expired", data.expiration["Expired"], "#EA580C"),
+        ("Total certificates", data.total, "#2563EB"),
+        ("Post-quantum vulnerability", vulnerable, "#EA580C"),
+        ("Expired certificates", expired, "#DC2626" if expired else "#10B981"),
     )):
-        x = left + index * (tile_w + 24)
-        drawing.append(drawsvg.Rectangle(x, 88, tile_w, 84, rx=12, fill="#F8FAFC", stroke="#E2E8F0", stroke_width=1.5))
-        drawing.append(drawsvg.Text(t(label), x=x + 18, y=116, font_size=15, fill="#64748B"))
-        drawing.append(drawsvg.Text(str(value), x=x + 18, y=156, font_size=32, fill=color, font_weight="bold"))
-    drawing.append(drawsvg.Text(t("Quantum readiness distribution"), x=left, y=212, font_size=20, fill="#0F172A", font_weight="bold"))
-    labels = ("Quantum safe", "Hybrid", "Quantum vulnerable", "Legacy", "Unknown")
-    colors = tuple(QUANTUM_COLORS[key] for key in data.quantum)
-    drawing.append(drawsvg.Rectangle(left, 226, width, 28, rx=6, fill="#F1F5F9"))
-    bar_x = left
-    for count, color in zip(data.quantum.values(), colors, strict=True):
-        segment = width * count / data.total if data.total else 0
-        if segment:
-            drawing.append(drawsvg.Rectangle(bar_x, 226, segment, 28, fill=color))
-        bar_x += segment
-    for index, (label, count, color) in enumerate(zip(labels, data.quantum.values(), colors, strict=True)):
-        x = left + (index % 3) * (width / 3)
-        y = 284 + (index // 3) * 28
-        drawing.append(drawsvg.Rectangle(x, y - 12, 14, 14, rx=3, fill=color))
-        drawing.append(drawsvg.Text(f"{t(label)} · {count}", x=x + 22, y=y, font_size=15, fill="#0F172A"))
-    drawing.append(drawsvg.Text(t("Namespace risk"), x=left, y=372, font_size=20, fill="#0F172A", font_weight="bold"))
-    columns = (left, 640, 960, 1200)
-    for x, label in zip(columns, ("Namespace", t("Quantum vulnerable"), t("Expired"), t("Risk")), strict=True):
-        drawing.append(drawsvg.Text(label, x=x, y=404, font_size=15, fill="#0F172A", font_weight="bold"))
-    drawing.append(drawsvg.Line(left, 414, left + width, 414, stroke="#E2E8F0", stroke_width=1.5))
-    for index, (name, vulnerable, expired, risk) in enumerate(rows):
-        y = table_top + index * 30
-        display_name = name if len(name) <= 60 else name[:57] + "..."
-        values = (display_name, str(vulnerable), str(expired), t(risk.title()))
-        for column, (x, value) in enumerate(zip(columns, values, strict=True)):
-            emphasis = column == 3 and risk in ("HIGH", "CRITICAL")
-            drawing.append(drawsvg.Text(value, x=x, y=y, font_size=15, fill="#DC2626" if emphasis else "#0F172A"))
+        x = 40 + index * 451
+        drawing.append(drawsvg.Rectangle(x, 95, 418, 110, rx=10, fill="#F8FAFC", stroke="#E2E8F0"))
+        drawing.append(drawsvg.Text(t(label).upper(), x=x + 20, y=124, font_size=14, fill="#64748B"))
+        drawing.append(drawsvg.Text(str(value), x=x + 20, y=159, font_size=28, fill=color, font_weight="bold"))
+        drawing.append(drawsvg.Text(percent(value), x=x + 20, y=184, font_size=13, fill=color))
+
+    for x in (40, 716):
+        drawing.append(drawsvg.Rectangle(x, 230, 644, 370, rx=10, fill="#FFFFFF", stroke="#E2E8F0"))
+    drawing.append(drawsvg.Text(t("Quantum readiness"), x=64, y=264, font_size=21, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Algorithm classification"), x=64, y=288, font_size=14, fill="#64748B"))
+    categories = (
+        ("QUANTUM_SAFE", "Quantum-Safe", "#10B981"),
+        ("QUANTUM_VULNERABLE", "Quantum-Vulnerable", "#F97316"),
+        ("QUANTUM_HYBRID", t("Hybrid"), "#2563EB"),
+        ("QUANTUM_LEGACY", t("Legacy"), "#A16207"),
+        ("QUANTUM_UNKNOWN", t("Unknown"), "#94A3B8"),
+    )
+    _draw_ring(
+        drawing, 180, 424, 75, 30,
+        [data.quantum[key] for key, _, _ in categories],
+        [color for _, _, color in categories],
+    )
+    drawing.append(drawsvg.Text(str(data.total), x=180, y=430, font_size=29, fill="#0F172A", font_weight="bold", text_anchor="middle"))
+    drawing.append(drawsvg.Text(t("Total"), x=180, y=451, font_size=13, fill="#64748B", text_anchor="middle"))
+
+    visible = [item for item in categories if item[0] in ("QUANTUM_SAFE", "QUANTUM_VULNERABLE") or data.quantum[item[0]]]
+    for index, (key, label, color) in enumerate(visible):
+        y = 326 + index * 49
+        count = data.quantum[key]
+        drawing.append(drawsvg.Circle(312, y - 5, 6, fill=color))
+        drawing.append(drawsvg.Text(f"{label}: {count} ({percent(count)})", x=327, y=y, font_size=15, fill="#0F172A", font_weight="bold"))
+        algorithm_text = ", ".join(data.algorithms[key]) or (t("Unknown") if count else "—")
+        drawing.append(drawsvg.Text(
+            ellipsize(f"{t('Algorithms')}: {algorithm_text}", 43),
+            x=327, y=y + 19, font_size=12, fill="#64748B",
+        ))
+
+    drawing.append(drawsvg.Text(t("Expiration window"), x=740, y=264, font_size=21, fill="#0F172A", font_weight="bold"))
+    drawing.append(drawsvg.Text(t("Time remaining until certificate expiration"), x=740, y=288, font_size=14, fill="#64748B"))
+    windows = (
+        (t("Up to 30 days"), data.expiration["0–7 days"] + data.expiration["8–30 days"], "#DC2626"),
+        (t("31–60 days"), data.expiration["31–60 days"], "#F97316"),
+        (t("61–90 days"), data.expiration["61–90 days"], "#F59E0B"),
+        (t("Over 90 days"), data.expiration["More than 90 days"], "#10B981"),
+    )
+    max_count = max((count for _, count, _ in windows), default=0)
+    for index, (label, count, color) in enumerate(windows):
+        y = 322 + index * 57
+        drawing.append(drawsvg.Text(label, x=740, y=y, font_size=14, fill="#0F172A"))
+        drawing.append(drawsvg.Rectangle(740, y + 9, 490, 16, rx=5, fill="#E2E8F0"))
+        if count:
+            drawing.append(drawsvg.Rectangle(740, y + 9, 490 * count / max_count, 16, rx=5, fill=color))
+        drawing.append(drawsvg.Text(str(count), x=1335, y=y + 23, font_size=14, fill="#0F172A", text_anchor="end"))
     drawing.append(drawsvg.Text(
-        t("Risk is the highest certificate risk in this namespace."), x=left, y=height - 16, font_size=13, fill="#64748B",
+        f"{t('Expired')}: {expired}  ·  {t('Unknown expiration')}: {data.expiration['Unknown']}",
+        x=740, y=570, font_size=13, fill="#64748B",
     ))
     path.parent.mkdir(parents=True, exist_ok=True)
     save_drawing(drawing, path)

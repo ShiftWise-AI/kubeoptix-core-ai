@@ -2,17 +2,29 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
-from PIL import Image, ImageColor
+from PIL import Image, ImageColor, ImageFont
 
 from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
 from kubeoptix_core_ai.models.finding import Severity
-from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.inventory import (
+    EventSpec,
+    RouteSpec,
+    ServicePortSpec,
+    ServiceSpec,
+)
 from kubeoptix_core_ai.models.node import WorkNode
+from kubeoptix_core_ai.models.security import (
+    LabelSelectorSpec,
+    NetworkPolicyPeerSpec,
+    NetworkPolicyRuleSpec,
+    NetworkPolicySpec,
+)
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
@@ -29,7 +41,7 @@ from kubeoptix_core_ai.visualization.models import (
     PieSlice,
 )
 from kubeoptix_core_ai.visualization.datasets.numeric import build_namespace_requests_vs_allocatable
-from kubeoptix_core_ai.visualization.png import PngRenderer, composition, issue106, numeric
+from kubeoptix_core_ai.visualization.png import PngRenderer, composition, numeric, report_charts
 from kubeoptix_core_ai.visualization.png.assets import safe_asset_filename
 
 
@@ -42,7 +54,51 @@ def test_safe_asset_filename() -> None:
     assert safe_asset_filename("ext_comm/route-a") == "ext_comm_route-a.png"
 
 
-def test_issue106_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
+def test_workload_sizing_memory_request_and_limit_use_distinct_bar_colors(tmp_path: Path) -> None:
+    workload = _workload("application-api")
+    source = workload.source
+    container = workload.containers[0].model_copy(update={
+        "memory_request": parse_memory_quantity(
+            "256Mi",
+            source=source,
+            field_path="spec.template.spec.containers[0].resources.requests.memory",
+        ),
+        "memory_limit": parse_memory_quantity(
+            "512Mi",
+            source=source,
+            field_path="spec.template.spec.containers[0].resources.limits.memory",
+        ),
+    })
+    workload = workload.model_copy(update={"containers": (container,)})
+    bundle = _bundle(workloads=(workload,))
+
+    renderer = PngRenderer(tmp_path)
+    renderer.render_workload_sizing("pt-BR", bundle=bundle)
+
+    svg = tmp_path / "workload_sizing.svg"
+    drawing = ET.parse(svg)
+    memory_rectangles = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") in ("#5EEAD4", "#0F766E")
+        and float(element.get("width", "0")) > 20
+    ]
+    fills = {element.get("fill") for element in memory_rectangles}
+    widths = {
+        element.get("fill"): float(element.get("width", "0"))
+        for element in memory_rectangles
+    }
+    heights = {
+        element.get("fill"): float(element.get("height", "0"))
+        for element in memory_rectangles
+    }
+
+    assert fills == {"#5EEAD4", "#0F766E"}
+    assert widths["#5EEAD4"] > widths["#0F766E"]
+    assert heights["#0F766E"] == pytest.approx(24 * 0.95 * 0.9 * 0.7)
+    assert heights["#5EEAD4"] == pytest.approx(heights["#0F766E"] * 1.4)
+
+
+def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
     renderer = PngRenderer(tmp_path)
     for method_name in (
         "render_findings_pareto",
@@ -61,6 +117,287 @@ def test_issue106_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
         assert drawing.getroot().get("width") == "1400"
 
 
+def test_quota_saturation_uses_dynamic_canvas_tracks_and_alert_marker(tmp_path: Path) -> None:
+    quota = SimpleNamespace(
+        hard={"secrets": "20", "pods": "50", "requests.cpu": "10"},
+        used={"secrets": "12", "pods": "10", "requests.cpu": "8"},
+    )
+    bundle = SimpleNamespace(
+        analysis=SimpleNamespace(findings=()),
+        context=SimpleNamespace(
+            workloads=(),
+            events=(),
+            resource_quotas=(quota,),
+        ),
+    )
+
+    path = tmp_path / "quota_saturation.png"
+    report_charts.render_quota_saturation_png(bundle, path, locale="pt-BR")
+
+    svg = tmp_path / "quota_saturation.svg"
+    drawing = ET.parse(svg)
+    root = drawing.getroot()
+    assert root.get("width") == "1400"
+    assert float(root.get("height")) == pytest.approx(372)
+
+    tracks = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") == "#F1F5F9"
+    ]
+    assert len(tracks) == 3
+    assert all(float(element.get("x")) == 80 for element in tracks)
+    assert all(float(element.get("width")) == 1240 for element in tracks)
+    assert all(float(element.get("height")) == 22 for element in tracks)
+
+    fills = {
+        element.get("fill"): float(element.get("width", "0"))
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") in ("#2563EB", "#D97706", "#DC2626")
+    }
+    assert fills["#D97706"] == pytest.approx(744)
+    assert fills["#2563EB"] == pytest.approx(248)
+    assert fills["#DC2626"] == pytest.approx(992)
+
+    alert_lines = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}path")
+        if element.get("stroke") == "#EF4444"
+    ]
+    assert len(alert_lines) == 1
+    assert alert_lines[0].get("d", "").startswith("M1072")
+    assert alert_lines[0].get("stroke-dasharray") == "8 6"
+
+    texts = {
+        "".join(element.itertext())
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    }
+    assert {"Alerta 80%", "12 / 20 (60%)", "10 / 50 (20%)", "8 / 10 (80%)", "secrets", "pods", "requests.cpu"} <= texts
+
+
+def test_network_exposure_diagram_uses_three_columns_and_orthogonal_links(
+    tmp_path: Path,
+) -> None:
+    workload = _workload("application-api").model_copy(update={
+        "pod_template_labels": {"app": "api"},
+        "replicas_desired": 2,
+        "replicas_ready": 1,
+    })
+    route = RouteSpec(
+        name="api-route",
+        namespace="ns",
+        host="api.example.test",
+        target_service="application-api",
+        tls_termination="edge",
+        source=DataSourceRef(
+            file_path="/tmp/route.yaml", resource_kind="Route", resource_name="api-route",
+        ),
+    )
+    service = ServiceSpec(
+        name="application-api",
+        namespace="ns",
+        service_type="ClusterIP",
+        selector={"app": "api"},
+        ports=(ServicePortSpec(port=8080, protocol="TCP"),),
+        source=DataSourceRef(
+            file_path="/tmp/service.yaml",
+            resource_kind="Service",
+            resource_name="application-api",
+        ),
+    )
+    network_policy = NetworkPolicySpec(
+        name="api-policy",
+        namespace="ns",
+        pod_selector=LabelSelectorSpec(match_labels={"app": "api"}),
+        policy_types=("Ingress", "Egress"),
+        ingress=(NetworkPolicyRuleSpec(peers=(
+            NetworkPolicyPeerSpec(
+                pod_selector=LabelSelectorSpec(match_labels={"app": "frontend"}),
+            ),
+        )),),
+        egress=(NetworkPolicyRuleSpec(),),
+        source=DataSourceRef(
+            file_path="/tmp/policy.yaml",
+            resource_kind="NetworkPolicy",
+            resource_name="api-policy",
+        ),
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns",
+        routes=(route,),
+        services=(service,),
+        workloads=(workload,),
+        network_policies=(network_policy,),
+    ))
+
+    output = tmp_path / "network_exposure.png"
+    report_charts.render_network_exposure_png(bundle, output)
+    drawing = ET.parse(output.with_suffix(".svg"))
+    root = drawing.getroot()
+    texts = {
+        "".join(element.itertext())
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    }
+
+    assert root.get("width") == "1400"
+    assert "WORKLOADS" in texts
+    assert {"HTTPS", "TLS: edge", "Porta: 443", "ClusterIP", "Porta: 8080/TCP"} <= texts
+    assert "Pods: 1/2" in texts
+    assert "Ingress Policy: Restrito" in texts
+    assert "Egress Policy: Desprotegido" in texts
+    icon_classes = {
+        element.get("class", "")
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}svg")
+    }
+    assert {
+        "lucide lucide-cloud-cog",
+        "lucide lucide-network",
+        "lucide lucide-boxes",
+        "lucide lucide-lock-keyhole",
+        "lucide lucide-circle-check",
+        "lucide lucide-triangle-alert",
+    } <= icon_classes
+
+    rectangles = drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+    assert any(
+        element.get("stroke") == "#2563EB"
+        and float(element.get("x", "0")) == 45
+        and float(element.get("width", "0")) == 320
+        for element in rectangles
+    )
+    assert any(
+        element.get("stroke") == "#7C3AED"
+        and float(element.get("x", "0")) == 435
+        and float(element.get("width", "0")) == 300
+        for element in rectangles
+    )
+    assert any(
+        element.get("stroke") == "#CBD5E1"
+        and element.get("stroke-dasharray") == "8 6"
+        and float(element.get("x", "0")) == 805
+        and float(element.get("width", "0")) == 550
+        for element in rectangles
+    )
+
+    connectors = [
+        element for element in drawing.findall(".//{http://www.w3.org/2000/svg}path")
+        if element.get("stroke") in {"#2563EB", "#7C3AED"}
+        and element.get("d", "").startswith(("M365,", "M735,"))
+    ]
+    assert len(connectors) == 2
+    assert all(
+        "H" in element.get("d", "")
+        and "V" in element.get("d", "")
+        and not any(command in element.get("d", "") for command in ("C", "Q", "S"))
+        for element in connectors
+    )
+
+
+def test_network_exposure_long_text_stays_inside_cards_and_badges(
+    tmp_path: Path,
+) -> None:
+    long_name = "stateful-workload-name-with-a-long-descriptive-suffix"
+    workload = _workload(long_name, "StatefulSet").model_copy(update={
+        "pod_template_labels": {"app": "long"},
+        "replicas_desired": 120,
+        "replicas_ready": 117,
+    })
+    route = RouteSpec(
+        name="long-route",
+        namespace="ns",
+        host="very-long-external-host-name-for-network-exposure.example.test",
+        target_service=long_name,
+        tls_termination="reencrypt",
+        source=DataSourceRef(
+            file_path="/tmp/route.yaml", resource_kind="Route", resource_name="long-route",
+        ),
+    )
+    service = ServiceSpec(
+        name=long_name,
+        namespace="ns",
+        service_type="LoadBalancer",
+        selector={"app": "long"},
+        ports=tuple(
+            ServicePortSpec(port=port, protocol="TCP")
+            for port in (8080, 8081, 8082, 8083, 8084)
+        ),
+        source=DataSourceRef(
+            file_path="/tmp/service.yaml",
+            resource_kind="Service",
+            resource_name=long_name,
+        ),
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns",
+        routes=(route,),
+        services=(service,),
+        workloads=(workload,),
+        network_policies=(),
+    ))
+    output = tmp_path / "long_network_exposure.png"
+    report_charts.render_network_exposure_png(bundle, output)
+    drawing = ET.parse(output.with_suffix(".svg"))
+    texts = drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    bold_fonts = {
+        11: ImageFont.truetype("DejaVuSans-Bold.ttf", 11),
+        15: ImageFont.truetype("DejaVuSans-Bold.ttf", 15),
+        16: ImageFont.truetype("DejaVuSans-Bold.ttf", 16),
+    }
+    regular_fonts = {
+        13: ImageFont.truetype("DejaVuSans.ttf", 13),
+    }
+
+    route_title = next(text for text in texts if (text.text or "").startswith("Route:"))
+    service_title = next(text for text in texts if (text.text or "").startswith("svc/"))
+    workload_title = next(text for text in texts if (text.text or "").startswith("StatefulSet:"))
+    pods_label = next(text for text in texts if (text.text or "").startswith("Pods:"))
+    assert float(route_title.get("x", "0")) + bold_fonts[16].getlength(route_title.text or "") <= 45 + 320 - 12
+    assert float(service_title.get("x", "0")) + bold_fonts[16].getlength(service_title.text or "") <= 435 + 300 - 12
+    pods_start = float(pods_label.get("x", "0")) - regular_fonts[13].getlength(pods_label.text or "")
+    assert float(workload_title.get("x", "0")) + bold_fonts[15].getlength(workload_title.text or "") <= pods_start - 12
+
+    rectangles = drawing.findall(".//{http://www.w3.org/2000/svg}rect")
+    for text in texts:
+        if not (text.text or "").startswith(("Ingress Policy:", "Egress Policy:")):
+            continue
+        x, y = float(text.get("x", "0")), float(text.get("y", "0"))
+        badge = next(
+            rect for rect in rectangles
+            if rect.get("fill") in {"#DCFCE7", "#FFEDD5"}
+            and float(rect.get("x", "0")) <= x
+            and float(rect.get("x", "0")) + float(rect.get("width", "0")) >= x
+            and float(rect.get("y", "0")) <= y <= float(rect.get("y", "0")) + 22
+        )
+        text_width = bold_fonts[11].getlength(text.text or "")
+        assert x + text_width <= float(badge.get("x", "0")) + float(badge.get("width", "0")) - 6
+
+
+def test_network_exposure_canvas_height_tracks_largest_workload_stack(
+    tmp_path: Path,
+) -> None:
+    workloads = tuple(
+        _workload(f"api-{index}").model_copy(update={
+            "pod_template_labels": {"app": "api"},
+            "replicas_desired": 1,
+            "replicas_ready": 1,
+        })
+        for index in range(4)
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns",
+        routes=(),
+        services=(),
+        workloads=workloads,
+        network_policies=(),
+    ))
+    output = tmp_path / "network_exposure.png"
+
+    report_charts.render_network_exposure_png(bundle, output)
+
+    root = ET.parse(output.with_suffix(".svg")).getroot()
+    assert float(root.get("height", "0")) == 734
+    with Image.open(output) as image:
+        assert image.size == (1400, 734)
+
+
 @pytest.mark.parametrize(
     ("method_name", "filename"),
     (
@@ -73,7 +410,7 @@ def test_issue106_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
         ("render_ml_insights", "ml_insights.png"),
     ),
 )
-def test_issue106_png_renderers(
+def test_report_charts_png_renderers(
     tmp_path: Path, method_name: str, filename: str,
 ) -> None:
     renderer = PngRenderer(tmp_path)
@@ -84,6 +421,18 @@ def test_issue106_png_renderers(
     with Image.open(png) as image:
         assert image.width >= 1280
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
+
+
+def test_workload_maturity_score_and_status_palette() -> None:
+    assert report_charts._maturity_score(("OK", "OK", "OK", "OK", "OK", "OK")) == 100
+    assert report_charts._maturity_score(("OK", "OK", "OK", "OK", "OK", "Parcial")) == 92
+    assert report_charts._maturity_score(("N/A",) * 6) == 0
+    assert report_charts._MATURITY_COLORS == {
+        "OK": ("#DCFCE7", "#15803D"),
+        "Parcial": ("#FEF3C7", "#B45309"),
+        "Ausente": ("#FFEDD5", "#C2410C"),
+        "N/A": ("#F1F5F9", "#64748B"),
+    }
 
 
 def test_render_numeric_png(tmp_path: Path) -> None:
@@ -304,7 +653,7 @@ def test_completed_job_scorecard_shows_completed_state(locale: str, expected: st
         "replicas_current": 0,
     })
 
-    assert issue106._workload_status(job, (), "REPLICA", locale) == expected
+    assert report_charts._workload_status(job, (), "REPLICA", locale) == expected
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
@@ -312,14 +661,14 @@ def test_findings_pareto_keeps_top_nine_and_merges_tail(tmp_path: Path, locale: 
     findings = [_finding("CRIT", Severity.CRITICAL)] + [
         _finding(f"CAT{index:02d}", Severity.LOW) for index in range(11)
     ]
-    rows = issue106.pareto_rows(tuple(findings), locale)
+    rows = report_charts.pareto_rows(tuple(findings), locale)
     others = {"pt-BR": "Outras (3)", "en-US": "Others (3)", "es-ES": "Otras (3)", "it-IT": "Altre (3)"}
     assert len(rows) == 10 and rows[0][0] == "CRIT" and rows[-1][0] == others[locale]
     assert sum(rows[-1][1].values()) == 3
     path = tmp_path / "pareto.png"
-    issue106.render_findings_pareto_png(_bundle(findings=findings), path, locale=locale)
+    report_charts.render_findings_pareto_png(_bundle(findings=findings), path, locale=locale)
     with Image.open(path) as image:
-        assert image.width == 1400 and image.height <= issue106.PARETO_MAX_HEIGHT
+        assert image.width == 1400 and image.height <= report_charts.PARETO_MAX_HEIGHT
 
 
 def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) -> None:
@@ -333,10 +682,10 @@ def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) 
     ]
     bundle = _bundle(workloads=[_workload(long_name, "StatefulSet")], events=events)
     bundle.context.event_workload_name = lambda event: long_name
-    rows = issue106.event_chain_rows(bundle)
+    rows = report_charts.event_chain_rows(bundle)
     assert rows == [("FailedMount", "Falha de anexação ou montagem de volume", 4, [f"StatefulSet/{long_name}"])]
     path = tmp_path / "events.png"
-    issue106.render_event_chain_png(bundle, path)
+    report_charts.render_event_chain_png(bundle, path)
     lines = [text.text or "" for text in _elements(path, "text") if text.get("font-family") == "DejaVu Sans Mono"]
     assert "".join(lines).count(long_name) == 1 and "…" not in "".join(lines)
     assert max(len(line) for line in lines) * 13 * 0.61 < (1400 - 64 - 88) / 3 - 28
@@ -345,23 +694,137 @@ def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_ml_insights_lists_every_workload_and_flags_batch_exclusion(tmp_path: Path, locale: str) -> None:
     workloads = [_workload(name) for name in ("api", "web", "worker", "lonely")] + [_workload("nightly", "CronJob")]
+    for index in (0, 4):
+        workload = workloads[index]
+        container = workload.containers[0].model_copy(update={
+            "cpu_request": parse_cpu_quantity("100m", source=workload.source, field_path="resources.requests.cpu"),
+        })
+        workloads[index] = workload.model_copy(update={"containers": (container,)})
     findings = [
         _finding("MLCLUST", evidence=(("Composição dos grupos", "[api, web]; [worker]"),)),
         _finding("MLFLEET", workload="api", evidence=(("Feature: cpu_request_m", "valor=900m, P10=100m, P50=110m, P90=500m"),)),
     ]
     path = tmp_path / "ml.png"
-    issue106.render_ml_insights_png(_bundle(findings=findings, workloads=workloads), path, locale=locale)
+    report_charts.render_ml_insights_png(_bundle(findings=findings, workloads=workloads), path, locale=locale)
     texts = [text.text or "" for text in _elements(path, "text")]
     for name in ("api", "web", "worker", "lonely", "nightly"):
         assert f"• {name}" in texts
-    subtitle = " ".join(span.text or "" for span in _elements(path, "tspan"))
-    assert "K-Means" in subtitle and ": 1." in subtitle and not any("…" in text for text in texts)
+    assert report_charts._t("Workloads contínuos avaliados: {count}.", locale).format(count=1) in texts
+    assert any(
+        report_charts._t("Clusters de Perfil de Recursos (K-Means & Isolation Forest)", locale) in text
+        for text in texts
+    )
+    assert any(
+        report_charts._t("Posicionamento na Frota (Percentis P10 / P50 / P90)", locale) in text
+        for text in texts
+    )
+    assert not any("…" in text for text in texts)
     labels = [text for text in _elements(path, "text") if (text.text or "").startswith(("P10 ", "P50 ", "P90 "))]
     xs = sorted(float(text.get("x", "0")) for text in labels)
     assert len(xs) == 3 and all(b - a >= 96 for a, b in zip(xs, xs[1:]))
-    cards = [rect for rect in _elements(path, "rect") if rect.get("rx") == "16"]
-    assert len({rect.get("height") for rect in cards}) == 1
+    panels = [
+        rect for rect in _elements(path, "rect")
+        if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
+    ]
+    assert len(panels) == 4
     assert any(circle.get("fill") == "#EA580C" for circle in _elements(path, "circle"))
+
+
+def test_ml_insights_renders_anomaly_score_and_each_fleet_metric(tmp_path: Path) -> None:
+    findings = [
+        _finding("MLCLUST", evidence=(("Composição dos grupos", "[api, worker]; [web]"),)),
+        _finding("MLANOM", workload="api", evidence=(("Isolation Forest", "decision_function=-0.143, contamination=0.1"),)),
+        _finding("MLFLEET", workload="api", evidence=(
+            ("Feature: cpu_request_m", "valor=900m, P10=100m, P50=300m, P90=700m"),
+            ("Feature: mem_request_mib", "valor=512Mi, P10=128Mi, P50=256Mi, P90=768Mi"),
+        )),
+    ]
+    path = tmp_path / "ml-metrics.png"
+    report_charts.render_ml_insights_png(
+        _bundle(findings=findings, workloads=[_workload("api"), _workload("worker"), _workload("web")]),
+        path,
+    )
+    texts = [text.text or "" for text in _elements(path, "text")]
+    svg = ET.parse(path.with_suffix(".svg"))
+
+    assert "Anomalia (-0.143)" in texts
+    assert "CPU · api" in texts and "Memória · api" in texts
+    assert {"Workload: api · 900m", "P10 100m", "P50 300m", "P90 700m"} <= set(texts)
+    assert {"Workload: api · 512Mi", "P10 128Mi", "P50 256Mi", "P90 768Mi"} <= set(texts)
+    rects = _elements(path, "rect")
+    panels = [
+        rect for rect in rects
+        if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
+    ]
+    assert len(panels) == 4
+    top, left, right, fleet = panels
+    assert left.get("y") == right.get("y")
+    assert top.get("width") == fleet.get("width")
+    assert float(top.attrib["y"]) + float(top.attrib["height"]) < float(fleet.attrib["y"])
+    assert float(fleet.attrib["y"]) + float(fleet.attrib["height"]) < float(svg.getroot().attrib["height"])
+    assert svg.getroot().get("width") == "1400"
+    assert rects[0].get("fill") == "#FFFFFF"
+    bands = [rect for rect in rects if rect.get("fill") == "#DBEAFE"]
+    pins = [circle for circle in _elements(path, "circle") if circle.get("fill") == "#EA580C"]
+    medians = [line for line in _elements(path, "path") if line.get("stroke") == "#1D4ED8"]
+    for band, pin, median, pin_fraction, median_fraction in zip(
+        bands, pins, medians, (800 / 600, 384 / 640), (200 / 600, 128 / 640), strict=True,
+    ):
+        x, width = float(band.attrib["x"]), float(band.attrib["width"])
+        assert float(pin.attrib["cx"]) == pytest.approx(x + width * pin_fraction)
+        assert float(pin.attrib["cy"]) == pytest.approx(float(band.attrib["y"]) + float(band.attrib["height"]) / 2)
+        median_x = float(re.search(r"-?\d+(?:\.\d+)?", median.attrib["d"])[0])
+        assert median_x == pytest.approx(x + width * median_fraction)
+
+
+def test_ml_insights_keeps_long_anomalous_workload_inside_one_of_three_cards(tmp_path: Path) -> None:
+    workload = "worker-" * 20 + "anomalous"
+    findings = [
+        _finding("MLCLUST", evidence=(("Composição dos grupos", f"[api]; [{workload}]; [web]"),)),
+        _finding("MLANOM", workload=workload, evidence=(("Isolation Forest", "decision_function=-0.221"),)),
+    ]
+    path = tmp_path / "ml-long-name.png"
+    report_charts.render_ml_insights_png(_bundle(findings=findings), path)
+
+    rects = _elements(path, "rect")
+    _, *cards = [rect for rect in rects if rect.get("stroke") == "#E2E8F0"]
+    assert len(cards) == 3 and len({card.get("y") for card in cards}) == 1
+    middle = cards[1]
+    chip = [rect for rect in rects if rect.get("fill") == "#EFF6FF"][1]
+    badge = next(rect for rect in rects if rect.get("fill") == "#FFF7ED")
+    assert float(chip.attrib["height"]) > 25
+    assert float(badge.attrib["x"]) + float(badge.attrib["width"]) < (
+        float(middle.attrib["x"]) + float(middle.attrib["width"])
+    )
+    text = [item.text or "" for item in _elements(path, "text") if item.get("fill") == "#1D4ED8"]
+    assert "".join(text[1:-1]).removeprefix("•").strip() == workload
+    assert "Anomalia (-0.221)" in [item.text for item in _elements(path, "text")]
+
+
+def test_ml_insights_omits_fleet_panel_without_fleet_findings(tmp_path: Path) -> None:
+    path = tmp_path / "ml-no-fleet.png"
+    report_charts.render_ml_insights_png(
+        _bundle(findings=(), workloads=[_workload("api")]),
+        path,
+    )
+
+    texts = [text.text or "" for text in _elements(path, "text")]
+    assert not any("Posicionamento na Frota" in text for text in texts)
+    assert len([
+        rect for rect in _elements(path, "rect")
+        if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
+    ]) == 1
+
+
+def test_ml_insights_does_not_plot_malformed_fleet_values(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    path = tmp_path / "ml-invalid-fleet.png"
+    finding = _finding("MLFLEET", workload="api", evidence=(
+        ("Feature: cpu_request_m", "valor=900m, P10=100m, P50=300m, P90=700Mi"),
+    ))
+    report_charts.render_ml_insights_png(_bundle(findings=[finding]), path)
+
+    assert "Evidência MLFLEET inválida para api (cpu_request_m)" in caplog.text
+    assert not _elements(path, "circle")
 
 
 def test_capacity_dataset_treats_best_effort_requests_as_zero() -> None:

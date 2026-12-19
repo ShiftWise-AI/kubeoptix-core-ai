@@ -27,7 +27,7 @@ from kubeoptix_core_ai.visualization.models import (
     VisualizationBundle,
 )
 from kubeoptix_core_ai.visualization.png import PngRenderer
-from kubeoptix_core_ai.visualization.png.issue106 import (
+from kubeoptix_core_ai.visualization.png.report_charts import (
     has_declared_workload_resources,
     warning_reason_counts,
 )

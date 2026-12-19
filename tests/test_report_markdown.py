@@ -968,7 +968,7 @@ def test_inline_images_are_references_at_eof(
     assert not any(line.startswith("[fig-image") for line in data_lines)
     for line in data_lines:
         with Image.open(BytesIO(base64.b64decode(line.split(",", 1)[1]))) as image:
-            assert (image.width == 1400 and image.height >= 260) or (
+            assert (image.width in {1400, 1800} and image.height >= 260) or (
                 image.size == (16, 9) and image.info["dpi"][0] == pytest.approx(200, abs=1)
             )
             assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)

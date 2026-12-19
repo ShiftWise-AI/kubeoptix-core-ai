@@ -4,6 +4,9 @@
 
 ### Added
 
+- Executive certificate dashboard summarizing certificate inventory, post-quantum
+  algorithm classification, quantum-readiness status, and expiration windows.
+  Dashboard labels are localized across the supported report locales.
 - Separate Markdown report and appendix packaged together in a ZIP, with CLI
   and API generation returning the package path. (#101)
 - Collection completeness, absence states, temporal metadata, freshness,
@@ -54,6 +57,13 @@
 
 ### Fixed
 
+- Refined report PNG visualizations and consolidated chart renderers, including
+  findings Pareto, workload maturity and sizing, quota saturation, network
+  exposure, event chains, and ML insights. The ML figure now presents resource
+  profile clusters, scored anomalies, and fleet metric distributions.
+- Updated namespace architecture diagrams to show service type and ports,
+  route host and TLS details, workload replicas and containers, configuration
+  and storage references, and internal workload calls with clearer layouts.
 - Finalized editorial rendering for Markdown reports across all supported
   locales: finding cards now use consistent compact tables, group findings only
   by matching rule, severity, and subtype, and keep source paths in the

@@ -6,6 +6,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 import pytest
@@ -46,7 +47,7 @@ from kubeoptix_core_ai.report.markdown import (
     write_assessment_pdf,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard
+from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard, render_certificate_dashboard
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
 
 
@@ -415,6 +416,73 @@ def test_certificate_dashboard_expiration_windows_and_unknowns() -> None:
     assert dashboard.quantum["QUANTUM_VULNERABLE"] == 8
     assert dashboard.quantum["QUANTUM_UNKNOWN"] == 1
     assert dashboard.namespaces == (("test-ns", 8, 1, "CRITICAL"),)
+
+
+def test_certificate_dashboard_layout_preserves_all_classifications(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    entries = (
+        (QuantumResistance.QUANTUM_SAFE, "ML-DSA-65", -1),
+        (QuantumResistance.QUANTUM_VULNERABLE, "RSA", 0),
+        (QuantumResistance.QUANTUM_VULNERABLE, "ECDSA", 30),
+        (QuantumResistance.QUANTUM_HYBRID, "hybrid", 30.5),
+        (QuantumResistance.QUANTUM_LEGACY, "legacy", 60),
+        (QuantumResistance.QUANTUM_UNKNOWN, None, 90),
+        (QuantumResistance.QUANTUM_SAFE, "ML-DSA-65", 91),
+        (QuantumResistance.QUANTUM_UNKNOWN, None, None),
+    )
+    assessments = tuple(
+        assess_certificate(
+            certificate(
+                public_key_algorithm=algorithm,
+                not_after=now + timedelta(days=offset) if offset is not None else None,
+            ),
+            now=now,
+        ).model_copy(update={"quantum_resistance": status})
+        for status, algorithm, offset in entries
+    )
+    dashboard = build_certificate_dashboard(assessments, now)
+    assert dashboard.algorithms["QUANTUM_VULNERABLE"] == ("ECDSA", "RSA")
+    assert dashboard.algorithms["QUANTUM_SAFE"] == ("ML-DSA-65",)
+    path = tmp_path / "dashboard.png"
+    render_certificate_dashboard(dashboard, path, "pt-BR")
+
+    with Image.open(path) as image:
+        assert image.size == (1400, 640)
+    svg = ElementTree.parse(path.with_suffix(".svg")).getroot()
+    rectangles = svg.findall(".//{http://www.w3.org/2000/svg}rect")
+    assert [
+        (rect.get("x"), rect.get("y"), rect.get("width"), rect.get("height"))
+        for rect in rectangles if rect.get("fill") == "#F8FAFC"
+    ] == [("40", "95", "418", "110"), ("491", "95", "418", "110"), ("942", "95", "418", "110")]
+    texts = ["".join(node.itertext()) for node in svg.findall(".//{http://www.w3.org/2000/svg}text")]
+    assert "Quantum-Safe: 2 (25%)" in texts
+    assert "Quantum-Vulnerable: 2 (25%)" in texts
+    assert "Híbrido: 1 (12.5%)" in texts
+    assert "Legado: 1 (12.5%)" in texts
+    assert "Desconhecido: 2 (25%)" in texts
+    assert "Algoritmos: ECDSA, RSA" in texts
+    assert "≤ 30 dias" in texts
+    assert "Expirado: 1  ·  Vencimento desconhecido: 1" in texts
+    bars = [rect for rect in rectangles if rect.get("x") == "740" and rect.get("height") == "16"]
+    assert [float(rect.get("width", "0")) for rect in bars] == [490, 490, 490, 490, 490, 245, 490, 245]
+    expired_value = next(node for node in svg.findall(".//{http://www.w3.org/2000/svg}text")
+                         if node.get("x") == "962" and "".join(node.itertext()) == "1")
+    assert expired_value.get("fill") == "#DC2626"
+
+
+@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
+def test_certificate_dashboard_empty_data_and_locales(tmp_path: Path, locale: str) -> None:
+    dashboard = build_certificate_dashboard((), datetime(2026, 1, 1, tzinfo=timezone.utc))
+    path = tmp_path / f"{locale}.png"
+    render_certificate_dashboard(dashboard, path, locale)
+    svg = ElementTree.parse(path.with_suffix(".svg")).getroot()
+    texts = svg.findall(".//{http://www.w3.org/2000/svg}text")
+    expired_value = next(node for node in texts if node.get("x") == "962" and "".join(node.itertext()) == "0")
+    assert expired_value.get("fill") == "#10B981"
+    assert any("Quantum-Safe: 0 (0%)" in "".join(node.itertext()) for node in texts)
+    assert any("Quantum-Vulnerable: 0 (0%)" in "".join(node.itertext()) for node in texts)
+    if locale == "en-US":
+        assert any("Executive dashboard · Certificate classification" in "".join(node.itertext()) for node in texts)
 
 
 def test_certificate_dashboard_image_and_inventory(

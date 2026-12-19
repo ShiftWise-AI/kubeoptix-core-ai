@@ -305,6 +305,11 @@ ML findings use IDs `ML-<CATEGORY>-NNN`, including categories `MLSTAT`,
 and `MLRISK`. They are tagged with the standard limitation: *statistical
 outlier or forecast ≠ confirmed operational defect*.
 
+The report's ML insights figure lists resource-profile clusters and highlights
+Isolation Forest anomalies with their scores. When fleet findings are present,
+it also shows each flagged metric on a linear scale with a P10–P90 band, a P50
+marker, and the workload's value, including values outside the percentile band.
+
 Further detail: [`src/kubeoptix_core_ai/ml/README.md`](src/kubeoptix_core_ai/ml/README.md).
 
 ### Report confidence model

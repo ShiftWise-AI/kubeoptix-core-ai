@@ -20,7 +20,7 @@ from kubeoptix_core_ai.analysis.namespace_partition import (
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.models.source import FieldRef
 from kubeoptix_core_ai.models.storage import VolumeSpec
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
+from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES, translate_report
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.datasets.architecture import (
@@ -131,14 +131,37 @@ def test_report_architecture_uses_observed_relationships_and_theme(
     path = tmp_path / "architecture.png"
     render_architecture_png(diagram, path, locale)
     svg = ET.parse(path.with_suffix(".svg"))
+    svg_root = svg.getroot()
+    svg_width = float(svg_root.attrib["width"])
+    svg_height = float(svg_root.attrib["height"])
+    assert svg_width == 1480
+    assert [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", svg_root.attrib["viewBox"])] == [
+        0, 0, 1480, svg_height,
+    ]
+    svg_text = [part.text for part in svg.findall(".//{http://www.w3.org/2000/svg}text")]
+    assert svg_text[0] == translate_report("Arquitetura declarada do namespace", locale).upper()
+    assert all(
+        translate_report(label, locale) in svg_text
+        for label in (
+            "Rota", "Serviço", "Carga de trabalho", "Config. e armazenamento",
+            "Namespace", "Fluxo de Tráfego", "Dependência / Montagem",
+        )
+    )
+    legend_y = svg_height - 64
+    assert any(
+        rect.get("x") == "36" and float(rect.get("y", "0")) == legend_y
+        and rect.get("width") == "1408" and rect.get("height") == "46"
+        for rect in svg.findall(".//{http://www.w3.org/2000/svg}rect")
+    )
     unmatched_cards = [
         rect for rect in svg.findall(".//{http://www.w3.org/2000/svg}rect")
         if rect.get("stroke") == "#EA580C"
-        and rect.get("stroke-dasharray") == "6,4"
+        and rect.get("stroke-dasharray") == "5,4"
     ]
     assert len([card for card in unmatched_cards if card.get("rx") == "10"]) == 3
     with Image.open(path) as image:
-        assert image.width == 1400 and 420 <= image.height <= 900
+        assert image.width == 1800 and image.height >= 680
+        assert abs(image.height - svg_height * 1800 / 1480) <= 1
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
         colors = {color for _, color in image.convert("RGB").getcolors(image.width * image.height)}
         assert {(245, 243, 255), (240, 253, 250), (239, 246, 255)} <= colors
@@ -170,11 +193,13 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
     svg = ET.parse(path.with_suffix(".svg"))
     ns = {"s": "http://www.w3.org/2000/svg"}
     text = [part.text for part in svg.findall(".//s:text", ns)]
-    assert text.count("Route:") == text.count("Service:") == 1
-    assert text.count("Deployment:") == len(workloads)
-    assert "app-8" in text
-    assert "".join(text[text.index("ConfigMap:") + 1:text.index("← Route/shared")]) == (
-        "configuration-with-a-name-longer-than-a-card"
+    assert sum(value.startswith("Route: ") for value in text) == 1
+    assert sum(value.startswith("Service: ") for value in text) == 1
+    assert sum(value.startswith("Deployment: ") for value in text) == len(workloads)
+    assert any("app-8" in value for value in text)
+    assert any(
+        value.startswith("ConfigMap: ") and value.endswith("configuration-w…")
+        for value in text
     )
     workload_cards = [
         rect for rect in svg.findall(".//s:rect", ns)
@@ -185,28 +210,65 @@ def test_architecture_extends_for_dense_fanout_without_false_ingress(tmp_path: P
     assert all(top + height < next_top for (top, height), (next_top, _) in pairwise(bounds))
     cards = [
         tuple(float(rect.attrib[key]) for key in ("x", "y", "width", "height"))
-        for rect in svg.findall(".//s:rect", ns) if rect.get("rx") == "10"
+        for rect in svg.findall(".//s:rect", ns)
+        if rect.get("rx") == "10" and float(rect.attrib["x"]) >= 200
     ]
     columns = sorted({(x, x + width) for x, _, width, _ in cards})
     assert len(columns) == 4
+    assert columns == [(235.0, 450.0), (505.0, 725.0), (805.0, 1085.0), (1165.0, 1444.0)]
     assert any(line.startswith("→ ConfigMap/") for line in text)
-    paths = svg.findall(".//s:path[@fill='none']", ns)
-    assert len(paths) == len(diagram.edges) - 1
+    paths = [
+        path for path in svg.findall(".//s:path[@fill='none']", ns)
+        if path.get("stroke") in {"#64748B", "#EA580C"}
+    ]
+    assert paths
     for connection in paths:
         coords = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", connection.attrib["d"])]
         for (x1, y1), (x2, y2) in pairwise(zip(coords[::2], coords[1::2], strict=True)):
             assert x1 == x2 or y1 == y2
-            assert any(
-                left_edge <= min(x1, x2) and max(x1, x2) <= right_edge
-                for (_, left_edge), (right_edge, _) in pairwise(columns)
-            )
             for x, y, width, height in cards:
                 assert not (
                     x < max(x1, x2) and min(x1, x2) < x + width
                     and y < max(y1, y2) and min(y1, y2) < y + height
                 )
     with Image.open(path) as image:
-        assert image.width == 1400 and image.height > 900
+        assert image.width == 1800 and image.height > 900
+
+
+def test_architecture_without_routes_starts_without_external_client(tmp_path: Path) -> None:
+    service = DiagramNode(id="service", node_type="service", label="Service/api")
+    workload = DiagramNode(id="workload", node_type="workload", label="Deployment/api")
+    platform_config = DiagramNode(
+        id="platform-config", node_type="config", label="ConfigMap/kube-root-ca.crt",
+    )
+    diagram = FlowchartDataset(
+        title="Namespace architecture",
+        question="Resource dependencies",
+        nodes=(service, workload, platform_config),
+        edges=(DiagramEdge(source_id=service.id, target_id=workload.id, edge_type="selects"),),
+    )
+    path = tmp_path / "without-routes.png"
+    render_architecture_png(diagram, path, "en-US")
+
+    svg = ET.parse(path.with_suffix(".svg"))
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    text = [part.text for part in svg.findall(".//s:text", ns)]
+    assert "External client" not in text
+    assert "kube-root-ca.crt" not in text
+    assert any(value.startswith("Service: ") for value in text)
+    assert any(value.startswith("Deployment: ") for value in text)
+    service_card = next(
+        rect for rect in svg.findall(".//s:rect", ns)
+        if rect.get("rx") == "10" and rect.get("stroke") == "#0D9488"
+    )
+    workload_card = next(
+        rect for rect in svg.findall(".//s:rect", ns)
+        if rect.get("rx") == "10" and rect.get("stroke") == "#2563EB"
+    )
+    assert service_card.get("x") == "505"
+    assert workload_card.get("x") == "805"
+    with Image.open(path) as image:
+        assert image.width == 1800
 
 
 def test_architecture_section_in_namespace_overview(
@@ -400,7 +462,7 @@ def test_architecture_section_suggests_namespace_split(
         assert (f"[fig-proposed-ns-{group.slug}]: data:image/png;base64," in embedded) == has_diagram
         if has_diagram:
             with Image.open(png) as image:
-                assert image.width == 1400
+                assert image.width == 1800
 
 
 @pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
@@ -521,7 +583,45 @@ def test_proposed_architecture_shows_call_to_service_in_another_group(
     external_card = svg.find(".//s:rect[@rx='10'][@stroke-dasharray='6,4'][@stroke='#0D9488']", ns)
     workload_card = svg.find(".//s:rect[@rx='10'][@fill='#EFF6FF']", ns)
     assert external_card is not None and workload_card is not None
-    assert float(external_card.attrib["x"]) > float(workload_card.attrib["x"])
+    assert float(external_card.attrib["x"]) < float(workload_card.attrib["x"])
+
+
+def test_internal_service_calls_connect_workload_cards(
+    crowded_namespace_tree: Path, tmp_path: Path,
+) -> None:
+    source = crowded_namespace_tree / "crowded-ns" / "apps" / "frontend" / "deployments" / "web-0.yaml"
+    document = yaml.safe_load(source.read_text())
+    document["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {"name": "API_URL", "value": "http://web-1:8080"},
+    ]
+    source.write_text(yaml.safe_dump(document))
+    config = AnalyzerConfig(workloads_base=crowded_namespace_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run("crowded-ns", enable_ml=False)
+    diagram = build_report_architecture_diagram(bundle, "en-US")
+    assert diagram is not None
+    caller_id, target_id = "workload:Deployment:web-0", "workload:Deployment:web-1"
+    assert any(
+        edge.source_id == caller_id and edge.target_id == target_id and edge.edge_type == "calls"
+        for edge in diagram.edges
+    )
+
+    path = tmp_path / "internal-call.png"
+    render_architecture_png(diagram, path, "en-US")
+    svg = ET.parse(path.with_suffix(".svg"))
+    ns = {"s": "http://www.w3.org/2000/svg"}
+    call_paths = [
+        element for element in svg.findall(".//s:path[@fill='none']", ns)
+        if element.get("stroke") == "#64748B"
+        and element.get("stroke-width") == "1.6"
+        and re.search(r"M(?:805|945)(?:\.0)?,", element.get("d", ""))
+    ]
+    assert call_paths
+    for element in call_paths:
+        coords = [float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", element.attrib["d"])]
+        assert all(
+            x1 == x2 or y1 == y2
+            for (x1, y1), (x2, y2) in pairwise(zip(coords[::2], coords[1::2], strict=True))
+        )
 
 
 def test_proposed_namespace_viz_uses_architecture_layout() -> None:
