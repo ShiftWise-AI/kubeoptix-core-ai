@@ -62,6 +62,8 @@
   references. Probe configuration and runtime failures, permissive
   NetworkPolicies, and unresolved snapshot references now have distinct
   narratives in `pt-BR`, `en-US`, `es-ES`, and `it-IT`. (#114)
+- Executive summaries now preserve findings across different severities even
+  when they share the same semantic analysis text. (#114)
 - Refined report PNG visualizations and consolidated chart renderers, including
   findings Pareto, workload maturity and sizing, quota saturation, network
   exposure, event chains, and ML insights. The ML figure now presents resource
