@@ -8,11 +8,14 @@ from pathlib import Path
 import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
-from kubeoptix_core_ai.report.finding_groups import (
-    format_grouped_finding,
-    group_identical_res_findings,
+from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Finding, Severity
+from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.report.finding_groups import group_identical_res_findings
+from kubeoptix_core_ai.report.markdown import (
+    MarkdownReportGenerator,
+    _SourceRegistry,
+    _prioritized_findings_section,
 )
-from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -78,22 +81,17 @@ def test_markdown_prioritizes_each_res_finding(
     assert findings_section.count("### RES-") < len(
         [finding for finding in bundle.analysis.findings if finding.id.startswith("RES-")]
     )
+    assert "Containers sem `livenessProbe` configurada (2 ocorrências)" in findings_section
+    assert "variantes agrupadas" not in findings_section
+    assert str(base) not in findings_section
 
 
 def test_grouped_format_lists_per_workload_evidence() -> None:
-    from kubeoptix_core_ai.models.finding import (
-        Confidence,
-        EvidenceItem,
-        Finding,
-        Severity,
-    )
-
     template = dict(
         category="PROBE",
         severity=Severity.MEDIUM,
         confidence=Confidence.HIGH,
         namespace="ns",
-        analysis="O container `<valor>` não define livenessProbe.",
         impact="Impacto.",
         recommendation="Adicionar livenessProbe.",
     )
@@ -101,32 +99,41 @@ def test_grouped_format_lists_per_workload_evidence() -> None:
         Finding(
             id=f"RES-PROBE-{idx:03d}",
             workload=name,
-            container=name,
+            container="sidecar",
+            analysis="O container `sidecar` não define livenessProbe.",
             evidence=(
                 EvidenceItem(
                     description="livenessProbe ausente",
-                    container=name,
+                    container="sidecar",
+                    file_path=f"/app/data/assessment/apps/__no_app__/{name}.yaml",
+                ),
+                EvidenceItem(
+                    description="Secret token observado",
+                    value="do-not-include",
                 ),
             ),
+            sources=(DataSourceRef(
+                resource_kind="Deployment",
+                resource_name=name,
+                file_path=f"/app/data/assessment/apps/{name}/{name}.yaml",
+            ),),
             **template,
         )
         for idx, name in enumerate(("alpha", "beta"), start=1)
     )
 
-    rendered = format_grouped_finding(findings)
-    assert "RES-PROBE-001 … RES-PROBE-002" in rendered
-    assert "| `alpha` |" in rendered
-    assert "| `beta` |" in rendered
+    sources = _SourceRegistry()
+    rendered = _prioritized_findings_section(findings, sources, "pt-BR", ())
+    assert "2 ocorrências agrupadas:** RES-PROBE-001 … RES-PROBE-002" in rendered
+    assert "`Deployment/alpha` (container: `sidecar`), `Deployment/beta` (container: `sidecar`)" in rendered
+    assert "**Análise**\n\nContainers sem `livenessProbe` configurada" in rendered
+    assert "/app/data/assessment" not in rendered
+    assert "__no_app__" in sources.table()
+    assert "do-not-include" not in rendered
+    assert "[redigido]" in rendered
 
 
 def test_group_identical_ml_findings_renders_compact_table() -> None:
-    from kubeoptix_core_ai.models.finding import (
-        Confidence,
-        EvidenceItem,
-        Finding,
-        Severity,
-    )
-
     template = dict(
         category="MLSIM",
         severity=Severity.INFO,
@@ -164,10 +171,40 @@ def test_group_identical_ml_findings_renders_compact_table() -> None:
     assert len(groups) == 1
     assert len(groups[0]) == 3
 
-    rendered = format_grouped_finding(groups[0])
-    assert "| ID | Workload | Evidência |" in rendered
+    rendered = _prioritized_findings_section(findings, _SourceRegistry(), "pt-BR", ())
+    assert "| ID | Recursos afetados | Evidência |" in rendered
     assert "`ML-MLSIM-001`" in rendered
     assert "`ML-MLSIM-003`" in rendered
-    assert rendered.count("**Recomendação:**") == 1
-    assert "3 itens" in rendered
+    assert rendered.count("**Recomendação**") == 1
+    assert "3 ocorrências agrupadas" in rendered
     assert "Investigar diferenças de tráfego." in rendered
+
+
+def test_warning_cards_keep_reasons_and_severities_separate() -> None:
+    findings = tuple(
+        Finding(
+            id=f"RES-EVENT-{index:03d}",
+            category="EVENT",
+            rule_id="EVENT-WARNING",
+            severity=severity,
+            confidence=Confidence.HIGH,
+            namespace="ns",
+            workload="api",
+            analysis=f"1 Evento(s) Warning `{reason}` em `Pod/api-{index}` (contagem acumulada 1).",
+            evidence=(
+                EvidenceItem(description="Evento Warning agregado", value=f"reason={reason}, involved=Pod/api-{index}"),
+            ),
+        )
+        for index, (reason, severity) in enumerate(
+            (("BackOff", Severity.HIGH), ("BackOff", Severity.HIGH),
+             ("FailedMount", Severity.HIGH), ("BackOff", Severity.LOW)), 1,
+        )
+    )
+    rendered = _prioritized_findings_section(findings, _SourceRegistry(), "pt-BR", ())
+    cards = rendered.split("### RES-EVENT-")[1:]
+    assert len(cards) == 3
+    assert all("| Categoria | Severidade | Confiança | Estado da evidência | Ocorrências |" in card for card in cards)
+    assert "2 ocorrências agrupadas" in cards[0]
+    assert "`Pod/api-1`, `Pod/api-2`" in cards[0]
+    assert "FailedMount" not in cards[0]
+    assert "BackOff" not in cards[1]

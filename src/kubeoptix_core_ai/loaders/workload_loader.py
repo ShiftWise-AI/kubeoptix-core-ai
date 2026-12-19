@@ -213,6 +213,11 @@ class WorkloadLoader:
             raw_workloads, parse_errors, skipped_files
         )
         rs_index = build_replicaset_index(raw_workloads)
+        job_targets = {
+            workload.name: workload.parent_cronjob or workload.name
+            for workload in raw_workloads
+            if workload.kind == "Job"
+        }
 
         hpas, vpas, pdbs = self._load_operational_resources(
             paths, parse_errors, processed_files
@@ -220,12 +225,12 @@ class WorkloadLoader:
         hpa_by_target, vpa_by_target = correlate_autoscalers(hpas, vpas)
 
         placements, qos_by_workload = self._load_pods(
-            paths, rs_index, parse_errors, skipped_files, processed_files
+            paths, rs_index, job_targets, parse_errors, skipped_files, processed_files
         )
         placements_by_workload = correlate_pod_placements(placements)
 
         metrics_by_workload = self._load_pod_metrics(
-            paths, placements, parse_errors, processed_files
+            paths, placements, job_targets, parse_errors, processed_files
         )
         metric_series = self._load_metric_series(
             paths, parse_errors, processed_files
@@ -478,6 +483,7 @@ class WorkloadLoader:
         self,
         paths,
         rs_index,
+        job_targets: dict[str, str],
         parse_errors: list[str],
         skipped_files: list[str],
         processed_files: list[str],
@@ -491,7 +497,7 @@ class WorkloadLoader:
                 processed_files.append(str(pod_file))
 
                 workload_name = _resolve_pod_workload_from_placement(
-                    placement, rs_index
+                    placement, rs_index, job_targets
                 )
                 owner = _controller_owner(placement.owner_references)
                 owner_chain = (
@@ -570,6 +576,7 @@ class WorkloadLoader:
         self,
         paths,
         placements: list[PodPlacement],
+        job_targets: dict[str, str],
         parse_errors: list[str],
         processed_files: list[str],
     ) -> dict[str, list[PodMetricsSnapshot]]:
@@ -584,7 +591,7 @@ class WorkloadLoader:
                 parse_errors.append(msg)
                 logger.warning("Falha ao parsear PodMetrics %s: %s", metrics_file, msg)
 
-        return correlate_metrics_by_workload(metrics_by_pod, placements)
+        return correlate_metrics_by_workload(metrics_by_pod, placements, job_targets=job_targets)
 
     def _load_metric_series(
         self,
@@ -713,6 +720,7 @@ def _app_group_from_path(file_path: Path) -> str | None:
 def _resolve_pod_workload_from_placement(
     placement: PodPlacement,
     controller_index,
+    job_targets: dict[str, str],
 ) -> str | None:
     """Resolve o owner do Pod usando a cadeia completa de controllers."""
     for owner in placement.owner_references:
@@ -724,7 +732,7 @@ def _resolve_pod_workload_from_placement(
         if resolved:
             return resolved[0]
 
-    return workload_name_from_pod(placement.pod_name)
+    return workload_name_from_pod(placement.pod_name, job_targets=job_targets)
 
 
 def _controller_owner(
@@ -882,9 +890,8 @@ def _load_inventory_resources(
     pod_logs: list[PodLogSummary] = []
     if include_logs:
         for log_file in paths.pod_log_files:
-            app_group = log_file.parent.parent.name
             try:
-                pod_logs.append(parse_pod_log(log_file, app_group=app_group))
+                pod_logs.append(parse_pod_log(log_file))
                 processed_files.append(str(log_file))
             except Exception as exc:  # noqa: BLE001 — log parsing não deve abortar carga
                 msg = f"Falha ao parsear log {log_file}: {exc}"
@@ -1049,6 +1056,7 @@ def _build_secret_references(workloads: list[Workload]) -> tuple[SecretReference
                     name=reference.name,
                     usage=reference.usage,
                     workload=workload.name,
+                    key=reference.key,
                     source=DataSourceRef(
                         file_path=reference.source.file_path,
                         resource_kind=workload.kind,

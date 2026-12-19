@@ -17,7 +17,6 @@ from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.metrics import MetricSeries
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import Workload
-from kubeoptix_core_ai.normalize.ownership import workload_name_from_pod
 
 ForecastResource = Literal["cpu", "memory", "storage"]
 
@@ -642,15 +641,7 @@ def _add_event_risks(
         events = [
             event
             for event in ctx.events
-            if (
-                event.involved_name
-                in {workload.name, workload.hpa.name if workload.hpa else ""}
-                or (
-                    event.involved_kind == "Pod"
-                    and workload_name_from_pod(event.involved_name or "")
-                    == workload.name
-                )
-            )
+            if ctx.event_workload_name(event) == workload.name
         ]
         pending_count = sum(
             (event.count or 1)

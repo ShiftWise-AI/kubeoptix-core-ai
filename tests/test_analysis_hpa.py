@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from kubeoptix_core_ai.analysis.autoscaling import analyze_autoscaling
 from kubeoptix_core_ai.analysis.context import AnalysisContext
+from kubeoptix_core_ai.analysis.events import analyze_events
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.replicas import analyze_replicas
 from kubeoptix_core_ai.models.source import DataSourceRef
@@ -198,3 +201,48 @@ def test_hpa_metrics_failure_does_not_suggest_scaling_in_progress() -> None:
         for finding in builder.findings
         if "ScalingActive=False" in finding.analysis
     )
+
+
+@pytest.mark.parametrize(
+    ("reason", "resource", "failure"),
+    [
+        ("FailedGetResourceMetric", "cpu", "unable to fetch metrics from resource metrics API"),
+        ("FailedComputeMetricsReplicas", "memory", "no response from pods.metrics.k8s.io"),
+    ],
+)
+def test_hpa_event_distinguishes_metrics_api_from_missing_request(
+    reason: str, resource: str, failure: str,
+) -> None:
+    workload = _workload_with_hpa(HPASpec(
+        name="api-autoscaler", metrics=[f"{resource}:70%"], source=_HPA_SOURCE,
+    ))
+    assert all(getattr(container, f"{resource}_request") is not None
+               for container in workload.containers)
+    event = EventSpec(
+        name="api-event", namespace=workload.namespace, event_type="Warning",
+        reason=reason, message=f"failed to get {resource} utilization: {failure}",
+        involved_kind="HorizontalPodAutoscaler", involved_name="api-autoscaler",
+        source=_HPA_SOURCE,
+    )
+    prior_event = event.model_copy(update={
+        "name": "prior-event", "message": f"missing request for {resource}",
+    })
+    ctx = AnalysisContext(
+        bundle=NamespaceWorkloadBundle(
+            namespace=workload.namespace, workloads=(workload,),
+            events=(prior_event, event),
+        ),
+        nodes=(),
+    )
+    builder = FindingBuilder()
+
+    analyze_events(ctx, builder)
+
+    assert len(builder.findings) == 2
+    api_failure = next(f for f in builder.findings if failure in (f.evidence[1].value or ""))
+    assert api_failure.workload == workload.name
+    assert "API de métricas" in (api_failure.impact or "")
+    assert "Metrics Server" in (api_failure.recommendation or "")
+    assert "request" not in (api_failure.recommendation or "")
+    request_failure = next(f for f in builder.findings if f != api_failure)
+    assert "Definir" in (request_failure.recommendation or "")

@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
 from PIL import Image, ImageColor
 
+from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
+from kubeoptix_core_ai.models.finding import Severity
+from kubeoptix_core_ai.models.inventory import EventSpec
+from kubeoptix_core_ai.models.node import WorkNode
+from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
+from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
 from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.models import (
@@ -20,7 +28,8 @@ from kubeoptix_core_ai.visualization.models import (
     FlowchartDataset,
     PieSlice,
 )
-from kubeoptix_core_ai.visualization.png import PngRenderer, composition, numeric
+from kubeoptix_core_ai.visualization.datasets.numeric import build_namespace_requests_vs_allocatable
+from kubeoptix_core_ai.visualization.png import PngRenderer, composition, issue106, numeric
 from kubeoptix_core_ai.visualization.png.assets import safe_asset_filename
 
 
@@ -145,7 +154,7 @@ def test_render_flowchart_png(tmp_path: Path) -> None:
     assert rel == "comm.png"
     png = tmp_path / "comm.png"
     with Image.open(png) as image:
-        assert image.size == (1600, 900)
+        assert image.size == (1400, 788)
     paths = _elements(png, "path")
     assert sum(path.get("fill") == "none" for path in paths) == 2
     assert sum(path.attrib["d"].endswith("Z") for path in paths) == 2
@@ -190,10 +199,35 @@ def test_capacity_bars_are_normalized_and_display_actual_values(
     unavailable = {"pt-BR": "Indisponível", "en-US": "Unavailable", "es-ES": "No disponible", "it-IT": "Non disponibile"}
     assert f"1m / 0m ({unavailable[locale]})" in labels
     with Image.open(path) as image:
-        assert image.width == 1600 and image.height > 900
+        assert image.size == (1400, numeric.capacity_chart_height(3))
         assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)
-        assert image.getpixel((90, 647)) == ImageColor.getrgb(KUBEOPTIX_THEME["mem_fill"])
-        assert image.getpixel((101, 647)) == ImageColor.getrgb(KUBEOPTIX_THEME["track_bg"])
+        assert image.getpixel((55, 236)) == ImageColor.getrgb(KUBEOPTIX_THEME["mem_fill"])
+        assert image.getpixel((70, 236)) == ImageColor.getrgb(KUBEOPTIX_THEME["track_bg"])
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_capacity_chart_renders_zero_requests_compactly(tmp_path: Path, locale: str) -> None:
+    dataset = ChartDataset(
+        title="Capacity", question="Test", x_labels=("CPU", "Memory"), y_axis_label="", locale=locale,
+        series=(
+            ChartSeries(name="requests", points=(
+                ChartPoint(label="CPU", value=0, unit="m"),
+                ChartPoint(label="Memory", value=0, unit="Mi"),
+            )),
+            ChartSeries(name="allocatable", points=(
+                ChartPoint(label="CPU", value=7800, unit="m"),
+                ChartPoint(label="Memory", value=23571.95, unit="Mi"),
+            )),
+        ),
+    )
+    path = tmp_path / "capacity.png"
+    numeric.render_capacity_png(dataset, path)
+    texts = {item.text for item in _elements(path, "text")}
+    zero = "0.00%" if locale == "en-US" else "0,00%"
+    cpu, mem = ("7,800m", "23,572Mi") if locale == "en-US" else ("7.800m", "23.572Mi")
+    assert {f"0m / {cpu} ({zero})", f"0Mi / {mem} ({zero})"} <= texts
+    with Image.open(path) as image:
+        assert image.size == (1400, 320)
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
@@ -221,12 +255,110 @@ def test_qos_legend_keeps_all_classes_and_unknowns(
         expected = "Other: 1 (33.3%)" if locale == "en-US" else "Other: 1 (33,3%)"
         assert legend[3].text == expected
     with Image.open(path) as image:
-        assert image.size == (1600, 900)
-        assert image.getpixel((605, 524)) == (255, 255, 255)
+        assert image.size == (1400, composition.QOS_HEIGHT)
+        assert image.getpixel((300, 210)) == (255, 255, 255)
         theme = KUBEOPTIX_THEME
         right_color = ImageColor.getrgb(theme["burstable"] if slices else theme["track_bg"])
         left_color = ImageColor.getrgb(theme["text_muted"]) if len(slices) == 2 else right_color
-        assert image.getpixel((736, 524)) == right_color
-        assert image.getpixel((244, 524)) == left_color
+        assert image.getpixel((334, 210)) == right_color
+        assert image.getpixel((126, 210)) == left_color
         if len(slices) == 1:
-            assert image.getpixel((490, 278)) == image.getpixel((490, 770)) == right_color
+            assert image.getpixel((230, 106)) == image.getpixel((230, 314)) == right_color
+
+
+def _source(name: str) -> DataSourceRef:
+    return DataSourceRef(file_path=f"/tmp/{name}.yaml", resource_kind="Workload", resource_name=name)
+
+
+def _workload(name: str, kind: str = "Deployment") -> Workload:
+    return Workload(
+        namespace="ns", name=name, app_group=name, kind=kind, replicas_desired=1,
+        containers=(ContainerSpec(name="app", source=_source(name)),), source=_source(name),
+    )
+
+
+def _finding(category: str, severity: Severity = Severity.INFO, workload: str | None = None, evidence=()):
+    return SimpleNamespace(
+        id=f"ML-{category}", category=category, severity=severity, workload=workload,
+        evidence=tuple(SimpleNamespace(description=d, value=v) for d, v in evidence),
+    )
+
+
+def _bundle(*, findings=(), workloads=(), events=()):
+    context = SimpleNamespace(workloads=tuple(workloads), events=tuple(events))
+    return SimpleNamespace(analysis=SimpleNamespace(findings=tuple(findings)), context=context)
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_findings_pareto_keeps_top_nine_and_merges_tail(tmp_path: Path, locale: str) -> None:
+    findings = [_finding("CRIT", Severity.CRITICAL)] + [
+        _finding(f"CAT{index:02d}", Severity.LOW) for index in range(11)
+    ]
+    rows = issue106.pareto_rows(tuple(findings), locale)
+    others = {"pt-BR": "Outras (3)", "en-US": "Others (3)", "es-ES": "Otras (3)", "it-IT": "Altre (3)"}
+    assert len(rows) == 10 and rows[0][0] == "CRIT" and rows[-1][0] == others[locale]
+    assert sum(rows[-1][1].values()) == 3
+    path = tmp_path / "pareto.png"
+    issue106.render_findings_pareto_png(_bundle(findings=findings), path, locale=locale)
+    with Image.open(path) as image:
+        assert image.width == 1400 and image.height <= issue106.PARETO_MAX_HEIGHT
+
+
+def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) -> None:
+    long_name = "postgresql-statefulset-with-a-very-long-descriptive-name-primary"
+    events = [
+        EventSpec(
+            name=f"e{index}", namespace="ns", event_type="Warning", reason="FailedMount", count=2,
+            message="MountVolume.SetUp failed for volume data", involved_kind="Pod", involved_name=f"{long_name}-{index}", source=_source("event"),
+        )
+        for index in range(2)
+    ]
+    bundle = _bundle(workloads=[_workload(long_name, "StatefulSet")], events=events)
+    bundle.context.event_workload_name = lambda event: long_name
+    rows = issue106.event_chain_rows(bundle)
+    assert rows == [("FailedMount", "Falha de anexação ou montagem de volume", 4, [f"StatefulSet/{long_name}"])]
+    path = tmp_path / "events.png"
+    issue106.render_event_chain_png(bundle, path)
+    lines = [text.text or "" for text in _elements(path, "text") if text.get("font-family") == "DejaVu Sans Mono"]
+    assert "".join(lines).count(long_name) == 1 and "…" not in "".join(lines)
+    assert max(len(line) for line in lines) * 13 * 0.61 < (1400 - 64 - 88) / 3 - 28
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_ml_insights_lists_every_workload_and_flags_batch_exclusion(tmp_path: Path, locale: str) -> None:
+    workloads = [_workload(name) for name in ("api", "web", "worker", "lonely")] + [_workload("nightly", "CronJob")]
+    findings = [
+        _finding("MLCLUST", evidence=(("Composição dos grupos", "[api, web]; [worker]"),)),
+        _finding("MLFLEET", workload="api", evidence=(("Feature: cpu_request_m", "valor=900m, P10=100m, P50=110m, P90=500m"),)),
+    ]
+    path = tmp_path / "ml.png"
+    issue106.render_ml_insights_png(_bundle(findings=findings, workloads=workloads), path, locale=locale)
+    texts = [text.text or "" for text in _elements(path, "text")]
+    for name in ("api", "web", "worker", "lonely", "nightly"):
+        assert f"• {name}" in texts
+    subtitle = " ".join(span.text or "" for span in _elements(path, "tspan"))
+    assert "K-Means" in subtitle and ": 1." in subtitle and not any("…" in text for text in texts)
+    labels = [text for text in _elements(path, "text") if (text.text or "").startswith(("P10 ", "P50 ", "P90 "))]
+    xs = sorted(float(text.get("x", "0")) for text in labels)
+    assert len(xs) == 3 and all(b - a >= 96 for a, b in zip(xs, xs[1:]))
+    cards = [rect for rect in _elements(path, "rect") if rect.get("rx") == "16"]
+    assert len({rect.get("height") for rect in cards}) == 1
+    assert any(circle.get("fill") == "#EA580C" for circle in _elements(path, "circle"))
+
+
+def test_capacity_dataset_treats_best_effort_requests_as_zero() -> None:
+    node_source = DataSourceRef(file_path="/tmp/crc.yaml", resource_kind="Node", resource_name="crc")
+    node = WorkNode(
+        name="crc", source=node_source,
+        cpu_allocatable=parse_cpu_quantity("7800m", source=node_source, field_path="status.allocatable.cpu"),
+        memory_allocatable=parse_memory_quantity("24137677Ki", source=node_source, field_path="status.allocatable.memory"),
+    )
+    workloads = (_workload("cert-manager"), _workload("cert-manager-webhook"))
+    bundle = SimpleNamespace(
+        context=SimpleNamespace(workloads=workloads, nodes=(node,)),
+        diagnostic=SimpleNamespace(workloads=summarize_workloads(workloads)),
+    )
+    dataset = build_namespace_requests_vs_allocatable(bundle)
+    assert dataset is not None and dataset.x_labels == ("CPU", "Memória")
+    assert [point.value for point in dataset.series[0].points] == [0.0, 0.0]
+    assert dataset.series[1].points[0].value == 7800

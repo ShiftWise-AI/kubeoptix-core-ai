@@ -827,11 +827,6 @@ _PATTERN_TRANSLATIONS: dict[str, tuple[tuple[str, str], ...]] = {
             r"\1 workload del gruppo \2 senza chiamate Service rilevate tra loro.",
         ),
         (
-            r"(\d+) Evento\(s\) Warning (`[^`]+`) em (`[^`]+`) "
-            r"\(contagem acumulada (\d+)\)\.",
-            r"\1 Event Warning \2 in \3 (conteggio cumulativo \4).",
-        ),
-        (
             r"O namespace (`[^`]+`) concentra \*\*(\d+) workloads\*\* em "
             r"\*\*(\d+) grupo\(s\) de aplicação\*\*\.",
             r"Il namespace \1 concentra **\2 workload** in **\3 gruppi applicativi**.",

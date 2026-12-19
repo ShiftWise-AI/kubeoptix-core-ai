@@ -43,6 +43,8 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     namespace = ctx.namespace
 
     for workload in ctx.workloads:
+        if workload.kind == "Job" and _job_completed(workload):
+            continue
         desired = workload.replicas_desired
         current = workload.replicas_current
         ready = workload.replicas_ready
@@ -78,6 +80,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             if ready is not None and desired is not None and ready != desired:
                 builder.add(
                     category="REPLICA",
+                    rule_id="REPLICA-DAEMONSET-READY",
                     severity=Severity.HIGH,
                     confidence=Confidence.HIGH,
                     namespace=namespace,
@@ -133,6 +136,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         ):
             builder.add(
                 category="REPLICA",
+                rule_id="REPLICA-CURRENT-MISMATCH",
                 severity=Severity.HIGH if current < desired else Severity.MEDIUM,
                 confidence=Confidence.HIGH,
                 namespace=namespace,
@@ -159,7 +163,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 sources=(workload.source,),
             )
 
-        if replica_reference == 1 and (
+        if workload.kind != "Job" and replica_reference == 1 and (
             workload.hpa is None
             or hpa_current is not None
             or (
@@ -169,6 +173,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         ):
             builder.add(
                 category="REPLICA",
+                rule_id="REPLICA-SINGLE",
                 severity=Severity.HIGH if critical else Severity.MEDIUM,
                 confidence=Confidence.HIGH,
                 namespace=namespace,
@@ -217,6 +222,7 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         if ready is not None and ready != replica_reference:
             builder.add(
                 category="REPLICA",
+                rule_id="REPLICA-READY-MISMATCH",
                 severity=Severity.HIGH,
                 confidence=Confidence.HIGH,
                 namespace=namespace,
@@ -282,6 +288,16 @@ def analyze_replicas(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     _analyze_cross_workload_concentration(ctx, builder)
 
 
+def _job_completed(workload: Workload) -> bool:
+    if workload.job_completed:
+        return True
+    return (
+        not workload.replicas_current
+        and len(workload.placements) >= (workload.replicas_desired or 1)
+        and all(pod.phase == "Succeeded" for pod in workload.placements)
+    )
+
+
 def _replica_status_value(
     desired: int | None,
     current: int | None,
@@ -303,6 +319,8 @@ def _analyze_pod_runtime(
     critical: bool,
 ) -> None:
     for placement in workload.placements:
+        if workload.kind == "Job" and placement.phase == "Succeeded":
+            continue
         stuck = tuple(
             status
             for status in placement.container_statuses
@@ -316,6 +334,7 @@ def _analyze_pod_runtime(
             reason = status.current_reason or "waiting"
             builder.add(
                 category="REPLICA",
+                rule_id="REPLICA-CONTAINER-WAITING",
                 severity=Severity.HIGH if critical or (status.restart_count or 0) >= 3 else Severity.MEDIUM,
                 confidence=Confidence.HIGH,
                 namespace=namespace,
@@ -348,6 +367,7 @@ def _analyze_pod_runtime(
         if placement.ready is False and not stuck:
             builder.add(
                 category="REPLICA",
+                rule_id="REPLICA-POD-NOT-READY",
                 severity=Severity.HIGH if critical else Severity.MEDIUM,
                 confidence=Confidence.HIGH,
                 namespace=namespace,
@@ -386,6 +406,7 @@ def _add_missing_pdb_finding(
     severity = Severity.MEDIUM if critical else Severity.INFO
     builder.add(
         category="REPLICA",
+        rule_id="REPLICA-PDB-MISSING",
         severity=severity,
         confidence=Confidence.MEDIUM,
         namespace=namespace,
@@ -437,6 +458,7 @@ def _analyze_pdb(
         severity = Severity.HIGH if critical or replicas == 1 else Severity.MEDIUM
         builder.add(
             category="REPLICA",
+            rule_id="REPLICA-PDB-BLOCKED",
             severity=severity,
             confidence=Confidence.HIGH if pdb.disruptions_allowed == 0 else Confidence.MEDIUM,
             namespace=namespace,
@@ -521,8 +543,8 @@ def _pdb_blocks_all_evictions(
     replicas: int | None,
     ready: int | None,
 ) -> bool:
-    if pdb.disruptions_allowed == 0:
-        return True
+    if pdb.disruptions_allowed is not None:
+        return pdb.disruptions_allowed == 0
     available = ready if ready is not None else replicas
     if available is None:
         return False
@@ -581,7 +603,8 @@ def _analyze_cross_workload_concentration(
     constrained = [
         w
         for w in ctx.workloads
-        if w.node_selector and (w.replicas_desired or 0) >= 2 and len(w.placements) >= 2
+        if w.kind != "Job" and w.node_selector
+        and (w.replicas_desired or 0) >= 2 and len(w.placements) >= 2
     ]
     if len(constrained) < 2:
         return
@@ -598,6 +621,7 @@ def _analyze_cross_workload_concentration(
     workload_names = sorted(workload.name for workload in constrained)
     builder.add(
         category="REPLICA",
+        rule_id="REPLICA-NODE-CONCENTRATION",
         severity=Severity.MEDIUM,
         confidence=Confidence.HIGH,
         namespace=ctx.namespace,

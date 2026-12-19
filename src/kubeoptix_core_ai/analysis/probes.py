@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
@@ -9,13 +10,20 @@ from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.inventory import EventSpec
 from kubeoptix_core_ai.models.workload import ProbeSpec, Workload
-from kubeoptix_core_ai.normalize.ownership import workload_name_from_pod
 
 _PROBE_ATTRIBUTE_BY_TYPE = {
     "readinessProbe": "readiness_probe",
     "livenessProbe": "liveness_probe",
     "startupProbe": "startup_probe",
 }
+_PROBE_EVENT_TYPE = re.compile(
+    r"^\s*(readiness|liveness|startup)\s+probe\s+(?:failed|errored|warning)\b",
+    re.IGNORECASE,
+)
+
+
+def _probe_rule_id(probe_type: str, subtype: str) -> str:
+    return f"PROBE-{probe_type.removesuffix('Probe').upper()}-{subtype}"
 
 
 def analyze_probes(ctx: AnalysisContext, builder: FindingBuilder) -> None:
@@ -28,6 +36,7 @@ def analyze_probes(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 severity = Severity.HIGH if replicas is not None and replicas >= 2 else Severity.MEDIUM
                 builder.add(
                     category="PROBE",
+                    rule_id=_probe_rule_id("readinessProbe", "MISSING"),
                     severity=severity,
                     confidence=Confidence.HIGH,
                     namespace=namespace,
@@ -52,6 +61,7 @@ def analyze_probes(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             if container.liveness_probe is None:
                 builder.add(
                     category="PROBE",
+                    rule_id=_probe_rule_id("livenessProbe", "MISSING"),
                     severity=Severity.INFO,
                     confidence=Confidence.HIGH,
                     namespace=namespace,
@@ -80,6 +90,7 @@ def analyze_probes(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             if container.startup_probe is None:
                 builder.add(
                     category="PROBE",
+                    rule_id=_probe_rule_id("startupProbe", "MISSING"),
                     severity=Severity.INFO,
                     confidence=Confidence.HIGH,
                     namespace=namespace,
@@ -178,6 +189,7 @@ def _analyze_probe_configuration(
 
     builder.add(
         category="PROBE",
+        rule_id=_probe_rule_id(probe.probe_type, "CONFIGURATION"),
         severity=severity,
         confidence=Confidence.HIGH,
         namespace=namespace,
@@ -211,50 +223,25 @@ def _correlate_probe_events(
     workload: Workload,
 ) -> None:
     relevant: dict[str, list[EventSpec]] = defaultdict(list)
-    configured = {
-        "readinessProbe": any(c.readiness_probe for c in workload.containers),
-        "livenessProbe": any(c.liveness_probe for c in workload.containers),
-        "startupProbe": any(c.startup_probe for c in workload.containers),
-    }
 
     for event in ctx.events:
-        if event.event_type and event.event_type.lower() != "warning":
+        if (event.event_type or "").lower() != "warning":
             continue
-        if not _event_belongs_to_workload(event, workload):
+        if event.involved_kind != "Pod" or ctx.event_workload_name(event) != workload.name:
             continue
-        message = (event.message or "").lower()
-        reason = (event.reason or "").lower()
-        if "probe" not in message and reason not in {"unhealthy", "probewarning"}:
-            continue
-
-        types = {
-            probe_type
-            for probe_type in configured
-            if configured[probe_type]
-            and probe_type.removesuffix("probe").lower() in message
-        }
-        if not types:
-            types = {probe_type for probe_type, enabled in configured.items() if enabled}
-        for probe_type in types:
+        if match := _PROBE_EVENT_TYPE.match(event.message or ""):
+            probe_type = f"{match[1].lower()}Probe"
             relevant[probe_type].append(event)
 
     for probe_type, events in sorted(relevant.items()):
         sample = max(events, key=lambda item: item.count if item.count is not None else 1)
         count = sum(event.count if event.count is not None else 1 for event in events)
-        configured_container = next(
-            (
-                container
-                for container in workload.containers
-                if getattr(container, _PROBE_ATTRIBUTE_BY_TYPE[probe_type]) is not None
-            ),
-            None,
-        )
-        probe = (
-            getattr(configured_container, _PROBE_ATTRIBUTE_BY_TYPE[probe_type])
-            if configured_container is not None
-            else None
-        )
-        container = configured_container.name if configured_container is not None else None
+        configurations = [
+            (container.name, probe)
+            for container in workload.containers
+            if (probe := getattr(container, _PROBE_ATTRIBUTE_BY_TYPE[probe_type])) is not None
+        ]
+        container, probe = configurations[0] if len(configurations) == 1 else (None, None)
         evidence = [
             EvidenceItem(
                 description="Evento de falha de probe",
@@ -281,6 +268,7 @@ def _correlate_probe_events(
             sources.append(workload.source)
         builder.add(
             category="PROBE",
+            rule_id=_probe_rule_id(probe_type, "EVENT"),
             severity=Severity.HIGH if probe_type != "readinessProbe" else Severity.MEDIUM,
             confidence=Confidence.HIGH,
             namespace=ctx.namespace,
@@ -304,14 +292,3 @@ def _correlate_probe_events(
             ),
             sources=tuple(sources),
         )
-
-
-def _event_belongs_to_workload(event: EventSpec, workload: Workload) -> bool:
-    involved_name = event.involved_name or ""
-    if involved_name == workload.name:
-        return True
-    if event.involved_kind != "Pod":
-        return False
-    if any(placement.pod_name == involved_name for placement in workload.placements):
-        return True
-    return workload_name_from_pod(involved_name) == workload.name

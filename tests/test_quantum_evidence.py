@@ -181,6 +181,10 @@ def test_route_tls_failures_and_additional_observation(
     section = report.split("#### Routes and TLS observations", 1)[1].split("\n---", 1)[0]
     assert "certificate expired" in section
     assert "original probe failed" in section
+    assert section.count("certificate expired") == 1
+    assert section.count("| Route | Host | Termination | Status |") == 1
+    assert "| Route | Protocol | Cipher | Key exchange | Certificate signature |" in section
+    assert "| web | unknown | unknown | unknown | unknown | unknown | certificate expired | original probe failed |" in section
     assert "weak key" not in section.lower()
     if additional is None:
         assert "Additional unverified observations" not in section

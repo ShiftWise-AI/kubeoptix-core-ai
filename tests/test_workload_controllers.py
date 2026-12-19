@@ -128,6 +128,29 @@ def test_parse_statefulset() -> None:
     assert workload.containers[0].cpu_request is not None
 
 
+def test_loader_correlates_statefulset_pod_without_owner_reference(tmp_path: Path) -> None:
+    root = tmp_path / EXAMPLE_NAMESPACE / "resources"
+    name = "kubeoptix-core-ai"
+    (root / "statefulsets.apps").mkdir(parents=True)
+    (root / "statefulsets.apps" / f"{name}.yaml").write_text(
+        STATEFULSET_YAML.replace("redis-cluster", name), encoding="utf-8",
+    )
+    (root / "pods").mkdir()
+    (root / "pods" / f"{name}-0.yaml").write_text(
+        f"apiVersion: v1\nkind: Pod\nmetadata:\n  name: {name}-0\n"
+        f"  namespace: {EXAMPLE_NAMESPACE}\n",
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(AnalyzerConfig(workloads_base=tmp_path)).load_namespace(
+        EXAMPLE_NAMESPACE,
+    )
+
+    workload, = bundle.workloads
+    assert workload.name == name
+    assert [pod.pod_name for pod in workload.placements] == [f"{name}-0"]
+
+
 def test_parser_preserves_probe_thresholds_and_pod_ready_state(
     tmp_path: Path,
 ) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from kubeoptix_core_ai.analysis.namespace_partition import ProposedNamespace
 from kubeoptix_core_ai.analysis.workload_refs import (
@@ -10,11 +11,21 @@ from kubeoptix_core_ai.analysis.workload_refs import (
     extract_database_refs,
     extract_service_calls,
 )
-from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
+from kubeoptix_core_ai.models.inventory import (
+    PLATFORM_CA_CONFIGMAPS,
+    RouteSpec,
+    ServiceSpec,
+)
+from kubeoptix_core_ai.models.source import DataSourceRef, source_from_document
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
-from kubeoptix_core_ai.visualization.route_labels import tls_edge_label as _tls_edge_label
+from kubeoptix_core_ai.visualization.manifest_sources.manifests import (
+    architecture_ingress_paths,
+)
+from kubeoptix_core_ai.visualization.manifest_sources.yamlutil import (
+    load_diagram_documents,
+)
 from kubeoptix_core_ai.visualization.models import (
     DiagramEdge,
     DiagramNode,
@@ -22,6 +33,9 @@ from kubeoptix_core_ai.visualization.models import (
     FlowchartSubgraph,
 )
 from kubeoptix_core_ai.visualization.provenance import from_source, matched
+from kubeoptix_core_ai.visualization.route_labels import (
+    tls_edge_label as _tls_edge_label,
+)
 from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
 
 _SUBGRAPH_CURRENT = "ns_current"
@@ -35,45 +49,127 @@ _SCOPE_LABELS = {
 }
 
 
-def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> FlowchartDataset | None:
-    """Build the report's ingress and configuration diagram from observed references."""
+@dataclass(frozen=True)
+class _EntryPoint:
+    kind: str
+    name: str
+    source: DataSourceRef
+    backends: tuple[str, ...]
+    details: tuple[str, ...] = ()
+    secrets: tuple[str, ...] = ()
+
+
+def _entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
+    entries = []
+    for route in bundle.context.routes:
+        details = [route.host] if route.host else []
+        if route.tls_termination:
+            tls = f"TLS: {route.tls_termination}"
+            if route.tls_insecure_policy:
+                tls += f" / {route.tls_insecure_policy}"
+            details.append(tls)
+        entries.append(_EntryPoint(
+            "Route", route.name, route.source,
+            ((route.target_service,) if route.target_service else ()) + route.alternate_services,
+            tuple(details), (route.tls_secret,) if route.tls_secret else (),
+        ))
+    root = bundle.config.namespace_path(bundle.context.namespace)
+    for path in architecture_ingress_paths(root):
+        for doc in load_diagram_documents(path):
+            if doc.get("kind") != "Ingress":
+                continue
+            metadata = doc.get("metadata") or {}
+            spec = doc.get("spec") or {}
+            if metadata.get("namespace", bundle.context.namespace) != bundle.context.namespace:
+                continue
+            rules = spec.get("rules") or ()
+            backends = [spec.get("defaultBackend") or spec.get("backend") or {}]
+            backends.extend(
+                item.get("backend") or {}
+                for rule in rules for item in (rule.get("http") or {}).get("paths", ())
+            )
+            services = tuple(
+                name for backend in backends
+                if isinstance(name := (backend.get("service") or {}).get("name") or backend.get("serviceName"), str)
+            )
+            entries.append(_EntryPoint(
+                "Ingress", metadata.get("name") or path.stem, source_from_document(path, doc), services,
+                tuple(dict.fromkeys(rule["host"] for rule in rules if rule.get("host"))),
+                tuple(tls["secretName"] for tls in spec.get("tls") or () if tls.get("secretName")),
+            ))
+    return tuple(entries)
+
+
+def build_report_architecture_diagram(
+    bundle: AssessmentBundle,
+    locale: str,
+    *,
+    proposal: ProposedNamespace | None = None,
+    groups: tuple[ProposedNamespace, ...] = (),
+) -> FlowchartDataset | None:
+    """Build either view from the same inventory and evidenced relationships."""
     ctx = bundle.context
-    if not (ctx.workloads or ctx.services or ctx.routes):
-        return None
+    selected = set(proposal.workload_names) if proposal else None
+    workloads = tuple(wl for wl in ctx.workloads if selected is None or wl.name in selected)
+    destinations = {name: group.suggested_name for group in groups for name in group.workload_names}
     nodes: dict[str, DiagramNode] = {}
     edges: list[DiagramEdge] = []
-    available_configs = {
-        ("ConfigMap", item.name) for item in ctx.configmaps
-    } | {
-        ("Secret", item.name) for item in ctx.secrets
+    configs = {
+        (kind, item.name): item.source
+        for kind, items in (("ConfigMap", ctx.configmaps), ("Secret", ctx.secrets), ("PVC", ctx.pvcs))
+        for item in items
     }
-    for workload in ctx.workloads:
-        workload_id = f"workload:{workload.kind}:{workload.name}"
+
+    def add_reference(owner: str, kind: str, name: str, evidence: DataSourceRef) -> None:
+        if kind == "ConfigMap" and name in PLATFORM_CA_CONFIGMAPS:
+            return
+        if kind == "Secret" and ("-dockercfg-" in name or "-token-" in name):
+            return
+        config_id = f"{kind}:{name}"
+        source = configs.get((kind, name))
+        nodes.setdefault(config_id, DiagramNode(
+            id=config_id, node_type="config", label=f"{kind}/{name}", subgraph=_SUBGRAPH_CURRENT,
+            provenance=(from_source(source),) if source else (),
+            details=() if source else ("unmatched",),
+        ))
+        edges.append(DiagramEdge(
+            source_id=owner, target_id=config_id, edge_type="references",
+            evidence=(from_source(evidence),),
+        ))
+
+    def workload_id(workload: Workload) -> str:
+        return f"workload:{workload.kind}:{workload.name}"
+
+    for workload in workloads:
+        node_id = workload_id(workload)
         details = []
         if workload.replicas_ready is not None and workload.replicas_desired is not None:
             details.append(f"{translate_report('Réplicas prontas', locale)}: {workload.replicas_ready}/{workload.replicas_desired}")
         details.extend(dict.fromkeys(container.image for container in workload.containers if container.image))
-        nodes[workload_id] = DiagramNode(
-            id=workload_id, node_type="workload", label=f"{workload.kind}/{workload.name}",
-            subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),), details=tuple(details),
+        linked_sources = (
+            *(resource.source for resource in (workload.hpa, workload.vpa, workload.pdb) if resource is not None),
+            *(source for pod in workload.placements for source in pod.provenance if source.resource_kind == "Pod"),
         )
-        for kind, names in (("ConfigMap", workload.referenced_configmaps), ("Secret", workload.referenced_secrets)):
-            for name in dict.fromkeys(names):
-                config_id = f"{kind}:{name}"
-                nodes.setdefault(config_id, DiagramNode(
-                    id=config_id, node_type="config", label=f"{kind}/{name}",
-                    subgraph=_SUBGRAPH_CURRENT, provenance=(from_source(workload.source),),
-                    details=(
-                        ()
-                        if (kind, name) in available_configs
-                        else ("unmatched",)
-                    ),
-                ))
-                edges.append(DiagramEdge(
-                    source_id=workload_id, target_id=config_id, edge_type="references",
-                    evidence=(from_source(workload.source),),
-                ))
+        nodes[node_id] = DiagramNode(
+            id=node_id, node_type="workload", label=f"{workload.kind}/{workload.name}",
+            subgraph=_SUBGRAPH_CURRENT, details=tuple(details),
+            provenance=tuple(from_source(source) for source in (workload.source, *linked_sources)),
+        )
+        refs = {
+            ("ConfigMap", name) for name in workload.referenced_configmaps
+        } | {
+            ("Secret", name) for name in workload.referenced_secrets
+        } | {
+            ("PVC", volume.claim_name) for volume in workload.volumes if volume.claim_name
+        }
+        for kind, name in sorted(refs):
+            add_reference(node_id, kind, name, workload.source)
+
+    backends = {service.name: workloads_for_service(service, ctx.workloads) for service in ctx.services}
     for service in ctx.services:
+        targets = tuple(wl for wl in backends[service.name] if selected is None or wl.name in selected)
+        if proposal and not targets:
+            continue
         service_id = f"service:{service.name}"
         ports = tuple(
             f"{port.port}"
@@ -85,46 +181,75 @@ def build_report_architecture_diagram(bundle: AssessmentBundle, locale: str) -> 
             id=service_id, node_type="service", label=f"Service/{service.name}",
             provenance=(from_source(service.source),), details=ports,
         )
-        for workload in workloads_for_service(service, ctx.workloads):
+        for workload in targets:
             edges.append(DiagramEdge(
-                source_id=service_id, target_id=f"workload:{workload.kind}:{workload.name}", edge_type="selects",
+                source_id=service_id, target_id=workload_id(workload), edge_type="selects",
                 evidence=(matched("service.spec.selector ⊆ pod template labels", source=service.source),),
             ))
-    if ctx.routes:
-        nodes["client"] = DiagramNode(
-            id="client", node_type="external", label=translate_report("Cliente externo", locale),
+    for entry in _entry_points(bundle):
+        targets = tuple(
+            name for name in dict.fromkeys(entry.backends)
+            if not proposal or f"service:{name}" in nodes
         )
-    for route in ctx.routes:
-        route_id = f"route:{route.name}"
-        details = [route.host] if route.host else []
-        if route.tls_termination:
-            tls = f"TLS: {route.tls_termination}"
-            if route.tls_insecure_policy:
-                tls += f" / {route.tls_insecure_policy}"
-            details.append(tls)
+        if proposal and not targets:
+            continue
+        route_id = f"{entry.kind}:{entry.name}"
         nodes[route_id] = DiagramNode(
-            id=route_id, node_type="route", label=f"Route/{route.name}",
-            provenance=(from_source(route.source),), details=tuple(details),
+            id=route_id, node_type="route", label=f"{entry.kind}/{entry.name}",
+            provenance=(from_source(entry.source),), details=entry.details,
         )
-        edges.append(DiagramEdge(source_id="client", target_id=route_id, edge_type="ingress", evidence=(from_source(route.source),)))
-        if route.target_service:
-            service_id = f"service:{route.target_service}"
+        for name in targets:
+            service_id = f"service:{name}"
             nodes.setdefault(service_id, DiagramNode(
-                id=service_id, node_type="service", label=f"Service/{route.target_service}",
-                provenance=(from_source(route.source, field_path="spec.to.name"),),
+                id=service_id, node_type="service", label=f"Service/{name}",
+                details=("unmatched",),
             ))
             edges.append(DiagramEdge(
                 source_id=route_id, target_id=service_id, edge_type="routes_to",
-                evidence=(from_source(route.source, field_path="spec.to.name"),),
+                evidence=(from_source(entry.source, field_path="spec"),),
             ))
+        for name in dict.fromkeys(entry.secrets):
+            add_reference(route_id, "Secret", name, entry.source)
+
+    service_names = set(backends)
+    for workload in workloads:
+        for service_name, field, _ in extract_service_calls(workload, service_names):
+            service_id = f"service:{service_name}"
+            targets = [service_id] if service_id in nodes else []
+            if proposal:
+                remote = {
+                    destinations[wl.name] for wl in backends[service_name]
+                    if wl.name in destinations and destinations[wl.name] != proposal.suggested_name
+                }
+                for namespace in sorted(remote):
+                    external_id = f"external:{namespace}:{service_name}"
+                    nodes.setdefault(external_id, DiagramNode(
+                        id=external_id, node_type="external_service", label=f"Service/{service_name}",
+                        subgraph=namespace,
+                        details=(f"Namespace: {namespace}", translate_report("Chamada entre namespaces", locale)),
+                    ))
+                    targets.append(external_id)
+            for target in targets:
+                edges.append(DiagramEdge(
+                    source_id=workload_id(workload), target_id=target, edge_type="calls",
+                    communication_scope="cross_namespace" if target != service_id else "internal",
+                    evidence=(from_source(workload.source, field_path=field),),
+                ))
+
+    if not nodes:
+        return None
+    title = translate_report("Arquitetura do namespace", locale)
     namespace = f"Namespace: {ctx.namespace}"
-    worker_nodes = {pod.node_name for wl in ctx.workloads for pod in wl.placements if pod.node_name}
+    if proposal:
+        title = f"{translate_report('Arquitetura proposta', locale)} — {proposal.suggested_name}"
+        namespace = f"{translate_report('Namespace proposto', locale)}: {proposal.suggested_name}"
+    worker_nodes = {pod.node_name for wl in workloads for pod in wl.placements if pod.node_name}
     if len(worker_nodes) == 1:
         namespace += f"\n{translate_report('Nó observado', locale)}: {next(iter(worker_nodes))}"
     return FlowchartDataset(
-        title=translate_report("Arquitetura do namespace", locale),
+        title=title,
         question=translate_report("Fluxo de entrada, Service e dependências internas", locale),
-        direction="LR", nodes=tuple(nodes.values()), edges=tuple(edges),
+        direction="LR", locale=locale, nodes=tuple(nodes.values()), edges=tuple(edges),
         subgraphs=(FlowchartSubgraph(id=_SUBGRAPH_CURRENT, title=namespace),),
     )
 
@@ -498,20 +623,9 @@ def build_namespace_architecture_diagram(
 def build_proposed_namespace_architecture_diagram(
     bundle: AssessmentBundle,
     proposal: ProposedNamespace,
+    locale: str = "pt-BR",
+    *,
+    groups: tuple[ProposedNamespace, ...] = (),
 ) -> FlowchartDataset | None:
     """Arquitetura do recorte de workloads proposto como namespace distinto."""
-    selected = tuple(
-        wl for wl in bundle.context.workloads if wl.name in set(proposal.workload_names)
-    )
-    if not selected:
-        return None
-    return build_namespace_architecture_diagram(
-        bundle,
-        workloads=selected,
-        title=f"Arquitetura proposta — `{proposal.suggested_name}`",
-        current_subgraph_title=f"Namespace proposto ({proposal.suggested_name})",
-        include_isolated_workloads=True,
-        question=(
-            "Como ficaria a arquitetura deste recorte após a quebra do namespace?"
-        ),
-    )
+    return build_report_architecture_diagram(bundle, locale, proposal=proposal, groups=groups)

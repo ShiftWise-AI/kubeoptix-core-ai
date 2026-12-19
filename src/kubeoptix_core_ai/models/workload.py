@@ -200,6 +200,7 @@ class Workload(BaseModel):
     update_strategy: str | None = None
     schedule: str | None = None
     parent_cronjob: str | None = None
+    job_completed: bool = False
     placements: tuple[PodPlacement, ...] = ()
     metrics: tuple[PodMetricsSnapshot, ...] = ()
     volumes: tuple[VolumeSpec, ...] = ()

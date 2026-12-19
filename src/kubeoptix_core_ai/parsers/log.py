@@ -44,8 +44,11 @@ def _detect_runtime_signals(text: str) -> tuple[str, ...]:
 
 
 def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSummary:
-    group = app_group or file_path.parent.parent.name
-    pod_name = file_path.stem
+    pod_dir = file_path.parent
+    per_container = pod_dir.parent.name == "pod-logs"
+    group = app_group or (pod_dir.parent.parent.name if per_container else pod_dir.parent.name)
+    pod_name = pod_dir.name if per_container else file_path.stem
+    container_name = file_path.stem.removesuffix(".previous") if per_container else None
 
     try:
         text = file_path.read_text(encoding="utf-8", errors="replace")
@@ -53,6 +56,7 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
         return PodLogSummary(
             app_group=group,
             pod_name=pod_name,
+            container_name=container_name,
             file_path=str(file_path),
             line_count=0,
             levels={},
@@ -69,6 +73,7 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
         return PodLogSummary(
             app_group=group,
             pod_name=pod_name,
+            container_name=container_name,
             file_path=str(file_path),
             line_count=0,
             levels={},
@@ -87,6 +92,7 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
     return PodLogSummary(
         app_group=group,
         pod_name=pod_name,
+        container_name=container_name,
         file_path=str(file_path),
         line_count=len(lines),
         levels=levels,

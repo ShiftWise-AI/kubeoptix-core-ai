@@ -16,19 +16,23 @@ from kubeoptix_core_ai.visualization.chart_theme import (
 )
 from kubeoptix_core_ai.visualization.models import CompositionDataset
 from kubeoptix_core_ai.visualization.png._drawsvg import (
-    REPORT_HEIGHT,
+    EMPTY_HEIGHT,
+    OUTER_PADDING,
     report_canvas,
     save_drawing,
 )
+
+QOS_HEIGHT = 340
 
 
 def _empty_chart(output_path: Path, title: str, locale: str) -> None:
     from kubeoptix_core_ai.report.i18n import translate_report
 
-    drawing = report_canvas()
-    drawing.append(drawsvg.Text(title, x=50, y=65, font_size=36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    drawing = report_canvas(EMPTY_HEIGHT)
+    drawing.append(drawsvg.Text(title, x=OUTER_PADDING, y=46, font_size=28, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
     drawing.append(drawsvg.Text(
-        translate_report("Sem dados para exibir", locale), x=50, y=450, font_size=28, fill=CHART_MUTED_COLOR,
+        translate_report("Sem dados para exibir", locale), x=OUTER_PADDING, y=EMPTY_HEIGHT / 2 + 24,
+        font_size=22, fill=CHART_MUTED_COLOR,
     ))
     save_drawing(drawing, output_path)
 
@@ -81,17 +85,17 @@ def render_composition_png(dataset: CompositionDataset, output_path: Path) -> No
     ]
 
     drawing = report_canvas()
-    drawing.append(drawsvg.Text(dataset.title, x=50, y=65, font_size=36, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
-    cx, cy, radius = 650, 470, 250
-    _draw_ring(drawing, cx, cy, radius, 80, values, colors)
+    drawing.append(drawsvg.Text(dataset.title, x=OUTER_PADDING, y=46, font_size=28, fill=KUBEOPTIX_THEME["text_primary"], font_weight="bold"))
+    cx, cy, radius = 500, 420, 240
+    _draw_ring(drawing, cx, cy, radius, 76, values, colors)
     drawing.append(drawsvg.Text(
-        format_chart_value(total), x=cx, y=cy + 12, font_size=42,
+        format_chart_value(total), x=cx, y=cy + 12, font_size=36,
         fill=KUBEOPTIX_THEME["text_primary"], text_anchor="middle", font_weight="bold",
     ))
     for index, legend_label in enumerate(legend_labels):
-        y = 220 + index * 100
-        drawing.append(drawsvg.Circle(1120, y - 10, 15, fill=colors[index]))
-        drawing.append(drawsvg.Text(legend_label, x=1150, y=y, font_size=24, fill=KUBEOPTIX_THEME["text_primary"]))
+        y = 200 + index * 80
+        drawing.append(drawsvg.Circle(900, y - 7, 12, fill=colors[index]))
+        drawing.append(drawsvg.Text(legend_label, x=924, y=y, font_size=20, fill=KUBEOPTIX_THEME["text_primary"]))
     save_drawing(drawing, output_path)
 
 
@@ -117,27 +121,28 @@ def render_qos_png(dataset: CompositionDataset, output_path: Path) -> None:
     total = sum(values)
     theme = KUBEOPTIX_THEME
     locale = dataset.locale
-    cx, cy, radius = 490, 524, 246
-    legend_x, row_step = 932, 82
-    first_y = max(235, cy - row_step * (len(labels) // 2))
-    total_y = max(814, first_y + row_step * (len(labels) - 1) + 96)
-    drawing = report_canvas(max(REPORT_HEIGHT, total_y + 86))
+    cx, cy, radius, thickness = 230, 210, 104, 38
+    legend_x = 470
+    row_step = 44 if len(labels) <= 3 else max(28, 114 / (len(labels) - 1))
+    first_y = cy - row_step * (len(labels) - 1) / 2
+    total_y = first_y + row_step * (len(labels) - 1) + 40
+    drawing = report_canvas(max(QOS_HEIGHT, int(total_y + 32)))
     drawing.append(drawsvg.Text(
-        dataset.title, x=82, y=113, font_size=48, fill=theme["text_primary"], font_weight="bold",
+        dataset.title, x=48, y=40, font_size=26, fill=theme["text_primary"], font_weight="bold",
     ))
     drawing.append(drawsvg.Text(
         translate_report("Classificação dos workloads por classe QoS", locale),
-        x=82, y=159, font_size=30, fill=theme["text_secondary"],
+        x=48, y=68, font_size=15, fill=theme["text_secondary"],
     ))
-    _draw_ring(drawing, cx, cy, radius, 86, values, colors)
+    _draw_ring(drawing, cx, cy, radius, thickness, values, colors)
     total_text = format_locale_number(total, locale, decimals=0)
     workloads = translate_report("Workload" if total == 1 else "Workloads", locale)
     drawing.append(drawsvg.Text(
-        total_text, x=cx, y=cy + 15, font_size=112,
+        total_text, x=cx, y=cy + 10, font_size=44,
         fill=theme["text_primary"], text_anchor="middle", font_weight="bold",
     ))
     drawing.append(drawsvg.Text(
-        workloads, x=cx, y=cy + 70, font_size=36,
+        workloads, x=cx, y=cy + 36, font_size=15,
         fill=theme["text_primary"], text_anchor="middle", font_weight="bold",
     ))
     largest = max(values)
@@ -147,14 +152,14 @@ def render_qos_png(dataset: CompositionDataset, output_path: Path) -> None:
         ratio = value / total * 100 if total else 0.0
         pct = format_locale_percent(ratio, locale, decimals=0 if ratio.is_integer() else 1)
         dominant = value > 0 and value == largest
-        drawing.append(drawsvg.Circle(legend_x + 20, y, 20, fill=color))
+        drawing.append(drawsvg.Circle(legend_x + 10, y, 10, fill=color))
         drawing.append(drawsvg.Text(
-            f"{label}: {count} ({pct})", x=legend_x + 60, y=y + 12, font_size=36,
+            f"{label}: {count} ({pct})", x=legend_x + 32, y=y + 7, font_size=20,
             fill=theme["text_primary"] if dominant else theme["text_secondary"],
             font_weight="bold" if dominant else "normal",
         ))
     drawing.append(drawsvg.Text(
         translate_report("Total: {count} {workloads}", locale).format(count=total_text, workloads=workloads),
-        x=legend_x, y=total_y, font_size=26, fill=theme["text_secondary"],
+        x=legend_x, y=total_y, font_size=15, fill=theme["text_secondary"],
     ))
     save_drawing(drawing, output_path)

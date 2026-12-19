@@ -1,11 +1,11 @@
-"""Lane-based namespace architecture diagram for the assessment report."""
+"""Four-column architecture diagrams for the original and proposed namespaces."""
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
-from itertools import groupby, pairwise
-from math import ceil
 from pathlib import Path
+from statistics import median
 from textwrap import wrap
 
 import drawsvg
@@ -13,294 +13,199 @@ import drawsvg
 from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.models import DiagramNode, FlowchartDataset
-from kubeoptix_core_ai.visualization.png._drawsvg import (
-    REPORT_WIDTH,
-    report_canvas,
-    save_drawing,
-)
+from kubeoptix_core_ai.visualization.png._drawsvg import WHITE, ellipsize, save_drawing
 
-_COLUMNS = ((32, 174), (266, 283), (608, 253), (930, 278), (1268, 262))
+WIDTH = 1400
+_COLUMN_X = (48, 390, 732, 1074)
+_CARD_WIDTH = 278
+_CARD_GAP = 16
+_CARDS_TOP = 158
+_COLUMN = {"route": 0, "service": 1, "workload": 2, "config": 3, "external_service": 3}
 _STYLES = {
-    "route": ("route_fill", "route_border"),
-    "service": ("svc_fill", "svc_border"),
-    "workload": ("deploy_fill", "deploy_border"),
-    "config": ("config_fill", "config_border"),
+    "route": ("#F5F3FF", "#7C3AED", None),
+    "service": ("#F0FDFA", "#0D9488", None),
+    "workload": ("#EFF6FF", "#2563EB", None),
+    "config": ("#F8FAFC", "#64748B", None),
+    "unmatched": ("#FFF7ED", "#EA580C", "6,4"),
+    "external_service": ("#F0FDFA", "#0D9488", "6,4"),
 }
-_ICONS = {
-    "external": "M2 3H22V18H2Z M8 22H16 M12 18V22",
-    "route": "M2 6H5L17 18H22 M2 18H5L17 6H22 M19 3L22 6L19 9 M19 15L22 18L19 21",
-    "service": "M9 2H15V8H9Z M12 8V12 M4 16V12H20V16 M12 12V16 M1 16H7V22H1Z M9 16H15V22H9Z M17 16H23V22H17Z",
-    "workload": "M20 11A8 8 0 1 0 11 20 M16 9L20 13L23 9",
-    "config": "M4 3H17V21H4Z M7 8H14 M7 12H14 M7 16H12",
-    "secret": "M6 10V7A6 6 0 0 1 18 7V10 M4 10H20V22H4Z M12 14V18",
-}
-
-
-@dataclass(frozen=True)
-class _Lane:
-    client: DiagramNode | None = None
-    route: DiagramNode | None = None
-    service: DiagramNode | None = None
-    workload: DiagramNode | None = None
-    configs: tuple[DiagramNode, ...] = ()
-
-
-def _architecture_lanes(dataset: FlowchartDataset) -> tuple[_Lane, ...]:
-    nodes = {node.id: node for node in dataset.nodes}
-    outgoing: dict[str, list[str]] = {}
-    incoming: dict[str, list[str]] = {}
-    for edge in dataset.edges:
-        if edge.source_id not in nodes or edge.target_id not in nodes:
-            raise ValueError(f"Architecture edge references an unknown node: {edge}")
-        outgoing.setdefault(edge.source_id, []).append(edge.target_id)
-        incoming.setdefault(edge.target_id, []).append(edge.source_id)
-
-    lanes: list[_Lane] = []
-    seen_services: set[str] = set()
-    seen_workloads: set[str] = set()
-
-    def add_service(service: DiagramNode, client: DiagramNode | None, route: DiagramNode | None) -> None:
-        seen_services.add(service.id)
-        workloads = [nodes[target] for target in outgoing.get(service.id, ()) if nodes[target].node_type == "workload"]
-        if not workloads:
-            lanes.append(_Lane(client=client, route=route, service=service))
-        for workload in workloads:
-            seen_workloads.add(workload.id)
-            configs = tuple(nodes[target] for target in outgoing.get(workload.id, ()) if nodes[target].node_type == "config")
-            lanes.append(_Lane(client, route, service, workload, configs))
-
-    for route in (node for node in dataset.nodes if node.node_type == "route"):
-        clients = [nodes[source] for source in incoming.get(route.id, ()) if nodes[source].node_type == "external"]
-        client = clients[0] if clients else None
-        services = [nodes[target] for target in outgoing.get(route.id, ()) if nodes[target].node_type == "service"]
-        if not services:
-            lanes.append(_Lane(client=client, route=route))
-        for service in services:
-            add_service(service, client, route)
-    for service in (node for node in dataset.nodes if node.node_type == "service" and node.id not in seen_services):
-        add_service(service, None, None)
-    for workload in (node for node in dataset.nodes if node.node_type == "workload" and node.id not in seen_workloads):
-        configs = tuple(nodes[target] for target in outgoing.get(workload.id, ()) if nodes[target].node_type == "config")
-        lanes.append(_Lane(workload=workload, configs=configs))
-    return tuple(lanes)
+_LEGEND = (
+    ("route", "Routes / Ingress"),
+    ("service", "Services"),
+    ("workload", "Workloads"),
+    ("config", "ConfigMaps / Secrets / PVCs"),
+    ("unmatched", "Ausente na coleta"),
+    ("external_service", "Chamada entre namespaces"),
+)
 
 
 @dataclass(frozen=True)
 class _Card:
-    kind: str
+    column: int
     heading: str
-    x: int
-    width: int
     lines: tuple[str, ...]
-    unmatched: bool = False
+    style: str
+    top: int
+
+    @property
+    def x(self) -> int:
+        return _COLUMN_X[self.column]
 
     @property
     def height(self) -> int:
-        return 44 + 20 * len(self.lines)
+        return 42 + 17 * len(self.lines)
 
 
-@dataclass(frozen=True)
-class _PlacedCard:
-    card: _Card
-    y: float
+def _column_order(
+    nodes: dict[str, DiagramNode], links: tuple[tuple[str, str, str], ...],
+) -> list[list[str]]:
+    columns: list[list[str]] = [[] for _ in _COLUMN_X]
+    neighbors: dict[str, set[str]] = defaultdict(set)
+    for left, right, _ in links:
+        if abs(_COLUMN[nodes[left].node_type] - _COLUMN[nodes[right].node_type]) == 1:
+            neighbors[left].add(right)
+            neighbors[right].add(left)
+    for node in sorted(nodes.values(), key=lambda node: (not neighbors[node.id], node.label, node.id)):
+        columns[_COLUMN[node.node_type]].append(node.id)
+    # Alternate sweeps so shared backends and dependencies stay close to their peers.
+    for sweep in ((1, 2, 3), (2, 1, 0), (1, 2, 3)):
+        for column in sweep:
+            ranks = {
+                node_id: (index + 0.5) / len(ids)
+                for ids in columns for index, node_id in enumerate(ids)
+            }
+            columns[column].sort(key=lambda node_id: (
+                median(ranks[peer] for peer in neighbors[node_id]) if neighbors[node_id] else 2,
+                ranks[node_id],
+            ))
+    return columns
 
 
-def _card(
-    kind: str,
-    heading: str,
-    column: int,
-    entries: tuple[str, ...] = (),
-    *,
-    unmatched: bool = False,
-) -> _Card:
-    x, width = _COLUMNS[column]
-    # DejaVu Sans Mono glyphs are about 0.60 em wide.
-    characters = int((width - 32) / (16 * 0.61))
-    lines = tuple(line for entry in entries for line in wrap(entry, characters, break_on_hyphens=False))
-    return _Card(kind, heading, x, width, lines, unmatched)
-
-
-def _resource_card(node: DiagramNode, column: int) -> _Card:
-    kind, separator, name = node.label.partition("/")
-    unmatched = "unmatched" in node.details
-    details = tuple(detail for detail in node.details if detail != "unmatched")
-    return _card(
-        node.node_type,
-        kind,
-        column,
-        ((name,) if separator else ()) + details,
-        unmatched=unmatched,
-    )
-
-
-def _config_cards(nodes: tuple[DiagramNode, ...]) -> tuple[_Card, ...]:
-    groups: dict[tuple[str, bool], list[str]] = {}
-    for node in nodes:
-        kind, _, name = node.label.partition("/")
-        unmatched = "unmatched" in node.details
-        groups.setdefault((kind, unmatched), []).append(name)
-    return tuple(
-        _card("config", kind, 4, tuple(dict.fromkeys(names)), unmatched=unmatched)
-        for (kind, unmatched), names in groups.items()
-    )
-
-
-def _draw_card(drawing: drawsvg.Drawing, placed: _PlacedCard) -> None:
-    card, y = placed.card, placed.y
-    theme = KUBEOPTIX_THEME
-    if card.kind == "external":
-        cx = card.x + card.width / 2
-        drawing.append(drawsvg.Path(
-            d=_ICONS["external"], transform=f"translate({cx - 24} {y - 66}) scale(2)",
-            fill="none", stroke=theme["text_secondary"], stroke_width=1.5, stroke_linejoin="round",
-        ))
-        drawing.append(drawsvg.Text(
-            card.heading, x=cx, y=y + 12, font_size=19, fill=theme["text_primary"],
-            font_weight="bold", text_anchor="middle",
-        ))
-        return
-    top = y - card.height / 2
-    face, border = _STYLES[card.kind]
-    fill = "#FFF7ED" if card.unmatched else theme[face]
-    stroke = "#EA580C" if card.unmatched else theme[border]
+def _draw_card(drawing: drawsvg.Drawing, card: _Card) -> None:
+    fill, stroke, dash = _STYLES[card.style]
     drawing.append(drawsvg.Rectangle(
-        card.x, top, card.width, card.height, rx=12, fill=fill, stroke=stroke,
-        stroke_width=2, stroke_dasharray="6,4" if card.unmatched else None,
-    ))
-    icon = "secret" if card.kind == "config" and card.heading == "Secret" else card.kind
-    drawing.append(drawsvg.Path(
-        d=_ICONS[icon], transform=f"translate({card.x + 12} {top + 10}) scale(0.9)", fill="none",
-        stroke=theme[border], stroke_width=2, stroke_linecap="round", stroke_linejoin="round",
+        card.x, card.top, _CARD_WIDTH, card.height, rx=10,
+        fill=fill, stroke=stroke, stroke_width=2, stroke_dasharray=dash,
     ))
     drawing.append(drawsvg.Text(
-        f"{card.heading}:", x=card.x + 45, y=top + 28, font_size=19,
-        fill=theme["text_primary"], font_weight="bold",
+        f"{card.heading}:", 17, card.x + 14, card.top + 23,
+        fill=KUBEOPTIX_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
     ))
     for index, line in enumerate(card.lines):
         drawing.append(drawsvg.Text(
-            line, x=card.x + 16, y=top + 47 + index * 20, font_size=16,
-            fill=theme["text_primary"] if index == 0 else theme["text_secondary"], font_family="DejaVu Sans Mono",
+            line, 13, card.x + 14, card.top + 44 + 17 * index,
+            fill=KUBEOPTIX_THEME["text_secondary"], font_family="DejaVu Sans Mono",
         ))
 
 
-def _connect(drawing: drawsvg.Drawing, source: _PlacedCard, targets: list[_PlacedCard]) -> None:
-    x1, x2 = source.card.x + source.card.width, targets[0].card.x
-    mid = (x1 + x2) / 2
-    dashed = targets[0].card.kind == "config"
-    color = KUBEOPTIX_THEME["text_muted"]
-    style = {"stroke": color, "stroke_width": 2, "stroke_dasharray": "6 5" if dashed else None}
-    ys = [source.y, *(target.y for target in targets)]
-    drawing.append(drawsvg.Line(x1, source.y, mid, source.y, **style))
-    if min(ys) != max(ys):
-        drawing.append(drawsvg.Line(mid, min(ys), mid, max(ys), **style))
-    for target in targets:
-        drawing.append(drawsvg.Line(mid, target.y, x2 - (0 if dashed else 8), target.y, **style))
-        if not dashed:
-            drawing.append(drawsvg.Lines(x2 - 9, target.y - 6, x2, target.y, x2 - 9, target.y + 6, close=True, fill=color))
+def _draw_links(
+    drawing: drawsvg.Drawing, cards: dict[str, _Card], links: tuple[tuple[str, str, str], ...],
+) -> None:
+    corridors: dict[int, list[int]] = defaultdict(list)
+    ports: dict[tuple[str, bool], list[int]] = defaultdict(list)
+    ordered = []
+    for index, (source, target, relation) in enumerate(links):
+        forward = cards[source].column < cards[target].column
+        left, right = (source, target) if forward else (target, source)
+        corridors[cards[left].column].append(index)
+        ports[left, True].append(index)
+        ports[right, False].append(index)
+        ordered.append((left, right, forward, relation))
+
+    offsets = {
+        index: 12 + 40 * (rank + 1) / (len(indices) + 1)
+        for indices in corridors.values() for rank, index in enumerate(indices)
+    }
+    port_y = {
+        (node, side, index): cards[node].top + cards[node].height * (rank + 1) / (len(indices) + 1)
+        for (node, side), indices in ports.items() for rank, index in enumerate(indices)
+    }
+    for index, (left, right, forward, relation) in enumerate(ordered):
+        lc, rc = cards[left], cards[right]
+        x1, x2 = lc.x + _CARD_WIDTH, rc.x
+        y1, y2 = port_y[left, True, index], port_y[right, False, index]
+        bend = x1 + offsets[index]
+        color = _STYLES["external_service"][1] if rc.style == "external_service" else "#64748B"
+        drawing.append(drawsvg.Lines(
+            x1, y1, bend, y1, bend, y2, x2, y2, fill="none", stroke=color, stroke_width=1.6,
+            stroke_dasharray="5,4" if relation in {"references", "calls"} else None,
+        ))
+        x, y, tip = (x2, y2, x2 - 7) if forward else (x1, y1, x1 + 7)
+        drawing.append(drawsvg.Lines(tip, y - 4, x, y, tip, y + 4, close=True, fill=color))
 
 
 def render_architecture_png(dataset: FlowchartDataset, output_path: Path, locale: str) -> None:
-    lanes = _architecture_lanes(dataset)
-    if not lanes:
+    nodes = {node.id: node for node in dataset.nodes if node.node_type in _COLUMN}
+    if not nodes:
         raise ValueError("Architecture diagram contains no displayable resources")
-    rows = [(lane.client, lane.route, lane.service, lane.workload) for lane in lanes]
-    columns = [
-        [_resource_card(node, column) if node else None for node in nodes]
-        for column, nodes in enumerate(zip(*rows, strict=True))
-    ]
-    configs = [_config_cards(lane.configs) for lane in lanes]
-    config_heights = [sum(card.height for card in cards) + 10 * max(0, len(cards) - 1) for cards in configs]
-    heights = [
-        max(config_height, *(card.height if card else 0 for card in row))
-        for config_height, row in zip(config_heights, zip(*columns, strict=True), strict=True)
-    ]
+    relations = tuple(dict.fromkeys(
+        (edge.source_id, edge.target_id, edge.edge_type)
+        for edge in dataset.edges
+        if edge.source_id in nodes and edge.target_id in nodes
+        and _COLUMN[nodes[edge.source_id].node_type] != _COLUMN[nodes[edge.target_id].node_type]
+    ))
+    span = {
+        relation: abs(_COLUMN[nodes[relation[0]].node_type] - _COLUMN[nodes[relation[1]].node_type])
+        for relation in relations
+    }
+    links = tuple(relation for relation in relations if span[relation] == 1)
+    # Lines may only use corridors between adjacent columns; longer relations
+    # (e.g. Route -> TLS Secret) are annotated on both cards instead.
+    annotations: dict[str, list[str]] = defaultdict(list)
+    for source, target, _ in (relation for relation in relations if span[relation] > 1):
+        annotations[source].append(f"→ {nodes[target].label}")
+        annotations[target].append(f"← {nodes[source].label}")
+    cards: dict[str, _Card] = {}
+    bottom = _CARDS_TOP
+    for column, ids in enumerate(_column_order(nodes, links)):
+        top = _CARDS_TOP
+        for node_id in ids:
+            node = nodes[node_id]
+            heading, _, name = node.label.partition("/")
+            unmatched = "unmatched" in node.details
+            entries = (name, *(detail for detail in node.details if detail != "unmatched"))
+            if unmatched:
+                entries += (translate_report("Ausente na coleta", locale),)
+            entries += tuple(annotations[node_id])
+            lines = tuple(line for entry in entries for line in wrap(entry, 31, break_on_hyphens=False))
+            card = _Card(column, heading, lines, "unmatched" if unmatched else node.node_type, top)
+            cards[node_id] = card
+            top += card.height + _CARD_GAP
+        bottom = max(bottom, top - _CARD_GAP)
 
-    namespace = dataset.subgraphs[0].title if dataset.subgraphs else "Namespace"
-    badge = [line for text in namespace.splitlines() for line in wrap(text, width=40)]
-    badge_height = 18 + 24 * len(badge)
-    cluster_x, cluster_width, cluster_top = 901, 657, 186
-    cluster_center = cluster_x + cluster_width / 2
-    top = cluster_top + badge_height / 2 + 20
-    gap = max(16, (795 - top - sum(heights)) / len(lanes))
-    centers = []
-    y = top + gap / 2
-    for height in heights:
-        centers.append(y + height / 2)
-        y += height + gap
-    cluster_bottom = y - gap / 2 + 18
-    canvas_height = max(420, ceil(cluster_bottom + 87))
-    drawing = report_canvas(canvas_height)
+    cluster_bottom = bottom + 24
+    height = cluster_bottom + 62
+    drawing = drawsvg.Drawing(WIDTH, height, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, WIDTH, height, fill=WHITE))
     theme = KUBEOPTIX_THEME
-    center_x = REPORT_WIDTH / 2
     drawing.append(drawsvg.Text(
-        dataset.title, x=center_x, y=76, font_size=36, fill=theme["text_primary"],
-        text_anchor="middle", font_weight="bold",
+        ellipsize(dataset.title, 86), 30, 32, 43,
+        fill=theme["text_primary"], font_family="DejaVu Sans", font_weight="bold",
     ))
     drawing.append(drawsvg.Text(
-        dataset.question, x=center_x, y=111, font_size=22, fill=theme["text_secondary"], text_anchor="middle",
+        dataset.question, 16, 32, 71, fill=theme["text_secondary"], font_family="DejaVu Sans",
     ))
     drawing.append(drawsvg.Rectangle(
-        cluster_x, cluster_top, cluster_width, cluster_bottom - cluster_top, rx=22,
-        fill=theme["cluster_bg"], stroke=theme["config_border"], stroke_dasharray="7 6", stroke_width=1.5,
+        32, 92, WIDTH - 64, cluster_bottom - 92, rx=16,
+        fill="#F8FAFC", stroke="#CBD5E1", stroke_dasharray="7,6", stroke_width=1.5,
     ))
-    badge_top = cluster_top - badge_height / 2
-    drawing.append(drawsvg.Rectangle(
-        cluster_center - 270, badge_top, 540, badge_height, rx=12,
-        fill=theme["cluster_bg"], stroke=theme["cluster_border"], stroke_width=2,
-    ))
-    for index, line in enumerate(badge):
+    namespace = dataset.subgraphs[0].title if dataset.subgraphs else "Namespace"
+    for index, line in enumerate(namespace.splitlines()):
         drawing.append(drawsvg.Text(
-            line, x=cluster_center, y=badge_top + 26 + index * 24, font_size=22 if index == 0 else 18,
-            fill=theme["text_primary"], font_weight="bold" if index == 0 else "normal", text_anchor="middle",
+            line, 15, 48, 117 + index * 20,
+            fill=theme["text_primary"], font_family="DejaVu Sans", font_weight="bold",
         ))
-
-    placed_columns: list[list[_PlacedCard | None]] = []
-    for column, cards in enumerate(columns):
-        placed = []
-        # A shared upstream resource gets one card across consecutive traffic lanes.
-        for _, group in groupby(range(len(lanes)), key=lambda index: rows[index][column]):
-            indices = list(group)
-            card = cards[indices[0]]
-            item = _PlacedCard(card, (centers[indices[0]] + centers[indices[-1]]) / 2) if card else None
-            placed.extend(item for _ in indices)
-        placed_columns.append(placed)
-    links: dict[_PlacedCard, list[_PlacedCard]] = {}
-    config_placements = []
-    for row, cards, config_height, center in zip(
-        zip(*placed_columns, strict=True), configs, config_heights, centers, strict=True,
-    ):
-        for source, target in pairwise(row):
-            if source and target:
-                targets = links.setdefault(source, [])
-                if target not in targets:
-                    targets.append(target)
-        y = center - config_height / 2
-        workload = row[-1]
-        for card in cards:
-            item = _PlacedCard(card, y + card.height / 2)
-            config_placements.append(item)
-            if workload:
-                links.setdefault(workload, []).append(item)
-            y += card.height + 10
-    for source, targets in links.items():
-        _connect(drawing, source, targets)
-    for column in placed_columns:
-        for item in dict.fromkeys(column):
-            if item:
-                _draw_card(drawing, item)
-    for item in config_placements:
-        _draw_card(drawing, item)
-
-    legend = (
-        ("Routes", "route_fill", "route_border"),
-        ("Services", "svc_fill", "svc_border"),
-        ("Workloads", "deploy_fill", "deploy_border"),
-        ("ConfigMaps e Secrets", "config_fill", "config_border"),
-    )
-    for index, (label, face, border) in enumerate(legend):
-        x, y = 380 + index * 205, canvas_height - 49
-        drawing.append(drawsvg.Rectangle(x, y, 20, 20, rx=4, fill=theme[face], stroke=theme[border], stroke_width=2))
+    _draw_links(drawing, cards, links)
+    for card in cards.values():
+        _draw_card(drawing, card)
+    for index, (style, label) in enumerate(_LEGEND):
+        x, y = 48 + index * 219, cluster_bottom + 22
+        fill, stroke, dash = _STYLES[style]
+        drawing.append(drawsvg.Rectangle(
+            x, y, 16, 16, rx=4, fill=fill, stroke=stroke, stroke_width=1.5, stroke_dasharray=dash,
+        ))
         drawing.append(drawsvg.Text(
-            translate_report(label, locale), x=x + 29, y=y + 17, font_size=17, fill=theme["text_primary"],
+            translate_report(label, locale), 13, x + 23, y + 13,
+            fill=theme["text_primary"], font_family="DejaVu Sans",
         ))
     save_drawing(drawing, output_path)

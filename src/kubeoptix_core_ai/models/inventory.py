@@ -125,9 +125,11 @@ class RouteSpec(BaseModel):
     namespace: str
     host: str | None = None
     target_service: str | None = None
+    alternate_services: tuple[str, ...] = ()
     target_port: int | str | None = None
     tls_termination: str | None = None
     tls_insecure_policy: str | None = None
+    tls_secret: str | None = None
     wildcard_policy: str | None = None
     router_name: str | None = None
     router_canonical_hostname: str | None = None
@@ -185,6 +187,7 @@ class SecretReference(BaseModel):
     usage: str
     workload: str
     source: DataSourceRef
+    key: str | None = None
 
 
 class PodLogSummary(BaseModel):
@@ -192,6 +195,7 @@ class PodLogSummary(BaseModel):
 
     app_group: str
     pod_name: str
+    container_name: str | None = None
     file_path: str
     line_count: int
     levels: dict[str, int] = Field(default_factory=dict)

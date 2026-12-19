@@ -422,6 +422,11 @@ def _collect_named_dirs(
     return tuple(selected)
 
 
+def architecture_ingress_paths(namespace_root: Path) -> tuple[Path, ...]:
+    directories = ("ingresses", "ingresses.networking.k8s.io")
+    return _dedupe_by_kind_and_name(_collect_named_dirs(namespace_root, directories, directories))
+
+
 def select_architecture_manifests(namespace_root: Path) -> tuple[Path, ...]:
     """
     Seleciona YAMLs do inventário para o diagrama de arquitetura do namespace.

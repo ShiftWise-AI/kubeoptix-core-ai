@@ -134,6 +134,22 @@ def _update_strategy(kind: str, spec: dict) -> str | None:
     return None
 
 
+def _job_status_completed(
+    spec: dict, status: dict, succeeded: int | None, active: int | None,
+) -> bool:
+    if status.get("completionTime") or any(
+        isinstance(condition, dict)
+        and condition.get("type") == "Complete"
+        and str(condition.get("status")).lower() == "true"
+        for condition in status.get("conditions") or ()
+    ):
+        return True
+    # A Job without spec.completions can finish after its first successful Pod.
+    configured_completions = spec.get("completions")
+    completions = int(configured_completions) if configured_completions is not None else 1
+    return succeeded is not None and succeeded > 0 and succeeded >= completions and not active
+
+
 def _match_labels(kind: str, spec: dict) -> dict[str, str]:
     if kind == "CronJob":
         selector = (spec.get("jobTemplate") or {}).get("spec", {}).get("selector", {})
@@ -331,6 +347,9 @@ def parse_workload_controller(
         update_strategy=_update_strategy(kind, spec),
         schedule=schedule,
         parent_cronjob=parent_cronjob,
+        job_completed=kind == "Job" and _job_status_completed(
+            spec, status, replicas_available, replicas_current,
+        ),
         owner_references=parse_owner_references(metadata),
         provenance=(source,),
         source=source,

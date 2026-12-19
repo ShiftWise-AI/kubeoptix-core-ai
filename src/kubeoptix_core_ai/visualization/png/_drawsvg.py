@@ -10,8 +10,10 @@ import drawsvg
 import resvg_py
 from PIL import Image
 
-REPORT_WIDTH = 1600
-REPORT_HEIGHT = 900
+# Every report PNG shares the same logical width and 1:1 export scale.
+REPORT_WIDTH = 1400
+REPORT_HEIGHT = 788
+EMPTY_HEIGHT = 260
 WHITE = "#FFFFFF"
 OUTER_PADDING = 32
 

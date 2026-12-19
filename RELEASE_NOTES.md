@@ -54,6 +54,12 @@
 
 ### Fixed
 
+- Finalized editorial rendering for Markdown reports across all supported
+  locales: finding cards now use consistent compact tables, group findings only
+  by matching rule, severity, and subtype, and keep source paths in the
+  appendix. Executive counts, resource profiles, dependency and Secret tables,
+  per-container Pod logs, TLS diagnostics, and collection limitations now use
+  accurate, deduplicated, localized summaries.
 - Corrected editorial PNG geometry and dynamic layouts, including ellipsized
   and wrapped labels, explicit SVG text positioning, real assessment data,
   conditional BestEffort sizing, warning-event causal chains, compact ML

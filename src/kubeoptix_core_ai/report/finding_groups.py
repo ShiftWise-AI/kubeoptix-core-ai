@@ -1,293 +1,120 @@
-"""Agrupamento de findings RES-* e ML-* equivalentes para leitura humana."""
+"""Agrupamento conservador de findings equivalentes no relatório."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
 
-from kubeoptix_core_ai.analysis.report import evidence_status_label, format_finding
 from kubeoptix_core_ai.models.finding import Finding, Severity
 
-_NUMERIC_RE = re.compile(r"\d+(?:\.\d+)?")
-_QUOTED_RE = re.compile(r"`[^`]+`")
-_GROUPABLE_ID_PREFIXES = ("RES-", "ML-")
+_NUMBER_RE = re.compile(r"`[^`]+`|(?<![\w-])\d+(?:[.,]\d+)?(?![\w-])")
+_QUOTED_RE = re.compile(r"`([^`]+)`")
+_REASON_RE = re.compile(r"(?:^|, )reason=([\w-]+)(?:,|$)")
+_INVOLVED_RE = re.compile(r"(?:^|, )involved=([\w.-]+/[\w.-]+)(?:,|$)")
+_MISSING_PROBE_RE = re.compile(r"O container `[^`]+` não define (readinessProbe|livenessProbe|startupProbe)\.")
+_EVIDENCE_SOURCE_KINDS = {"Event", "PodLog", "PodMetrics", "MetricSeries"}
 
 
-def _is_groupable(finding: Finding) -> bool:
-    return finding.id.startswith(_GROUPABLE_ID_PREFIXES)
-
-
-def _normalize_analysis(text: str) -> str:
-    """Remove valores e nomes específicos para comparar o padrão do achado."""
-    normalized = _QUOTED_RE.sub("`<valor>`", text)
-    normalized = _NUMERIC_RE.sub("<n>", normalized)
-    return normalized
-
-
-def res_finding_group_key(finding: Finding) -> tuple[object, ...]:
-    """Chave de equivalência por regra/template, severidade e status da evidência."""
-    rule_template = finding.rule_id or _normalize_analysis(finding.analysis)
-    return (
-        finding.category,
-        finding.severity,
-        finding.confidence,
-        finding.evidence_status,
-        rule_template,
-    )
-
-
-def group_identical_res_findings(
-    findings: Sequence[Finding],
-) -> list[tuple[Finding, ...]]:
-    """Agrupa findings RES-* e ML-* equivalentes, preservando a ordem da primeira ocorrência."""
-    key_to_members: dict[tuple[object, ...], list[Finding]] = {}
-    for finding in findings:
-        if not _is_groupable(finding):
-            continue
-        key = res_finding_group_key(finding)
-        key_to_members.setdefault(key, []).append(finding)
-
-    emitted: set[tuple[object, ...]] = set()
-    groups: list[tuple[Finding, ...]] = []
-    for finding in findings:
-        if not _is_groupable(finding):
-            groups.append((finding,))
-            continue
-        key = res_finding_group_key(finding)
-        if key in emitted:
-            continue
-        emitted.add(key)
-        members = sorted(key_to_members[key], key=lambda item: item.id)
-        groups.append(tuple(members))
-    return groups
-
-
-def _workloads_display(findings: Sequence[Finding]) -> str:
-    names = sorted({f.workload for f in findings if f.workload})
-    if not names:
-        return "—"
-    if len(names) <= 10:
-        return ", ".join(f"`{name}`" for name in names)
-    shown = ", ".join(f"`{name}`" for name in names[:10])
-    return f"{shown} e mais {len(names) - 10}"
-
-
-def _affected_resources_display(findings: Sequence[Finding]) -> str:
-    resources: set[str] = set()
-    for finding in findings:
-        if finding.workload:
-            resources.add(f"`{finding.workload}`")
-        if finding.container:
-            resources.add(f"`{finding.container}`")
-        for evidence in finding.evidence:
-            resource_kind = getattr(evidence, "resource_kind", None)
-            resource_name = getattr(evidence, "resource_name", None)
-            if resource_kind and resource_name:
-                resources.add(f"`{resource_kind}/{resource_name}`")
-    return ", ".join(sorted(resources)) if resources else "—"
-
-
-def _group_id_label(findings: Sequence[Finding]) -> str:
-    if len(findings) == 1:
-        return findings[0].id
-    return f"{findings[0].id} … {findings[-1].id}"
-
-
-def _group_unit(findings: Sequence[Finding]) -> str:
-    if findings and findings[0].id.startswith("ML-"):
-        return "itens"
-    return "workloads"
-
-
-def _group_title(findings: Sequence[Finding]) -> str:
-    primary = findings[0]
-    if len(findings) == 1:
-        return f"### {primary.id}"
-    label = _group_id_label(findings)
-    unit = "itens" if primary.id.startswith("ML-") else "ocorrências"
-    return f"### {primary.id}\n\n> **{len(findings)} {unit} agrupados:** {label}"
-
-
-def _format_evidence_cell(finding: Finding) -> str:
-    if not finding.evidence:
-        return "—"
-    parts: list[str] = []
+def _evidence_match(finding: Finding, pattern: re.Pattern[str]) -> str | None:
     for item in finding.evidence:
-        fragment = item.description
-        if item.value:
-            fragment += f": `{item.value}`"
-        if item.container:
-            fragment += f" (container `{item.container}`)"
-        parts.append(fragment)
-    return "; ".join(parts).replace("|", "\\|")
+        if item.value and (match := pattern.search(item.value)):
+            return match[1]
+    return None
 
 
-def _format_grouped_evidence(findings: Sequence[Finding]) -> str:
-    if len(findings) == 1:
-        finding = findings[0]
-        if not finding.evidence:
-            return "- Nenhuma evidência estruturada registrada."
-        lines: list[str] = []
-        for ev in finding.evidence:
-            parts = [f"- {ev.description}"]
-            if ev.value:
-                parts.append(f": `{ev.value}`")
-            if ev.field_path:
-                parts.append(f" ({ev.field_path})")
-            if ev.file_path:
-                parts.append(f" ← {ev.file_path}")
-            lines.append("".join(parts))
-        return "\n".join(lines)
+def _reason(finding: Finding) -> str | None:
+    return _evidence_match(finding, _REASON_RE)
 
-    rows = [
-        (
-            f"`{finding.workload or '—'}`",
-            f"`{finding.container}`" if finding.container else "—",
-            _format_evidence_cell(finding),
-        )
-        for finding in findings
-    ]
-    header = "| Workload | Container | Evidência |\n| :--- | :--- | :--- |"
-    body = "\n".join(
-        f"| {workload} | {container} | {evidence} |"
-        for workload, container, evidence in rows
+
+def _involved_resource(finding: Finding) -> str | None:
+    return _evidence_match(finding, _INVOLVED_RE) if finding.category in {"EVENT", "PROBE"} else None
+
+
+def _analysis_template(finding: Finding) -> str:
+    resources = {finding.workload, finding.container, _involved_resource(finding)}
+    for source in finding.sources:
+        resources.update((source.resource_name, f"{source.resource_kind}/{source.resource_name}"))
+    if finding.category == "MLSIM":
+        for item in finding.evidence:
+            if item.description == "Par de workloads" and item.value:
+                resources.update(item.value.split(" ↔ "))
+
+    return _QUOTED_RE.sub(
+        lambda match: "`<recurso>`" if match[1] in resources else match[0],
+        finding.analysis,
     )
-    return f"{header}\n{body}"
 
 
-def _format_grouped_sources(findings: Sequence[Finding]) -> list[str]:
-    lines: list[str] = []
-    seen: set[tuple[str, str, str]] = set()
+def group_identical_res_findings(findings: Sequence[Finding]) -> list[tuple[Finding, ...]]:
+    """Agrupa RES/ML equivalentes, sem misturar subtipos ou níveis de evidência."""
+    groups: dict[tuple[object, ...], list[Finding]] = {}
     for finding in findings:
-        for src in finding.sources:
-            key = (src.resource_kind, src.resource_name, src.file_path)
-            if key in seen:
-                continue
-            seen.add(key)
-            lines.append(
-                f"- `{src.resource_kind}/{src.resource_name}` "
-                f"← {src.file_path}"
+        reason = _reason(finding)
+        key = (finding.id,)
+        if finding.id.startswith(("RES-", "ML-")) and (finding.category != "EVENT" or reason):
+            template = _NUMBER_RE.sub(
+                lambda match: match[0] if match[0].startswith("`") else "<n>",
+                _analysis_template(finding),
             )
-    return lines
+            key = (
+                finding.category, finding.rule_id, template, reason,
+                finding.severity, finding.confidence, finding.evidence_status,
+                tuple(item.description for item in finding.evidence),
+                finding.impact, finding.recommendation, finding.limitation,
+            )
+        groups.setdefault(key, []).append(finding)
+    return [tuple(sorted(members, key=lambda item: item.id)) for members in groups.values()]
 
 
-def _format_grouped_ml_table(findings: Sequence[Finding]) -> str:
-    """Tabela compacta para findings ML-* equivalentes (um bloco em vez de N seções)."""
-    rows = [
-        (
-            finding.id,
-            f"`{finding.workload}`" if finding.workload else "—",
-            _format_evidence_cell(finding),
+def finding_resources(
+    finding: Finding, workload_kinds: dict[str, str],
+) -> tuple[str, ...]:
+    if involved := _involved_resource(finding):
+        return (f"`{involved}`",)
+    sources = tuple(source for source in finding.sources if source.resource_kind not in _EVIDENCE_SOURCE_KINDS)
+    if finding.workload:
+        kind = next(
+            (source.resource_kind for source in sources if source.resource_name == finding.workload),
+            workload_kinds.get(finding.workload),
         )
-        for finding in findings
-    ]
-    header = "| ID | Workload | Evidência |\n| :--- | :--- | :--- |"
-    body = "\n".join(f"| `{fid}` | {workload} | {evidence} |" for fid, workload, evidence in rows)
-    return f"{header}\n{body}"
+        name = f"{kind}/{finding.workload}" if kind else finding.workload
+        if finding.container:
+            return (f"`{name}` (container: `{finding.container}`)",)
+        if kind:
+            return (f"`{name}`",)
+    return tuple(f"`{source.resource_kind}/{source.resource_name}`" for source in sources)
 
 
-def format_grouped_finding(findings: Sequence[Finding]) -> str:
-    """Formata um finding isolado ou um grupo de findings RES-*/ML-* equivalentes."""
-    if len(findings) == 1:
-        return format_finding(findings[0])
-
+def grouped_finding_analysis(findings: Sequence[Finding]) -> str:
     primary = findings[0]
-    if primary.id.startswith("ML-"):
-        lines = [
-            _group_title(findings),
-            "",
-            f"**Severidade:** {_semantic_severity(primary.severity)}",
-            f"**Confiança:** {primary.confidence.value}",
-            f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
-            f"**Recursos afetados:** {_affected_resources_display(findings)}",
-            "",
-            "Findings equivalentes do mesmo padrão ML; detalhes por item na tabela.",
-            "",
-            _format_grouped_ml_table(findings),
-        ]
-        if primary.impact:
-            lines.extend(["", "**Impacto potencial:**", "", primary.impact])
-        if primary.recommendation:
-            lines.extend(["", "**Recomendação:**", "", primary.recommendation])
-        if primary.limitation:
-            lines.extend(["", "**Limitação:**", "", primary.limitation])
-        return "\n".join(lines)
-
-    lines = [
-        _group_title(findings),
-        "",
-        f"**Severidade:** {_semantic_severity(primary.severity)}",
-        f"**Confiança:** {primary.confidence.value}",
-        f"**Estado da evidência:** {evidence_status_label(primary.evidence_status)}",
-        f"**Recursos afetados:** {_affected_resources_display(findings)}",
-        "",
-        "**Evidências:**",
-        "",
-        _format_grouped_evidence(findings),
-    ]
-    if primary.analysis != _group_title(findings):
-        lines.extend(["", "**Análise:**", "", primary.analysis])
-    if primary.impact:
-        lines.extend(["", "**Impacto potencial:**", "", primary.impact])
-    if primary.recommendation:
-        lines.extend(["", "**Recomendação:**", "", primary.recommendation])
-    if primary.limitation:
-        lines.extend(["", "**Limitação:**", "", primary.limitation])
-
-    source_lines = _format_grouped_sources(findings)
-    if source_lines:
-        lines.extend(["", "**Origem dos dados:**", *source_lines])
-
-    return "\n".join(lines)
-
-
-def _semantic_severity(severity: Severity) -> str:
-    return {
-        Severity.CRITICAL: "🔴 CRÍTICO",
-        Severity.HIGH: "🟠 ALTO",
-        Severity.MEDIUM: "🟡 MÉDIO",
-        Severity.LOW: "🔵 BAIXO",
-        Severity.INFO: "⚪ INFO",
-    }[severity]
-
-
-def format_informative_findings(findings: Sequence[Finding]) -> str:
-    """Render INFO findings in one compact table."""
-    rows = []
-    for group in group_identical_res_findings(findings):
-        ids = ", ".join(f"`{item.id}`" for item in group)
-        resources = _affected_resources_display(group)
-        summaries = list(dict.fromkeys(item.analysis for item in group))
-        summary = summaries[0] if len(summaries) == 1 else f"{len(summaries)} variantes agrupadas"
-        sources = sorted({
-            f"`{source.resource_kind}/{source.resource_name}`"
-            for item in group for source in item.sources
-        })
-        rows.append((
-            f"{ids} ({group[0].category})",
-            group[0].category,
-            resources,
-            summary,
-            ", ".join(sources) or "—",
-        ))
-    if not rows:
-        return ""
-    header = "| Regra / IDs | Categoria | Recursos afetados | Resumo | Fontes |\n| :--- | :---: | :--- | :--- | :--- |"
-    body = "\n".join(
-        "| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |"
-        for row in rows
+    if len(findings) == 1:
+        return primary.analysis
+    if primary.category == "EVENT" and (reason := _reason(primary)):
+        return f"Os recursos listados registraram eventos Warning com reason `{reason}`."
+    if primary.category == "PROBE" and (match := _MISSING_PROBE_RE.fullmatch(primary.analysis)):
+        return f"Containers sem `{match[1]}` configurada"
+    if primary.category == "MLSIM":
+        return "Os pares de workloads listados apresentam perfis de features estruturadas similares."
+    if all(item.analysis == primary.analysis for item in findings) and (
+        _analysis_template(primary) == primary.analysis
+    ):
+        summary = primary.analysis
+    else:
+        summary = "; ".join(dict.fromkeys(item.description for item in primary.evidence))
+        if reason := _reason(primary):
+            summary += f" (`{reason}`)"
+    return f"Constatação comum aos recursos listados: {summary}" if summary else (
+        "Os recursos listados compartilham a mesma constatação; consulte as evidências individuais."
     )
-    return f"### Achados Informativos\n\n{header}\n{body}"
 
 
 def finding_section_ids(findings: Sequence[Finding]) -> dict[str, str]:
-    """Mapeia cada finding ao ID de seção Markdown (cabeçalho `###`) no relatório."""
-    section_ids: dict[str, str] = {}
-    for group in group_identical_res_findings(findings):
-        section_id = group[0].id
-        for finding in group:
-            section_ids[finding.id] = section_id
-    return section_ids
+    """Mapeia cada finding ao ID da seção Markdown correspondente."""
+    return {
+        finding.id: group[0].id
+        for group in group_identical_res_findings(findings)
+        for finding in group
+    }
 
 
 def severity_sort_key(findings: Sequence[Finding]) -> tuple[int, str]:
@@ -299,4 +126,4 @@ def severity_sort_key(findings: Sequence[Finding]) -> tuple[int, str]:
         Severity.INFO: 4,
     }
     primary = findings[0]
-    return (order.get(primary.severity, 5), primary.id)
+    return order[primary.severity], primary.id

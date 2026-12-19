@@ -246,21 +246,28 @@ def test_action_plan_and_recommendations_are_translated(
 
 @pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
 @pytest.mark.parametrize(
-    "category", ["MEM", "PROBE", "CPU", "RES", "SCHED", "WNODE", "REPLICA", "EVENT", "OPER", "MLSTAT", "OTHER"]
+    ("category", "rule_id"),
+    [
+        (category, None)
+        for category in ("MEM", "PROBE", "CPU", "RES", "SCHED", "WNODE", "REPLICA", "EVENT", "OPER", "MLSTAT", "OTHER")
+    ] + [("REPLICA", "REPLICA-PDB-BLOCKED"), ("REPLICA", "REPLICA-NODE-CONCENTRATION")],
 )
 def test_action_plan_acceptance_criteria_cover_all_categories(
-    locale: str, category: str
+    locale: str, category: str, rule_id: str | None,
 ) -> None:
     finding = Finding(
-        id="TEST-1", category=category, severity=Severity.HIGH,
+        id="TEST-1", category=category, rule_id=rule_id, severity=Severity.HIGH,
         confidence=Confidence.HIGH, namespace="test", analysis="test",
         evidence=(EvidenceItem(description="evidência de teste"),),
     )
     criterion = _acceptance_criterion(finding)
     translated = i18n.translate_report(criterion, locale)
     assert translated != criterion
-    if category in ("SCHED", "WNODE", "REPLICA"):
+    if category in ("SCHED", "WNODE") or rule_id == "REPLICA-NODE-CONCENTRATION":
         assert "`oc get pods -o wide`" in translated
+    if rule_id == "REPLICA-PDB-BLOCKED":
+        assert "`disruptionsAllowed >= 1`" in translated
+        assert "`oc get pods -o wide`" not in translated
     if category == "EVENT":
         assert "`oc get events`" in translated
 

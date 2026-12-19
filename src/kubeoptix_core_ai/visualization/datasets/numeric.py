@@ -283,6 +283,11 @@ def build_memory_request_limit_chart(bundle: AssessmentBundle) -> ChartDataset |
     )
 
 
+def _declares_no_requests(workloads: tuple[Workload, ...], attr: str) -> bool:
+    containers = [container for workload in workloads for container in workload.containers]
+    return bool(containers) and all(getattr(container, attr) is None for container in containers)
+
+
 def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDataset | None:
     workloads = bundle.context.workloads
     nodes = bundle.context.nodes
@@ -295,6 +300,12 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
 
     cpu_req = wl_diag.cpu_requests.total_normalized
     mem_req = wl_diag.memory_requests.total_normalized
+    # BestEffort workloads declare no requests at all: their requested share
+    # of the pool is a known zero, not missing data.
+    if cpu_req is None and _declares_no_requests(workloads, "cpu_request"):
+        cpu_req = 0.0
+    if mem_req is None and _declares_no_requests(workloads, "memory_request"):
+        mem_req = 0.0
 
     labels: list[str] = []
     request_vals: list[float] = []
@@ -307,7 +318,7 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
         capacity_vals.append(pool_cpu)
         provenance.append(
             calculated(
-                f"CPU request namespace: {wl_diag.cpu_requests.display}; "
+                f"CPU request namespace: {wl_diag.cpu_requests.display if wl_diag.cpu_requests.available else format_cpu_millicores(cpu_req)}; "
                 f"allocatable pool: {format_cpu_millicores(pool_cpu)}",
             )
         )
@@ -318,7 +329,7 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
         capacity_vals.append(pool_mem / (1024**2))
         provenance.append(
             calculated(
-                f"Mem request namespace: {wl_diag.memory_requests.display}; "
+                f"Mem request namespace: {wl_diag.memory_requests.display if wl_diag.memory_requests.available else format_memory_bytes(mem_req)}; "
                 f"allocatable pool: {format_memory_bytes(pool_mem)}",
             )
         )
