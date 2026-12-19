@@ -13,6 +13,7 @@ from kubeoptix_core_ai.models.inventory import (
 from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.source import FieldRef
 from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
+from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
 
 
 def _field(file_path: str, field_path: str) -> FieldRef:
@@ -318,6 +319,37 @@ def build_dependency_edges(
                     ),
                     evidence=(address.source,),
                     sources=tuple(sources),
+                )
+            )
+
+    service_names = {service.name for service in services}
+    for workload in workloads:
+        for service_name, field_path, env_name in extract_service_calls(
+            workload,
+            service_names,
+            configmaps,
+        ):
+            candidates = service_index.get(service_name.lower(), [])
+            status = (
+                DependencyStatus.MATCHED
+                if len(candidates) == 1
+                else DependencyStatus.AMBIGUOUS
+                if candidates
+                else DependencyStatus.UNMATCHED
+            )
+            edges.append(
+                DependencyEdge(
+                    source_kind=workload.kind,
+                    source_name=workload.name,
+                    target_kind="Service",
+                    target_name=service_name,
+                    relation="calls",
+                    status=status,
+                    namespace=namespace,
+                    description="Workload Service call inferred from environment evidence",
+                    evidence=(FieldRef.from_source(workload.source, field_path),),
+                    sources=(workload.source,)
+                    + tuple(candidate.source for candidate in candidates[:1]),
                 )
             )
 

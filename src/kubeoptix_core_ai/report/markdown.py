@@ -1094,7 +1094,11 @@ def _architecture_legend() -> str:
     )
 
 
-def _architecture_inventory(diagram: FlowchartDataset) -> tuple[tuple[Path, ...], str]:
+def _architecture_inventory(
+    diagram: FlowchartDataset,
+    bundle: AssessmentBundle | None = None,
+    proposal=None,
+) -> tuple[tuple[Path, ...], str]:
     sources = {
         (ref.resource_kind, ref.resource_name): Path(ref.file_path)
         for node in diagram.nodes for ref in node.provenance if ref.file_path
@@ -1104,6 +1108,60 @@ def _architecture_inventory(diagram: FlowchartDataset) -> tuple[tuple[Path, ...]
         return sum(kind in kinds for kind, _ in sources)
 
     workload_count = sum(node.node_type == "workload" and bool(node.provenance) for node in diagram.nodes)
+    if bundle is not None and proposal is not None:
+        selected = {name for name in proposal.workload_names}
+        selected_workloads = tuple(wl for wl in bundle.context.workloads if wl.name in selected)
+        workload_count = len(selected_workloads)
+        pod_count = sum(len(wl.placements) for wl in selected_workloads)
+        pvc_names = {pvc.name for pvc in bundle.context.pvcs}
+        cm_names = {cm.name for cm in bundle.context.configmaps}
+        secret_names = {secret.name for secret in bundle.context.secrets}
+        storage_count = len({
+            volume.claim_name
+            for wl in selected_workloads
+            for volume in wl.volumes
+            if volume.claim_name and volume.claim_name in pvc_names
+        })
+        config_names = {
+            name
+            for wl in selected_workloads
+            for name in wl.referenced_configmaps
+            if name in cm_names
+        } | {
+            name
+            for wl in selected_workloads
+            for name in wl.referenced_secrets
+            if name in secret_names
+        }
+        for node in diagram.nodes:
+            if (
+                node.node_type == "config"
+                and "/" in node.label
+            ):
+                kind, name = node.label.split("/", 1)
+                if (
+                    (kind == "ConfigMap" and name in cm_names)
+                    or (kind == "Secret" and name in secret_names)
+                ):
+                    config_names.add(name)
+        config_count = len(config_names)
+        networking_count = len({
+            node.label
+            for node in diagram.nodes
+            if node.node_type in {"route", "service", "external_service"}
+        })
+        autoscaler_count = sum(
+            1
+            for wl in selected_workloads
+            for resource in (wl.hpa, wl.vpa, wl.pdb)
+            if resource is not None
+        )
+        return tuple(sorted(set(sources.values()))), (
+            f"Workloads: {workload_count} | Pods: {pod_count} | "
+            f"Networking: {networking_count} | "
+            f"Storage: {storage_count} | Config: {config_count} | "
+            f"Autoscalers/PDB: {autoscaler_count}"
+        )
     return tuple(sorted(set(sources.values()))), (
         f"Workloads: {workload_count} | Pods: {count('Pod')} | "
         f"Networking: {count('Route', 'Ingress', 'Service')} | "
@@ -1151,11 +1209,34 @@ def _proposed_namespaces_section(
     if not partition.groups:
         return ""
 
+    def _eligible_for_architecture(group) -> bool:
+        if len(group.workload_names) != 1:
+            return True
+        if group.residual_calls or group.outbound_to or group.inbound_from:
+            return True
+        workload = next(
+            (wl for wl in bundle.context.workloads if wl.name == group.workload_names[0]),
+            None,
+        )
+        if workload is None:
+            return False
+        if workload.volumes or workload.referenced_configmaps or workload.referenced_secrets:
+            return True
+        if workload.hpa is not None or workload.vpa is not None or workload.pdb is not None:
+            return True
+        return any(
+            route.target_service in {
+                svc.name for svc in bundle.context.services
+            }
+            for route in bundle.context.routes
+        )
+
     diagrams = {
         group.slug: build_proposed_namespace_architecture_diagram(
             bundle, group, locale, groups=partition.groups,
         )
-        for group in partition.groups if partition.should_split
+        for group in partition.groups
+        if partition.should_split and _eligible_for_architecture(group)
     }
     outbound = {
         slug: tuple(sorted({
@@ -1223,7 +1304,7 @@ def _proposed_namespaces_section(
 
     isolated = False
     for group in partition.groups:
-        diagram = diagrams[group.slug]
+        diagram = diagrams.get(group.slug)
         if diagram is None:
             continue
         if (
@@ -1251,7 +1332,7 @@ def _proposed_namespaces_section(
             lines.append("**Chamadas que passariam a ser entre namespaces:**")
             lines.extend(f"- {call}" for call in calls)
         lines.append("")
-        manifests, inventory = _architecture_inventory(diagram)
+        manifests, inventory = _architecture_inventory(diagram, bundle, group)
         result = (
             diagram_renderer.render_report_architecture(
                 manifests, diagram, locale, viz_id=f"{PROPOSED_NAMESPACE_VIZ_PREFIX}{group.slug}",

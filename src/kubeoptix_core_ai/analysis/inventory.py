@@ -191,7 +191,11 @@ def build_service_dependency_graph(bundle) -> tuple[tuple[str, str, str], ...]:
     configmap_by_name = {cm.name: cm for cm in bundle.configmaps}
 
     for workload in bundle.workloads:
-        env_refs = extract_service_calls(workload, {svc.name for svc in bundle.services})
+        env_refs = extract_service_calls(
+            workload,
+            {svc.name for svc in bundle.services},
+            bundle.configmaps,
+        )
         for service_name, _, env_name in env_refs:
             key = (workload.name, service_name, f"env:{env_name}")
             if key not in seen:

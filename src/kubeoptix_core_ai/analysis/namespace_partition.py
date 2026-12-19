@@ -205,6 +205,7 @@ def _rationale(
 def build_coupling_edges(
     workloads: tuple[Workload, ...],
     services: tuple[ServiceSpec, ...],
+    configmaps: tuple = (),
 ) -> tuple[CouplingEdge, ...]:
     """Arestas de acoplamento comprováveis (selector, env, PVC, Secret/CM dedicado)."""
     if not workloads:
@@ -234,7 +235,7 @@ def build_coupling_edges(
 
     service_by_name = {svc.name: svc for svc in services}
     for workload in workloads:
-        for service_name, _field, env_name in extract_service_calls(workload, service_names):
+        for service_name, _field, env_name in extract_service_calls(workload, service_names, configmaps):
             detail = (
                 f"env {env_name} → Service/{service_name}"
                 if env_name
@@ -296,6 +297,7 @@ def propose_namespace_partition(
     workloads: tuple[Workload, ...],
     services: tuple[ServiceSpec, ...] = (),
     routes: tuple[RouteSpec, ...] = (),
+    configmaps: tuple = (),
     *,
     min_workloads: int = MIN_WORKLOADS_FOR_SPLIT,
 ) -> NamespacePartition:
@@ -314,7 +316,7 @@ def propose_namespace_partition(
             ),
         )
 
-    edges = build_coupling_edges(workloads, services)
+    edges = build_coupling_edges(workloads, services, configmaps)
     app_keys = tuple(sorted({_app_key(wl) for wl in workloads}))
     union = _UnionFind(app_keys)
     name_to_app = {wl.name: _app_key(wl) for wl in workloads}
@@ -420,6 +422,7 @@ def propose_namespace_partition_from_context(
         ctx.workloads,
         ctx.services,
         ctx.routes,
+        ctx.configmaps,
     )
 
 
