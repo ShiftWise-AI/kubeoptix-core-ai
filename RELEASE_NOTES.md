@@ -4,6 +4,8 @@
 
 ### Added
 
+- Separate Markdown report and appendix packaged together in a ZIP, with CLI
+  and API generation returning the package path. (#101)
 - Collection completeness, absence states, temporal metadata, freshness,
   confidence, limitations, rule/model versions, and traceable provenance
   for findings in JSON and Markdown reports. (#62)
