@@ -538,13 +538,16 @@ def _source_metadata(
         if expired:
             state = CollectionState.EXPIRED
 
-        temporal_scope = (
-            TemporalScope.WINDOW
-            if collection_start is not None
+        if "metric" in resource.lower() and "series" in resource.lower():
+            temporal_scope = TemporalScope.SERIES
+        elif (
+            collection_start is not None
             and collection_end is not None
             and ("event" in resource.lower() or "log" in resource.lower())
-            else TemporalScope.SNAPSHOT
-        )
+        ):
+            temporal_scope = TemporalScope.WINDOW
+        else:
+            temporal_scope = TemporalScope.SNAPSHOT
         metadata.append(
             CollectionMetadata(
                 domain=resource,

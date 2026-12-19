@@ -1,6 +1,11 @@
 """Modelos de dados normalizados."""
 
-from kubeoptix_core_ai.models.metrics import ContainerMetrics, PodMetricsSnapshot
+from kubeoptix_core_ai.models.metrics import (
+    ContainerMetrics,
+    MetricSeries,
+    MetricSeriesSample,
+    PodMetricsSnapshot,
+)
 from kubeoptix_core_ai.models.evidence import (
     CollectionMetadata,
     CollectionState,
@@ -22,6 +27,8 @@ from kubeoptix_core_ai.models.workload import (
 
 __all__ = [
     "ContainerMetrics",
+    "MetricSeries",
+    "MetricSeriesSample",
     "ContainerSpec",
     "CollectionMetadata",
     "CollectionState",

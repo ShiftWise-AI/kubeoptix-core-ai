@@ -57,10 +57,16 @@ class FeatureMatrix:
     workload_names: tuple[str, ...]
     matrix: np.ndarray  # shape (n_workloads, n_features)
     feature_names: tuple[str, ...] = FEATURE_NAMES
+    workload_roles: tuple[str, ...] = ()
 
     @property
     def workload_count(self) -> int:
         return len(self.workload_names)
+
+    def role_at(self, index: int) -> str:
+        if index < len(self.workload_roles):
+            return self.workload_roles[index]
+        return "unknown"
 
 
 def _sum_container_limits_millicores(workload: Workload) -> float:
@@ -157,6 +163,22 @@ def extract_workload_vector(workload: Workload) -> np.ndarray:
     )
 
 
+def infer_workload_role(workload: Workload) -> str:
+    """Classificação conservadora usada somente para agrupar peers."""
+    if workload.kind in {"Job", "CronJob"}:
+        return "batch"
+    if workload.kind in {"StatefulSet"}:
+        return "stateful"
+    if workload.kind == "DaemonSet":
+        return "node-agent"
+    if workload.hpa is not None:
+        return "autoscaled"
+    name = f"{workload.app_group} {workload.name}".lower()
+    if any(token in name for token in ("frontend", "web-ui", "ingress")):
+        return "frontend"
+    return "service"
+
+
 def build_feature_matrix(workloads: tuple[Workload, ...]) -> FeatureMatrix:
     """Monta matriz (n_workloads × n_features) para o namespace."""
     if not workloads:
@@ -167,6 +189,23 @@ def build_feature_matrix(workloads: tuple[Workload, ...]) -> FeatureMatrix:
     return FeatureMatrix(
         workload_names=names,
         matrix=np.vstack(rows),
+        workload_roles=tuple(infer_workload_role(workload) for workload in workloads),
+    )
+
+
+def split_by_role(features: FeatureMatrix) -> tuple[FeatureMatrix, ...]:
+    """Separa workloads por papel sem misturar escala entre grupos diferentes."""
+    groups: dict[str, list[int]] = {}
+    for index in range(features.workload_count):
+        groups.setdefault(features.role_at(index), []).append(index)
+    return tuple(
+        FeatureMatrix(
+            workload_names=tuple(features.workload_names[index] for index in indices),
+            matrix=features.matrix[indices],
+            feature_names=features.feature_names,
+            workload_roles=(role,) * len(indices),
+        )
+        for role, indices in sorted(groups.items())
     )
 
 

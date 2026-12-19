@@ -48,7 +48,14 @@ class AnalysisContext:
 
     @property
     def has_runtime_metrics(self) -> bool:
-        return any(w.metrics for w in self.workloads)
+        return any(workload.metrics for workload in self.workloads) or any(
+            series.resource in {"cpu", "memory"}
+            for series in self.bundle.metric_series
+        )
+
+    @property
+    def metric_series(self):
+        return self.bundle.metric_series
 
     @property
     def services(self):

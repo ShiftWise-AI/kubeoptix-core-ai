@@ -44,7 +44,7 @@ from kubeoptix_core_ai.parsers.collection_metadata import (
 )
 from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
-from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
+from kubeoptix_core_ai.models.metrics import MetricSeries, PodMetricsSnapshot
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
@@ -72,6 +72,7 @@ from kubeoptix_core_ai.parsers.event import parse_event
 from kubeoptix_core_ai.parsers.endpoints import parse_endpoint_slice, parse_endpoints
 from kubeoptix_core_ai.parsers.hpa import parse_hpa
 from kubeoptix_core_ai.parsers.log import parse_pod_log
+from kubeoptix_core_ai.parsers.metric_series import parse_metric_series
 from kubeoptix_core_ai.parsers.pdb import parse_pdb
 from kubeoptix_core_ai.parsers.pod import parse_pod
 from kubeoptix_core_ai.parsers.pod_metrics import parse_pod_metrics
@@ -103,6 +104,7 @@ _TRACKED_PATH_ATTRS = frozenset(
         "workload_candidates",
         "pod_files",
         "pod_metrics_files",
+        "metric_series_files",
         "hpa_files",
         "vpa_files",
         "pdb_files",
@@ -216,6 +218,9 @@ class WorkloadLoader:
 
         metrics_by_workload = self._load_pod_metrics(
             paths, placements, parse_errors, processed_files
+        )
+        metric_series = self._load_metric_series(
+            paths, parse_errors, processed_files
         )
 
         canonical = []
@@ -333,6 +338,7 @@ class WorkloadLoader:
         return NamespaceWorkloadBundle(
             namespace=namespace,
             workloads=tuple(sorted(workloads, key=lambda w: w.name)),
+            metric_series=tuple(metric_series),
             parse_errors=tuple(parse_errors),
             skipped_files=tuple(skipped_files),
             processed_files=tuple(sorted(processed_files)),
@@ -553,6 +559,27 @@ class WorkloadLoader:
                 logger.warning("Falha ao parsear PodMetrics %s: %s", metrics_file, msg)
 
         return correlate_metrics_by_workload(metrics_by_pod, placements)
+
+    def _load_metric_series(
+        self,
+        paths,
+        parse_errors: list[str],
+        processed_files: list[str],
+    ) -> list[MetricSeries]:
+        series: list[MetricSeries] = []
+        for series_file in paths.metric_series_files:
+            try:
+                series.append(parse_metric_series(series_file))
+                processed_files.append(str(series_file))
+            except ParseError as exc:
+                msg = str(exc)
+                parse_errors.append(msg)
+                logger.warning(
+                    "Falha ao parsear MetricSeries %s: %s",
+                    series_file,
+                    msg,
+                )
+        return series
 
     def _load_storage_resources(
         self,

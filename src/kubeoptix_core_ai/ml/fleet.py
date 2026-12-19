@@ -19,6 +19,7 @@ from kubeoptix_core_ai.ml.features import (
     FeatureMatrix,
     extract_workload_vector,
     impute_nan_with_column_median,
+    infer_workload_role,
 )
 from kubeoptix_core_ai.ml.findings_builder import MLFindingBuilder
 from kubeoptix_core_ai.ml.statistics import _format_feature_value
@@ -41,6 +42,7 @@ class FleetBaseline:
     workload_keys: tuple[tuple[str, str], ...]  # (namespace, name)
     matrix: np.ndarray
     feature_names: tuple[str, ...] = FEATURE_NAMES
+    workload_roles: tuple[str, ...] = ()
 
     @property
     def workload_count(self) -> int:
@@ -56,6 +58,22 @@ class FleetBaseline:
             return np.empty((0, self.matrix.shape[1]))
         return self.matrix[mask]
 
+    def comparable_indices(self, namespace: str, role: str) -> np.ndarray:
+        """Seleciona somente pares do mesmo ambiente e papel."""
+        target_environment = infer_environment(namespace)
+        roles = self.workload_roles or (role,) * self.workload_count
+        return np.array(
+            [
+                ns != namespace
+                and infer_environment(ns) == target_environment
+                and item_role == role
+                for (ns, _), item_role in zip(
+                    self.workload_keys, roles, strict=True
+                )
+            ],
+            dtype=bool,
+        )
+
 
 def build_fleet_baseline(workloads: tuple[Workload, ...]) -> FleetBaseline | None:
     if not workloads:
@@ -65,7 +83,23 @@ def build_fleet_baseline(workloads: tuple[Workload, ...]) -> FleetBaseline | Non
     return FleetBaseline(
         workload_keys=keys,
         matrix=np.vstack(rows),
+        workload_roles=tuple(infer_workload_role(workload) for workload in workloads),
     )
+
+
+def infer_environment(namespace: str) -> str:
+    tokens = {
+        token
+        for token in namespace.lower().replace("_", "-").replace(".", "-").split("-")
+        if token
+    }
+    if tokens & {"prod", "production", "prd"}:
+        return "production"
+    if tokens & {"stg", "stage", "staging", "hml", "hom", "homolog"}:
+        return "non-production"
+    if tokens & {"dev", "development", "qa", "sandbox"}:
+        return "non-production"
+    return "unspecified"
 
 
 def fleet_is_usable(
@@ -75,11 +109,39 @@ def fleet_is_usable(
 ) -> bool:
     if fleet is None:
         return False
-    other = fleet.matrix_excluding(namespace)
-    other_ns = {ns for ns, _ in fleet.workload_keys if ns != namespace}
+    target_roles = set(fleet.workload_roles) or {"unknown"}
+    comparable = np.zeros(fleet.workload_count, dtype=bool)
+    for role in target_roles:
+        comparable |= fleet.comparable_indices(namespace, role)
+    other = fleet.matrix[comparable]
+    other_ns = {
+        ns
+        for index, (ns, _) in enumerate(fleet.workload_keys)
+        if comparable[index]
+    }
     return (
         len(other_ns) >= config.min_fleet_namespaces - 1
         and other.shape[0] >= config.min_fleet_workloads
+    )
+
+
+def fleet_role_is_usable(
+    fleet: FleetBaseline | None,
+    namespace: str,
+    role: str,
+    config: MLConfig,
+) -> bool:
+    if fleet is None:
+        return False
+    comparable = fleet.comparable_indices(namespace, role)
+    other_namespaces = {
+        ns
+        for index, (ns, _) in enumerate(fleet.workload_keys)
+        if comparable[index]
+    }
+    return (
+        len(other_namespaces) >= config.min_fleet_namespaces - 1
+        and int(comparable.sum()) >= config.min_fleet_workloads
     )
 
 
@@ -103,83 +165,102 @@ def analyze_fleet(
     builder: MLFindingBuilder,
 ) -> None:
     """Percentis P10/P50/P90 e Isolation Forest contra a frota (exceto o NS)."""
-    other = fleet.matrix_excluding(namespace)
-    if other.shape[0] < config.min_fleet_workloads:
-        return
-
-    percentiles = _percentile_map(other)
     name_to_idx = {name: i for i, name in enumerate(features.feature_names)}
     fleet_ns = fleet.namespace_count
-    fleet_n = other.shape[0]
+    grouped_indices: dict[str, list[int]] = {}
+    for idx in range(features.workload_count):
+        grouped_indices.setdefault(features.role_at(idx), []).append(idx)
 
-    for feature in _PERCENTILE_FEATURES:
-        if feature not in percentiles or feature not in name_to_idx:
+    for role, target_indices in sorted(grouped_indices.items()):
+        comparable = fleet.comparable_indices(namespace, role)
+        other = fleet.matrix[comparable]
+        if other.shape[0] < config.min_fleet_workloads:
             continue
-        p10, p50, p90 = percentiles[feature]
-        col = name_to_idx[feature]
-        desc = FEATURE_DESCRIPTIONS.get(feature, feature)
-        for idx, value in enumerate(features.matrix[:, col].tolist()):
-            if not np.isfinite(value):
+        percentiles = _percentile_map(other)
+        fleet_n = other.shape[0]
+
+        for feature in _PERCENTILE_FEATURES:
+            if feature not in percentiles or feature not in name_to_idx:
                 continue
-            side: str | None = None
-            ref = p50
-            if feature.endswith("_ratio") and "usage" in feature:
-                if value > p90 and p90 > 0:
+            p10, p50, p90 = percentiles[feature]
+            col = name_to_idx[feature]
+            desc = FEATURE_DESCRIPTIONS.get(feature, feature)
+            for idx in target_indices:
+                value = float(features.matrix[idx, col])
+                if not np.isfinite(value):
+                    continue
+                side: str | None = None
+                ref = p50
+                if feature.endswith("_ratio") and "usage" in feature:
+                    if value > p90 and p90 > 0:
+                        side = "acima do P90 da frota"
+                        ref = p90
+                    elif value < p10:
+                        side = "abaixo do P10 da frota"
+                        ref = p10
+                elif value > p90 * 1.25 and p90 > 0:
                     side = "acima do P90 da frota"
                     ref = p90
-                elif value < p10:
+                elif value < p10 * 0.5 and p10 > 0:
                     side = "abaixo do P10 da frota"
                     ref = p10
-            elif value > p90 * 1.25 and p90 > 0:
-                side = "acima do P90 da frota"
-                ref = p90
-            elif value < p10 * 0.5 and p10 > 0:
-                side = "abaixo do P10 da frota"
-                ref = p10
-            if side is None:
-                continue
-            workload = features.workload_names[idx]
-            builder.add(
-                category="MLFLEET",
-                severity=Severity.INFO,
-                confidence=Confidence.MEDIUM,
-                namespace=namespace,
-                workload=workload,
-                evidence=(
-                    EvidenceItem(
-                        description=f"Feature: {feature}",
-                        value=(
-                            f"valor={_format_feature_value(feature, value)}, "
-                            f"P10={_format_feature_value(feature, p10)}, "
-                            f"P50={_format_feature_value(feature, p50)}, "
-                            f"P90={_format_feature_value(feature, p90)}"
+                if side is None:
+                    continue
+                workload = features.workload_names[idx]
+                builder.add(
+                    category="MLFLEET",
+                    severity=Severity.INFO,
+                    confidence=Confidence.MEDIUM,
+                    namespace=namespace,
+                    workload=workload,
+                    evidence=(
+                        EvidenceItem(
+                            description=f"Feature: {feature}",
+                            value=(
+                                f"valor={_format_feature_value(feature, value)}, "
+                                f"P10={_format_feature_value(feature, p10)}, "
+                                f"P50={_format_feature_value(feature, p50)}, "
+                                f"P90={_format_feature_value(feature, p90)}"
+                            ),
+                        ),
+                        EvidenceItem(
+                            description="Baseline",
+                            value=(
+                                f"{fleet_n} workloads, papel={role}, "
+                                f"ambiente={infer_environment(namespace)}, {desc}"
+                            ),
                         ),
                     ),
-                    EvidenceItem(
-                        description="Baseline",
-                        value=f"{fleet_n} workloads em {fleet_ns} namespaces; {desc}",
+                    analysis=(
+                        f"O workload `{workload}` tem `{feature}` "
+                        f"({_format_feature_value(feature, value)}) {side} "
+                        f"(P50={_format_feature_value(feature, ref)})."
                     ),
-                ),
-                analysis=(
-                    f"O workload `{workload}` tem `{feature}` "
-                    f"({_format_feature_value(feature, value)}) {side} "
-                    f"(P50={_format_feature_value(feature, ref)})."
-                ),
-                impact=(
-                    "Perfil diferente da mediana corporativa; pode ser intencional "
-                    "ou indicar right-sizing."
-                ),
-                recommendation=(
-                    "Comparar com workloads semelhantes da frota antes de alterar "
-                    "requests/limits."
-                ),
-                limitation=(
-                    f"Percentis calculados em {fleet_n} workloads de outros "
-                    "namespaces do mesmo dump. Outlier estatístico ≠ defeito."
-                ),
-            )
+                    impact=(
+                        "Perfil diferente da mediana corporativa; pode ser intencional "
+                        "ou indicar right-sizing."
+                    ),
+                    recommendation=(
+                        "Comparar com workloads semelhantes da frota antes de alterar "
+                        "requests/limits."
+                    ),
+                    limitation=(
+                        f"Percentis calculados em {fleet_n} workloads de outros "
+                        "namespaces do mesmo dump. Outlier estatístico ≠ defeito."
+                    ),
+                )
 
-    _analyze_fleet_anomalies(features, namespace, other, fleet_n, fleet_ns, config, builder)
+        _analyze_fleet_anomalies(
+            features,
+            namespace,
+            other,
+            fleet_n,
+            fleet_ns,
+            config,
+            builder,
+            target_indices=tuple(target_indices),
+            role=role,
+        )
 
 
 def _analyze_fleet_anomalies(
@@ -190,12 +271,16 @@ def _analyze_fleet_anomalies(
     fleet_ns: int,
     config: MLConfig,
     builder: MLFindingBuilder,
+    *,
+    target_indices: tuple[int, ...],
+    role: str,
 ) -> None:
     if features.workload_count < 1 or fleet_matrix.shape[0] < config.min_workloads_anom:
         return
 
     fleet_imputed = impute_nan_with_column_median(fleet_matrix)
-    ns_imputed = impute_nan_with_column_median(features.matrix)
+    ns_matrix = features.matrix[list(target_indices)]
+    ns_imputed = impute_nan_with_column_median(ns_matrix)
     scaler = StandardScaler()
     fleet_scaled = scaler.fit_transform(fleet_imputed)
     ns_scaled = scaler.transform(ns_imputed)
@@ -211,9 +296,10 @@ def _analyze_fleet_anomalies(
     ns_scores = model.decision_function(ns_scaled)
     threshold = float(np.percentile(fleet_scores, 10))
 
-    for idx, score in enumerate(ns_scores):
+    for local_idx, score in enumerate(ns_scores):
         if float(score) >= threshold:
             continue
+        idx = target_indices[local_idx]
         workload = features.workload_names[idx]
         builder.add(
             category="MLANOM",
@@ -231,7 +317,10 @@ def _analyze_fleet_anomalies(
                 ),
                 EvidenceItem(
                     description="Baseline",
-                    value=f"{fleet_n} workloads / {fleet_ns} namespaces",
+                    value=(
+                        f"{fleet_n} workloads / {fleet_ns} namespaces, "
+                        f"papel={role}, ambiente={infer_environment(namespace)}"
+                    ),
                 ),
             ),
             analysis=(

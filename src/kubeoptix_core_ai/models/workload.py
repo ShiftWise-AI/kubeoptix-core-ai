@@ -5,7 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from kubeoptix_core_ai.models.evidence import CollectionMetadata
-from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
+from kubeoptix_core_ai.models.metrics import MetricSeries, PodMetricsSnapshot
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
     EventSpec,
@@ -223,6 +223,7 @@ class NamespaceWorkloadBundle(BaseModel):
 
     namespace: str
     workloads: tuple[Workload, ...]
+    metric_series: tuple[MetricSeries, ...] = ()
     parse_errors: tuple[str, ...] = ()
     skipped_files: tuple[str, ...] = ()
     processed_files: tuple[str, ...] = ()

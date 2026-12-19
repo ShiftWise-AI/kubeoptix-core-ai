@@ -59,6 +59,7 @@ class NamespacePaths:
     pod_files: tuple[Path, ...]
     pod_metrics_files: tuple[Path, ...]
     hpa_files: tuple[Path, ...]
+    metric_series_files: tuple[Path, ...] = ()
     vpa_files: tuple[Path, ...] = ()
     pdb_files: tuple[Path, ...] = ()
     secret_files: tuple[Path, ...] = ()
@@ -100,6 +101,7 @@ class NamespacePaths:
             len(self.workload_candidates or self.workload_files)
             + len(self.pod_files)
             + len(self.pod_metrics_files)
+            + len(self.metric_series_files)
             + len(self.hpa_files)
             + len(self.vpa_files)
             + len(self.pdb_files)
@@ -230,6 +232,7 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
             apps_tree.get("pod_metrics", ()),
         )
     )
+    metric_series_files = _collect_metric_series_files(namespace_root)
 
     hpa_files = dedupe_yaml_by_stem(
         merge_file_lists(
@@ -383,6 +386,7 @@ def discover_namespace(namespace_root: Path) -> NamespacePaths:
         workload_candidates=workload_candidates,
         pod_files=pod_files,
         pod_metrics_files=pod_metrics_files,
+        metric_series_files=metric_series_files,
         hpa_files=hpa_files,
         vpa_files=vpa_files,
         pdb_files=pdb_files,
@@ -424,6 +428,24 @@ def _collect_pod_metrics_files(namespace_root: Path) -> tuple[Path, ...]:
     return (
         tuple(sorted(metrics_dir.glob("*.yaml"))) if metrics_dir.is_dir() else ()
     )
+
+
+def _collect_metric_series_files(namespace_root: Path) -> tuple[Path, ...]:
+    files: dict[str, Path] = {}
+    for subdir in ("metric-series", "metricseries", "metrics-series"):
+        target = namespace_root / "resources" / subdir
+        if target.is_dir():
+            for path in sorted((*target.glob("*.yaml"), *target.glob("*.json"))):
+                files.setdefault(path.stem, path)
+    apps_dir = namespace_root / "apps"
+    if apps_dir.is_dir():
+        for app_dir in sorted(apps_dir.iterdir()):
+            target = app_dir / "metric-series"
+            if not app_dir.is_dir() or not target.is_dir():
+                continue
+            for path in sorted((*target.glob("*.yaml"), *target.glob("*.json"))):
+                files.setdefault(path.stem, path)
+    return tuple(files[name] for name in sorted(files))
 
 
 def _collect_pvc_files(namespace_root: Path) -> tuple[Path, ...]:
