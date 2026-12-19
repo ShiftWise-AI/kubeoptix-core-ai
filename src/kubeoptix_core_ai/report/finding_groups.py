@@ -103,9 +103,24 @@ def finding_subtype(finding: Finding) -> str:
         + [item.description for item in finding.evidence]
         + [item.value or "" for item in finding.evidence]
     ).upper()
-    if "NETPOL-INGRESS" in rule or "INGRESS" in text:
+    if "BROAD-ALLOW" in rule or (
+        finding.category == "NETPOL"
+        and any(marker in text for marker in ("PEERS=*", "IPBLOCK ABERTO", "FAIXA AMPLA", "BROAD"))
+    ):
+        if "NETPOL-EGRESS" in rule or "EGRESS" in text:
+            return "NETPOL_EGRESS_PERMISSIVE"
+        return "NETPOL_INGRESS_PERMISSIVE"
+    if "-UNCOVERED-" in rule or "UNCOVERED" in rule or "NETPOL-COLLECTION" in rule:
+        if "NETPOL-EGRESS" in rule or "EGRESS" in text:
+            return "NETPOL_EGRESS_MISSING"
+        return "NETPOL_INGRESS_MISSING"
+    if "-COVERED-" in rule or "COVERED" in rule or "-DEFAULT-DENY-" in rule or "DEFAULT-DENY" in rule:
+        if "NETPOL-EGRESS" in rule or "EGRESS" in text:
+            return "NETPOL_EGRESS_COVERED"
+        return "NETPOL_INGRESS_COVERED"
+    if "NETPOL-INGRESS" in rule:
         return "NETPOL_INGRESS"
-    if "NETPOL-EGRESS" in rule or "EGRESS" in text:
+    if "NETPOL-EGRESS" in rule:
         return "NETPOL_EGRESS"
     if "REPLICA-SINGLE" in rule:
         return "REPLICA_SINGLE"
@@ -116,15 +131,35 @@ def finding_subtype(finding: Finding) -> str:
     if finding.category == "QOS" and "BESTEFFORT" in text:
         return "QOS_BESTEFFORT"
     if finding.category == "PROBE":
-        if "READINESSPROBE" in text:
+        if "-CONFIGURATION" in rule:
+            return "PROBE_INVALID_CONFIG"
+        if "-EVENT" in rule or "FALHA DE PROBE" in text:
+            return "PROBE_RUNTIME_FAILURE"
+        if "PROBE-READINESS-MISSING" in rule or "READINESSPROBE" in text:
             return "READINESS_MISSING"
-        if "LIVENESSPROBE" in text:
+        if "PROBE-LIVENESS-MISSING" in rule or "LIVENESSPROBE" in text:
             return "LIVENESS_MISSING"
-        if "STARTUPPROBE" in text:
+        if "PROBE-STARTUP-MISSING" in rule or "STARTUPPROBE" in text:
             return "STARTUP_MISSING"
     if finding.category == "SECRET":
+        unresolved_markers = (
+            "NÃO FOI CONFIRMADA",
+            "NÃO FOI ENCONTRADO",
+            "NÃO FORAM COLETADOS",
+            "NÃO FOI COLETADO",
+            "NÃO COLETADO",
+            "NÃO DISPONÍVEL",
+            "NÃO TEMOS",
+            "AUSENTE",
+            "MISSING",
+            "UNRESOLVED",
+        )
+        if any(marker in text for marker in unresolved_markers):
+            return "SECRET_UNRESOLVED_REFERENCE"
         return "SECRET_REFERENCE"
     if finding.category == "RBAC":
+        if any(marker in rule for marker in ("UNRESOLVED", "COLLECTION")):
+            return "RBAC_UNRESOLVED_REFERENCE"
         return "RBAC_PERMISSION"
     return "GENERIC"
 
@@ -154,6 +189,42 @@ def grouped_finding_analysis_locale(findings: Sequence[Finding], locale: str) ->
 def semantic_finding_template(finding: Finding, locale: str) -> str:
     subtype = finding_subtype(finding)
     templates: dict[str, dict[str, str]] = {
+        "NETPOL_INGRESS_PERMISSIVE": {
+            "pt-BR": "A NetworkPolicy de Ingress existe, mas possui uma regra permissiva que permite origens excessivamente amplas.",
+            "en-US": "An Ingress NetworkPolicy exists, but has a permissive rule that allows overly broad sources.",
+            "es-ES": "Existe una NetworkPolicy de Ingress, pero tiene una regla permisiva que permite orígenes excesivamente amplios.",
+            "it-IT": "Esiste una NetworkPolicy Ingress, ma contiene una regola permissiva che consente origini eccessivamente ampie.",
+        },
+        "NETPOL_EGRESS_PERMISSIVE": {
+            "pt-BR": "A NetworkPolicy de Egress existe, mas possui uma regra permissiva que permite destinos excessivamente amplos.",
+            "en-US": "An Egress NetworkPolicy exists, but has a permissive rule that allows overly broad destinations.",
+            "es-ES": "Existe una NetworkPolicy de Egress, pero tiene una regla permisiva que permite destinos excesivamente amplios.",
+            "it-IT": "Esiste una NetworkPolicy Egress, ma contiene una regola permissiva che consente destinazioni eccessivamente ampie.",
+        },
+        "NETPOL_INGRESS_MISSING": {
+            "pt-BR": "Não há uma NetworkPolicy de Ingress que cubra o tráfego permitido do workload.",
+            "en-US": "There is no Ingress NetworkPolicy covering the workload's allowed traffic.",
+            "es-ES": "No hay una NetworkPolicy de Ingress que cubra el tráfico permitido del workload.",
+            "it-IT": "Non esiste una NetworkPolicy Ingress che copra il traffico consentito dal workload.",
+        },
+        "NETPOL_EGRESS_MISSING": {
+            "pt-BR": "Não há uma NetworkPolicy de Egress que cubra as conexões de saída do workload.",
+            "en-US": "There is no Egress NetworkPolicy covering the workload's outbound connections.",
+            "es-ES": "No hay una NetworkPolicy de Egress que cubra las conexiones salientes del workload.",
+            "it-IT": "Non esiste una NetworkPolicy Egress che copra le connessioni in uscita del workload.",
+        },
+        "NETPOL_INGRESS_COVERED": {
+            "pt-BR": "A NetworkPolicy de Ingress cobre o workload, mas não confirma por si só restrições adequadas em todas as regras.",
+            "en-US": "The Ingress NetworkPolicy covers the workload, but it does not by itself confirm adequate restrictions in every rule.",
+            "es-ES": "La NetworkPolicy de Ingress cubre el workload, pero no confirma por sí sola restricciones adecuadas en todas las reglas.",
+            "it-IT": "La NetworkPolicy Ingress copre il workload, ma da sola non conferma restrizioni adeguate in tutte le regole.",
+        },
+        "NETPOL_EGRESS_COVERED": {
+            "pt-BR": "A NetworkPolicy de Egress cobre o workload, mas não confirma por si só restrições adequadas em todas as regras.",
+            "en-US": "The Egress NetworkPolicy covers the workload, but it does not by itself confirm adequate restrictions in every rule.",
+            "es-ES": "La NetworkPolicy de Egress cubre el workload, pero no confirma por sí sola restricciones adecuadas en todas las reglas.",
+            "it-IT": "La NetworkPolicy Egress copre il workload, ma da sola non conferma restrizioni adeguate in tutte le regole.",
+        },
         "NETPOL_INGRESS": {
             "pt-BR": "Os workloads não possuem uma NetworkPolicy de Ingress que cubra seu tráfego permitido.",
             "en-US": "The workloads do not have an Ingress NetworkPolicy covering their allowed traffic.",
@@ -208,11 +279,35 @@ def semantic_finding_template(finding: Finding, locale: str) -> str:
             "es-ES": "Contenedores sin startupProbe configurada.",
             "it-IT": "Container senza startupProbe configurata.",
         },
+        "PROBE_INVALID_CONFIG": {
+            "pt-BR": "A probe está declarada, mas sua configuração possui parâmetros inválidos ou inconsistentes.",
+            "en-US": "The probe is declared, but its configuration contains invalid or inconsistent parameters.",
+            "es-ES": "La probe está declarada, pero su configuración contiene parámetros inválidos o inconsistentes.",
+            "it-IT": "La probe è dichiarata, ma la sua configurazione contiene parametri non validi o incoerenti.",
+        },
+        "PROBE_RUNTIME_FAILURE": {
+            "pt-BR": "A probe está declarada e falha na execução conforme os eventos coletados.",
+            "en-US": "The probe is declared and is failing at runtime according to the collected events.",
+            "es-ES": "La probe está declarada y falla en ejecución según los eventos recopilados.",
+            "it-IT": "La probe è dichiarata e non riesce in fase di esecuzione secondo gli eventi raccolti.",
+        },
+        "SECRET_UNRESOLVED_REFERENCE": {
+            "pt-BR": "A referência ao Secret não pode ser resolvida no snapshot coletado; a exposição ou o uso inseguro não pode ser confirmado.",
+            "en-US": "The Secret reference cannot be resolved in the collected snapshot; unsafe exposure or usage cannot be confirmed.",
+            "es-ES": "La referencia al Secret no puede resolverse en la instantánea recopilada; no puede confirmarse exposición ni uso inseguro.",
+            "it-IT": "Il riferimento al Secret non può essere risolto nello snapshot raccolto; esposizione o utilizzo insicuro non possono essere confermati.",
+        },
         "SECRET_REFERENCE": {
             "pt-BR": "Há uma exposição ou uso inseguro de Secret associado ao recurso.",
             "en-US": "The resource has an unsafe Secret exposure or usage.",
             "es-ES": "El recurso tiene una exposición o uso inseguro de un Secret.",
             "it-IT": "La risorsa presenta un'esposizione o un uso non sicuro di un Secret.",
+        },
+        "RBAC_UNRESOLVED_REFERENCE": {
+            "pt-BR": "O objeto RBAC referenciado não pode ser resolvido no snapshot coletado; privilégio excessivo ou acesso confirmado não podem ser determinados.",
+            "en-US": "The referenced RBAC object cannot be resolved in the collected snapshot; excessive privilege or confirmed access cannot be determined.",
+            "es-ES": "El objeto RBAC referenciado no puede resolverse en la instantánea recopilada; no pueden determinarse privilegios excesivos ni acceso confirmado.",
+            "it-IT": "L'oggetto RBAC referenziato non può essere risolto nello snapshot raccolto; privilegi eccessivi o accesso confermato non possono essere determinati.",
         },
         "RBAC_PERMISSION": {
             "pt-BR": "A configuração RBAC concede acesso equivalente a recursos sensíveis.",
