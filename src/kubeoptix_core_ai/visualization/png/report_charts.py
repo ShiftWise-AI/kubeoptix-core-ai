@@ -524,35 +524,68 @@ def _resource_panel(
     resource: str,
 ) -> None:
     track_y, track_h = y, 24
-    drawing.append(drawsvg.Rectangle(x, track_y, width, track_h, rx=12, fill=_THEME["track_bg"]))
-    if request is None and limit is None:
-        pill_w = 110
+    limit_color = "#93C5FD" if resource == "cpu" else "#5EEAD4"
+    request_color = "#1D4ED8" if resource == "cpu" else "#0F766E"
+    drawing.append(drawsvg.Rectangle(
+        x, track_y, width, track_h, rx=5, fill=limit_color,
+    ))
+    if request is not None:
+        maximum = max(request, limit or 0, 1)
         drawing.append(drawsvg.Rectangle(
-            x + (width - pill_w) / 2, track_y, pill_w, track_h, rx=12,
-            fill="#FFF7ED", stroke="#EA580C", stroke_width=1.2,
+            x, track_y, width * request / maximum, track_h,
+            rx=5, fill=request_color,
+        ))
+
+    if request is None and limit is None:
+        label = "BestEffort"
+    elif limit is None:
+        label = "Sem Limit"
+    else:
+        request_label = _workload_resource_label(request, resource)
+        limit_label = _workload_resource_label(limit, resource)
+        label = f"{request_label} / {limit_label}"
+        if resource == "memory":
+            label = f"{label} MiB"
+
+    text_x = x + width + 10
+    if label in ("BestEffort", "Sem Limit"):
+        pill_w = 82
+        drawing.append(drawsvg.Rectangle(
+            text_x, track_y, pill_w, track_h, rx=12,
+            fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
         ))
         drawing.append(drawsvg.Text(
-            "Sem Req/Lim", 11, x + width / 2, centered_text_y(track_y, track_h, 11),
-            fill="#9A3412", font_family="DejaVu Sans", text_anchor="middle",
+            label, 11, text_x + pill_w / 2,
+            centered_text_y(track_y, track_h, 11),
+            fill="#92400E", font_family="DejaVu Sans",
+            text_anchor="middle",
         ))
-        return
-    maximum = max(request or 0, limit or 0, 1)
-    if limit is not None:
-        drawing.append(drawsvg.Rectangle(
-            x, track_y, width * limit / maximum, track_h, rx=12, fill="#FED7AA",
+    else:
+        drawing.append(drawsvg.Text(
+            label, 12, text_x,
+            centered_text_y(track_y, track_h, 12),
+            fill="#334155", font_family="DejaVu Sans",
         ))
-    if request is not None:
-        drawing.append(drawsvg.Rectangle(
-            x, track_y, width * request / maximum, track_h, rx=12,
-            fill=_THEME["cpu_fill"] if resource == "cpu" else _THEME["mem_fill"],
-        ))
-    ratio = limit / request if request and limit is not None else None
-    ratio_text = f"{ratio:.1f}×" if ratio is not None else "—"
-    drawing.append(drawsvg.Text(
-        f"{_resource_label(request, resource)} / {_resource_label(limit, resource)} ({ratio_text})",
-        12, x + width + 16, centered_text_y(track_y, track_h, 12),
-        fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
-    ))
+
+
+def _workload_resource_label(value: float | None, resource: str) -> str:
+    if value is None:
+        return "—"
+    if resource == "cpu":
+        return f"{value:g}m"
+    mib = value / 1024**2
+    if mib.is_integer():
+        return f"{int(mib)}"
+    return f"{mib:.1f}"
+
+
+def _nice_resource_max(values: list[float], resource: str) -> float:
+    maximum = max(values, default=1)
+    if resource == "cpu":
+        increment = 250
+        return float(max(increment, ((int(maximum) + increment - 1) // increment) * increment))
+    increment = 512
+    return float(max(increment, ((int(maximum / 1024**2) + increment - 1) // increment) * 1024**2))
 
 
 def render_workload_sizing_png(
@@ -565,20 +598,142 @@ def render_workload_sizing_png(
     rows = [(workload.name, _workload_resources(workload)) for workload in workloads]
     if not rows:
         rows = [("Sem workloads", {"cpu": (None, None), "memory": (None, None)})]
-    height = 150 + len(rows) * 58 + 55
-    drawing = _canvas("Sizing por workload", height, locale)
-    drawing.append(drawsvg.Text("Workload", 14, 32, 122, fill=_THEME["text_muted"], font_family="DejaVu Sans"))
-    drawing.append(drawsvg.Text("CPU", 16, 295, 122, fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold"))
-    drawing.append(drawsvg.Text("Memória", 16, 835, 122, fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold"))
-    for index, (name, resources) in enumerate(rows):
-        y = 145 + index * 58
-        drawing.append(drawsvg.Text(
-            ellipsize(name, 26), 13, 32, centered_text_y(y, 24, 13),
-            fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
+    height = 150 + len(rows) * 46 + 60
+    drawing = _canvas("Dimensionamento de CPU e Memória por Workload (Request vs. Limit)", height, locale)
+
+    cards = (
+        (40, "CPU (millicores)", "#93C5FD", "#1D4ED8", "cpu"),
+        (720, "Memória (MiB)", "#5EEAD4", "#0F766E", "memory"),
+    )
+    subtitle = _t("Análise de alocação de recursos por workload (Request vs. Limit)", locale)
+    drawing.append(drawsvg.Text(
+        ellipsize(subtitle, 118), 15, OUTER_PADDING, 66,
+        fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+    ))
+
+    card_y = 145
+    card_height = max(height - card_y - 40, 240)
+    name_width = 165
+    text_width = 130
+    for card_x, title, limit_color, request_color, resource in cards:
+        drawing.append(drawsvg.Rectangle(
+            card_x, card_y, 640, card_height, rx=10,
+            fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.2,
         ))
-        _resource_panel(drawing, x=295, y=y, width=410, request=resources["cpu"][0], limit=resources["cpu"][1], resource="cpu")
-        _resource_panel(drawing, x=835, y=y, width=410, request=resources["memory"][0], limit=resources["memory"][1], resource="memory")
-    _footer(drawing, "Request → Limit", locale)
+        drawing.append(drawsvg.Text(
+            title, 16, card_x + 24, card_y + 34,
+            fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+        ))
+        legend_y = card_y + 66
+        drawing.append(drawsvg.Rectangle(
+            card_x + 24, legend_y - 12, 16, 16, rx=4, fill=request_color,
+        ))
+        drawing.append(drawsvg.Text(
+            "Request", 12, card_x + 46, legend_y,
+            fill=_THEME["text_primary"], font_family="DejaVu Sans",
+        ))
+        drawing.append(drawsvg.Rectangle(
+            card_x + 112, legend_y - 12, 16, 16, rx=4, fill=limit_color,
+        ))
+        drawing.append(drawsvg.Text(
+            "Limit", 12, card_x + 134, legend_y,
+            fill=_THEME["text_primary"], font_family="DejaVu Sans",
+        ))
+
+    for card_x, _title, limit_color, request_color, resource in cards:
+        scale_values: list[float] = []
+        for _name, resources in rows:
+            request, limit = resources[resource]
+            if limit is not None:
+                scale_values.append(limit)
+            elif request is not None:
+                scale_values.append(request)
+        maximum = _nice_resource_max(scale_values, resource)
+        plot_left = card_x + 24 + name_width + 10
+        plot_width = 640 - 24 - name_width - 10 - text_width - 24
+        plot_left = card_x + 24 + name_width + 10
+
+        axis_top = card_y + 118
+        axis_bottom = axis_top + len(rows) * 46 - 22
+        for tick_index in range(5):
+            tick_value = maximum * tick_index / 4
+            tick_x = plot_left + plot_width * tick_index / 4
+            drawing.append(drawsvg.Line(
+                tick_x, axis_top - 16, tick_x, axis_bottom,
+                stroke="#E2E8F0", stroke_width=1,
+            ))
+            if resource == "cpu":
+                tick_label = "0" if tick_index == 0 else f"{tick_value:g}m"
+            else:
+                mib = tick_value / 1024**2
+                tick_label = "0" if tick_index == 0 else f"{mib:g} MiB"
+            drawing.append(drawsvg.Text(
+                tick_label, 12, tick_x, axis_bottom + 22,
+                fill=_THEME["text_muted"], font_family="DejaVu Sans",
+                text_anchor="middle",
+            ))
+
+    for index, (name, resources) in enumerate(rows):
+        y = card_y + 118 + index * 46
+        drawing.append(drawsvg.Text(
+            ellipsize(name, 22), 13, cards[0][0] + 24 + name_width,
+            centered_text_y(y, 24, 13),
+            fill=_THEME["text_primary"], font_family="DejaVu Sans",
+            text_anchor="end",
+        ))
+        for card_x, _title, limit_color, request_color, resource in cards:
+            request, limit = resources[resource]
+            scale_values = [
+                candidate_limit if candidate_limit is not None else candidate_request or 0
+                for _candidate_name, candidate_resources in rows
+                for candidate_request, candidate_limit in (candidate_resources[resource],)
+            ]
+            maximum = _nice_resource_max(scale_values, resource)
+            plot_left = card_x + 24 + name_width + 10
+            plot_width = 640 - 24 - name_width - 10 - text_width - 24
+            drawing.append(drawsvg.Rectangle(
+                plot_left, y, plot_width, 24, rx=5, fill=limit_color,
+            ))
+            if request is not None:
+                request_width = plot_width * min(request / maximum, 1)
+                drawing.append(drawsvg.Rectangle(
+                    plot_left, y, request_width, 24, rx=5, fill=request_color,
+                ))
+
+            pill_x = plot_left + plot_width + 10
+            if request is None and limit is None:
+                pill_w = 82
+                drawing.append(drawsvg.Rectangle(
+                    pill_x, y, pill_w, 24, rx=12,
+                    fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
+                ))
+                drawing.append(drawsvg.Text(
+                    "BestEffort", 11, pill_x + pill_w / 2,
+                    centered_text_y(y, 24, 11),
+                    fill="#92400E", font_family="DejaVu Sans",
+                    text_anchor="middle",
+                ))
+            elif limit is None:
+                pill_w = 82
+                drawing.append(drawsvg.Rectangle(
+                    pill_x, y, pill_w, 24, rx=12,
+                    fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
+                ))
+                drawing.append(drawsvg.Text(
+                    "Sem Limit", 11, pill_x + pill_w / 2,
+                    centered_text_y(y, 24, 11),
+                    fill="#92400E", font_family="DejaVu Sans",
+                    text_anchor="middle",
+                ))
+            else:
+                text = f"{_workload_resource_label(request, resource)} / {_workload_resource_label(limit, resource)}"
+                if resource == "memory":
+                    text = f"{text} MiB"
+                drawing.append(drawsvg.Text(
+                    text, 12, pill_x,
+                    centered_text_y(y, 24, 12),
+                    fill="#334155", font_family="DejaVu Sans",
+                ))
     save_drawing(drawing, output_path)
 
 
