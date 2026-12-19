@@ -1475,6 +1475,53 @@ def event_chain_rows(
     return [(reason, cause, count, sorted(impacts)) for (reason, cause), (count, impacts) in ranked[:limit]]
 
 
+def _event_subsystem(reason: str, cause: str) -> tuple[str, str, str]:
+    text = f"{reason} {cause}".lower()
+    if "metric" in text or "hpa" in text:
+        return "Metrics API", "CRITICAL", "metrics.k8s.io"
+    if "volume" in text or "mount" in text or "csi" in text:
+        return "CSI Volume / Storage", "CRITICAL", "storage.csi.io"
+    if "image" in text or "pull" in text or "container" in text or "backoff" in text:
+        return "Container Runtime / Registry", "CRITICAL", "runtime/registry"
+    if "probe" in text:
+        return "Probe Endpoint", "WARNING", "probe"
+    if "schedul" in text:
+        return "Kubernetes Scheduler", "WARNING", "scheduler"
+    return "Kubernetes API / Workload", "WARNING", "workloads"
+
+
+def _event_message(bundle: AssessmentBundle, reason: str, cause: str) -> str:
+    for event in bundle.context.events:
+        if (event.event_type or "").lower() == "warning" and event.reason == reason:
+            if _event_cause(event) == cause:
+                message = re.sub(r"\s+", " ", (event.message or "").strip())
+                if message:
+                    return ellipsize(message, 180)
+    return f"Warning agregado: {reason}"
+
+
+def _impact_condition(reason: str, kind: str) -> tuple[str, str]:
+    reason_lower = reason.lower()
+    kind_lower = kind.lower()
+    if "hpa" in reason_lower or "metric" in reason_lower:
+        return "ScalingActive=False", "Auto-scaling bloqueado"
+    if "probe" in reason_lower:
+        return "Healthy=False", "Roteamento ao Pod interrompido"
+    if "mount" in reason_lower or "volume" in reason_lower:
+        return "VolumeNotMounted=True", "Pod pendente ou sem inicializacao"
+    if "image" in reason_lower or "pull" in reason_lower:
+        return "ContainerWaiting=True", "Inicializacao do container impedida"
+    if "schedul" in reason_lower:
+        return "Unschedulable=True", "Pod aguardando node elegivel"
+    if "restart" in reason_lower or "backoff" in reason_lower:
+        return "CrashLoop=True", "Disponibilidade degradada"
+    if kind_lower == "hpa":
+        return "ScalingActive=False", "Auto-scaling bloqueado"
+    if kind_lower in {"deployment", "statefulset", "daemonset"}:
+        return "Available=False", "Capacidade operacional reduzida"
+    return "Degraded=True", "Operacao do recurso degradada"
+
+
 def render_event_chain_png(
     bundle: AssessmentBundle | None,
     output_path: Path,
@@ -1482,56 +1529,230 @@ def render_event_chain_png(
     locale: str = "pt-BR",
 ) -> None:
     rows = event_chain_rows(bundle)
-    headings = ("Causa Detectada", "Evento Warning + Count", "Impacto Operacional / Workload")
-    gap, arrow_w = 16, 44
-    col_w = (WIDTH - OUTER_PADDING * 2 - 2 * arrow_w) / 3
-    xs = [OUTER_PADDING + index * (col_w + arrow_w) for index in range(3)]
-    font, line_h, pad = 13, 19, 14
-    max_chars = int((col_w - pad * 2) / (font * _MONO_CHAR_W))
+    cols = ((55, 340), (495, 360), (955, 390))
+    headers = (
+        ("Causa Raiz / Subsistema", "01 - SUBSISTEMA AFETADO"),
+        ("Eventos Warning Agregados", "02 - EVENTOS DO PLANO DE CONTROLE"),
+        ("Impacto no Recurso", "03 - IMPACTO FINAL"),
+    )
+    row_count = max(len(rows), 1)
+    row_h, row_gap = 190, 20
+    body_top = 288
+    height = max(260, body_top + row_count * row_h + (row_count - 1) * row_gap + 70)
+    drawing = _canvas("", height, locale)
 
-    table: list[list[list[str]]] = []
-    for reason, cause, count, impacts in rows or [("", "", 0, [])]:
-        if not reason:
-            cells = [[_t("Nenhum Warning agregado", locale)], [], []]
-        else:
-            cells = [
-                [_t(cause, locale)],
-                [f"{reason}: {count}"],
-                impacts or [_t("Impacto operacional a validar", locale)],
-            ]
-        table.append([
-            [line for item in cell for line in wrap_text_lines(item, max_chars, max_lines=3)]
-            for cell in cells
-        ])
-    row_heights = [max(max(len(cell), 1) for cell in row) * line_h + pad * 2 - 6 for row in table]
-    header_top, header_h = 90, 40
-    body_top = header_top + header_h + gap
-    height = int(body_top + sum(row_heights) + gap * (len(row_heights) - 1) + 60)
-    drawing = _canvas("Cadeia causal de eventos", height, locale)
-    for x, heading in zip(xs, headings, strict=True):
-        drawing.append(drawsvg.Rectangle(x, header_top, col_w, header_h, rx=10, fill=_THEME["surface"], stroke=_THEME["border"], stroke_width=1.5))
+    drawing.append(drawsvg.Text(
+        _t("Cadeia causal de eventos", locale), 30, WIDTH / 2, 66,
+        text_anchor="middle", fill=_THEME["text_primary"],
+        font_family="DejaVu Sans", font_weight="bold",
+    ))
+    subtitle_w = 470
+    drawing.append(drawsvg.Rectangle(
+        WIDTH / 2 - subtitle_w / 2, 82, subtitle_w, 34, rx=17,
+        fill="#FFFFFF", stroke="#CBD5E1", stroke_width=1.2,
+    ))
+    drawing.append(drawsvg.Text(
+        "FLUXO CAUSAL DE DIAGNOSTICO - KUBERNETES HPA & METRICS",
+        12, WIDTH / 2, centered_text_y(82, 34, 12),
+        text_anchor="middle", fill="#475569", font_family="DejaVu Sans",
+    ))
+
+    for (x, col_w), (heading, pill) in zip(cols, headers, strict=True):
         drawing.append(drawsvg.Text(
-            ellipsize(_t(heading, locale), int((col_w - pad * 2) / (16 * 0.6))), 16, x + pad,
-            centered_text_y(header_top, header_h, 16), fill=_THEME["text_primary"],
-            font_family="DejaVu Sans", font_weight="bold",
+            heading, 18, x + col_w / 2, 218, text_anchor="middle",
+            fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
         ))
+        pill_w = min(col_w - 40, len(pill) * 8.2 + 32)
+        drawing.append(drawsvg.Rectangle(
+            x + col_w / 2 - pill_w / 2, 232, pill_w, 32, rx=16,
+            fill="#FFFFFF", stroke="#CBD5E1", stroke_width=1.2,
+        ))
+        drawing.append(drawsvg.Text(
+            pill, 11, x + col_w / 2, centered_text_y(232, 32, 11),
+            text_anchor="middle", fill="#475569", font_family="DejaVu Sans",
+        ))
+
     y = body_top
-    for row, row_h in zip(table, row_heights, strict=True):
-        for column, (x, lines) in enumerate(zip(xs, row, strict=True)):
-            drawing.append(drawsvg.Rectangle(x, y, col_w, row_h, rx=10, fill="#FFFFFF", stroke=_THEME["border"], stroke_width=1.2))
-            for index, line in enumerate(lines):
+    display_rows = rows or [("", "", 0, [])]
+    for reason, cause, count, impacts in display_rows:
+        center_y = y + row_h / 2
+
+        if reason:
+            subsystem, severity, api_tag = _event_subsystem(reason, cause)
+            impact_text = impacts[0] if impacts else "Recurso/indisponivel"
+            kind, _, resource_name = impact_text.partition("/")
+        else:
+            subsystem = _t("Nenhum Warning agregado", locale)
+            severity = "INFO"
+            api_tag = "cluster-events"
+            kind, resource_name = "Recurso", "Sem recurso associado"
+
+        # Cause card
+        x, col_w = cols[0]
+        drawing.append(drawsvg.Rectangle(
+            x, y, col_w, row_h, rx=12, fill="#FEF2F2",
+            stroke="#FECACA", stroke_width=1.5,
+        ))
+        badge_w = 72 if severity == "CRITICAL" else 62
+        drawing.append(drawsvg.Rectangle(
+            x + 18, y + 18, badge_w, 24, rx=6,
+            fill="#DC2626" if severity == "CRITICAL" else "#F59E0B",
+        ))
+        drawing.append(drawsvg.Text(
+            severity, 11, x + 18 + badge_w / 2, y + 35,
+            text_anchor="middle", fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+        drawing.append(drawsvg.Rectangle(
+            x + 18 + badge_w + 8, y + 18, 82, 24, rx=6, fill="#475569",
+        ))
+        api_badge = "K8S API" if "API" in subsystem or "Metrics" in subsystem else "K8S"
+        drawing.append(drawsvg.Text(
+            api_badge, 10, x + 18 + badge_w + 49, y + 35,
+            text_anchor="middle", fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+        drawing.append(drawsvg.Rectangle(
+            x + col_w - 42, y + 24, 24, 18, rx=3,
+            fill="none", stroke="#475569", stroke_width=1.5,
+        ))
+        drawing.append(drawsvg.Line(
+            x + col_w - 39, y + 39, x + col_w - 21, y + 39,
+            stroke="#475569", stroke_width=1.5,
+        ))
+        drawing.append(drawsvg.Text(
+            ellipsize(subsystem, 34), 16, x + 18, y + 68,
+            fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+        ))
+        cause_lines = wrap_text_lines(cause, 43, max_lines=3) if reason else [
+            _t("Nenhum Warning agregado", locale),
+        ]
+        for index, line in enumerate(cause_lines):
+            drawing.append(drawsvg.Text(
+                line, 13, x + 18, y + 94 + index * 18,
+                fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+            ))
+        tags = (
+            f"[ API: {api_tag} ]",
+            f"[ Status: {severity.title()} ]",
+            f"[ Subsistema: {subsystem.lower()} ]",
+        )
+        for index, tag in enumerate(tags if reason else tags[:1]):
+            drawing.append(drawsvg.Rectangle(
+                x + 18, y + 132 + index * 22, 214 if index == 2 else 188, 20, rx=5,
+                fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1,
+            ))
+            drawing.append(drawsvg.Text(
+                tag, 11, x + 27, y + 146 + index * 22,
+                fill="#334155", font_family="DejaVu Sans Mono",
+            ))
+
+        # Warning card
+        x, col_w = cols[1]
+        drawing.append(drawsvg.Rectangle(
+            x, y, col_w, row_h, rx=12, fill="#FFF7ED",
+            stroke="#FDBA74", stroke_width=1.5,
+        ))
+        drawing.append(drawsvg.Rectangle(x + 18, y + 18, 74, 24, rx=6, fill="#DC2626"))
+        drawing.append(drawsvg.Text(
+            "WARNING", 10, x + 55, y + 35, text_anchor="middle",
+            fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+        count_text = f"[ x{count} ]"
+        count_w = max(56, len(count_text) * 9 + 10)
+        drawing.append(drawsvg.Rectangle(
+            x + col_w - 18 - count_w, y + 18, count_w, 24, rx=6, fill="#EA580C",
+        ))
+        drawing.append(drawsvg.Text(
+            count_text, 11, x + col_w - 18 - count_w / 2, y + 35,
+            text_anchor="middle", fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+        if reason:
+            drawing.append(drawsvg.Text(
+                ellipsize(reason, 34), 16, x + 18, y + 68,
+                fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+            ))
+            message_lines = wrap_text_lines(
+                _event_message(bundle, reason, cause), 44, max_lines=2,
+            )
+            for index, line in enumerate(message_lines):
                 drawing.append(drawsvg.Text(
-                    line, font, x + pad, y + pad + font + index * line_h - 4,
-                    fill=_THEME["text_primary"] if column == 1 else _THEME["text_secondary"],
-                    font_family="DejaVu Sans Mono", font_weight="bold" if column == 1 else "normal",
+                    line, 12, x + 18, y + 94 + index * 17,
+                    fill=_THEME["text_secondary"], font_family="DejaVu Sans",
                 ))
-        if any(row[1]):
-            arrow_y = y + row_h / 2
-            for x in (xs[0] + col_w, xs[1] + col_w):
-                x1, x2 = x + 8, x + arrow_w - 8
-                drawing.append(drawsvg.Line(x1, arrow_y, x2 - 6, arrow_y, stroke=_THEME["high"], stroke_width=3))
-                drawing.append(drawsvg.Lines(x2 - 9, arrow_y - 6, x2, arrow_y, x2 - 9, arrow_y + 6, close=True, fill=_THEME["high"]))
-        y += row_h + gap
+            tags = (f"[ count: {count} ]", f"[ event: {reason} ]")
+            for index, tag in enumerate(tags):
+                tag_w = min(col_w - 36, max(150, len(tag) * 7.2 + 14))
+                drawing.append(drawsvg.Rectangle(
+                    x + 18, y + 132 + index * 23, tag_w, 20, rx=5,
+                    fill="#FFFFFF", stroke="#FECACA", stroke_width=1,
+                ))
+                drawing.append(drawsvg.Text(
+                    tag, 11, x + 27, y + 146 + index * 23,
+                    fill="#334155", font_family="DejaVu Sans Mono",
+                ))
+        else:
+            drawing.append(drawsvg.Text(
+                _t("Nenhum Warning agregado", locale), 16, x + 18, y + 68,
+                fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
+            ))
+
+        # Impact card
+        x, col_w = cols[2]
+        drawing.append(drawsvg.Rectangle(
+            x, y, col_w, row_h, rx=12, fill="#FEFCE8",
+            stroke="#FDE047", stroke_width=1.5,
+        ))
+        drawing.append(drawsvg.Rectangle(
+            x + 18, y + 18, 92, 24, rx=6,
+            fill="#F59E0B" if reason else "#94A3B8",
+        ))
+        drawing.append(drawsvg.Text(
+            "DEGRADADO" if reason else "SEM IMPACTO", 10,
+            x + 64, y + 35, text_anchor="middle",
+            fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+        kind_badge = kind.upper() if reason else "N/A"
+        if len(kind_badge) > 12:
+            kind_badge = ellipsize(kind_badge, 12)
+        drawing.append(drawsvg.Rectangle(
+            x + 118, y + 18, 74, 24, rx=6, fill="#475569",
+        ))
+        drawing.append(drawsvg.Text(
+            kind_badge, 10, x + 155, y + 35, text_anchor="middle",
+            fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
+        ))
+        name_lines = wrap_text_lines(resource_name, 48, max_lines=2)
+        for index, name_line in enumerate(name_lines):
+            drawing.append(drawsvg.Text(
+                name_line, 13, x + 18, y + 68 + index * 18,
+                fill=_THEME["text_primary"], font_family="DejaVu Sans Mono", font_weight="bold",
+            ))
+        condition, effect = _impact_condition(reason, kind)
+        drawing.append(drawsvg.Rectangle(
+            x + 18, y + 102, col_w - 36, 28, rx=5,
+            fill="#FEF9C3", stroke="#E0C96A", stroke_width=1,
+        ))
+        drawing.append(drawsvg.Text(
+            condition, 12, x + 28, y + 121,
+            fill="#334155", font_family="DejaVu Sans Mono",
+        ))
+        effect_lines = wrap_text_lines(effect, 44, max_lines=2)
+        for index, line in enumerate(effect_lines):
+            drawing.append(drawsvg.Text(
+                line, 12, x + 18, y + 146 + index * 17,
+                fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+            ))
+        # Orthogonal arrows in the fixed corridors.
+        drawing.append(drawsvg.Line(395, center_y, 477, center_y, stroke="#475569", stroke_width=2.5))
+        drawing.append(drawsvg.Lines(
+            477, center_y - 6, 495, center_y, 477, center_y + 6, close=True, fill="#475569",
+        ))
+        drawing.append(drawsvg.Line(855, center_y, 937, center_y, stroke="#475569", stroke_width=2.5))
+        drawing.append(drawsvg.Lines(
+            937, center_y - 6, 955, center_y, 937, center_y + 6, close=True, fill="#475569",
+        ))
+
+        y += row_h + row_gap
+
     _footer(drawing, "Eventos agregados por (Reason, causa resumida)", locale)
     save_drawing(drawing, output_path)
 
