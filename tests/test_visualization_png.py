@@ -68,16 +68,22 @@ def test_workload_sizing_memory_request_and_limit_use_distinct_bar_colors(tmp_pa
     memory_rectangles = [
         element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
         if element.get("fill") in ("#5EEAD4", "#0F766E")
-        and element.get("height") == "24"
+        and float(element.get("width", "0")) > 20
     ]
     fills = {element.get("fill") for element in memory_rectangles}
     widths = {
         element.get("fill"): float(element.get("width", "0"))
         for element in memory_rectangles
     }
+    heights = {
+        element.get("fill"): float(element.get("height", "0"))
+        for element in memory_rectangles
+    }
 
     assert fills == {"#5EEAD4", "#0F766E"}
     assert widths["#5EEAD4"] > widths["#0F766E"]
+    assert heights["#0F766E"] == pytest.approx(24 * 0.95 * 0.9 * 0.7)
+    assert heights["#5EEAD4"] == pytest.approx(heights["#0F766E"] * 1.4)
 
 
 def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:

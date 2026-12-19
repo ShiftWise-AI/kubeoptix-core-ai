@@ -693,15 +693,19 @@ def render_workload_sizing_png(
             maximum = _nice_resource_max(scale_values, resource)
             plot_left = card_x + 24 + name_width + 10
             plot_width = 640 - 24 - name_width - 10 - text_width - 24
+            request_height = 24 * 0.95 * 0.9 * 0.7
+            limit_height = request_height * 1.4
             if limit is not None:
                 limit_width = plot_width * min(limit / maximum, 1)
                 drawing.append(drawsvg.Rectangle(
-                    plot_left, y, limit_width, 24, rx=5, fill=limit_color,
+                    plot_left, y - (limit_height - 24) / 2,
+                    limit_width, limit_height, rx=5, fill=limit_color,
                 ))
             if request is not None:
                 request_width = plot_width * min(request / maximum, 1)
                 drawing.append(drawsvg.Rectangle(
-                    plot_left, y, request_width, 24, rx=5, fill=request_color,
+                    plot_left, y + (24 - request_height) / 2,
+                    request_width, request_height, rx=5, fill=request_color,
                 ))
 
             pill_x = plot_left + plot_width + 10
