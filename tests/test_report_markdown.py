@@ -104,7 +104,9 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     assert "### Worknodes e topologia" in md
     assert "| Nó | Pool | Região | Zona | Datacenter | Papel | Recursos alloc |" in md
     assert "### Distribuição observada por datacenter" in md
-    assert "Completude e frescor" in md
+    main, appendix = md.split("\n# Apêndices\n", 1)
+    assert "### Completude e frescor" not in main
+    assert "### Completude e frescor" in appendix
     assert "### Perfis declarados de containers" in md
     assert "### HPA (Horizontal Pod Autoscaler)" in md
     assert "| Métrica | Request | Limit | Razão |" in md

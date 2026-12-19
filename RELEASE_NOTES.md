@@ -52,6 +52,8 @@
 
 ### Fixed
 
+- Moved the “Completeness and freshness” collection-quality item from the main
+  report body to Appendix C while preserving its content and formatting. (#99)
 - Missing or incomplete data is no longer converted into negative findings
   without supporting evidence. Reports now expose evidence states and
   Havaster collection limitations explicitly. (#62)

@@ -2969,10 +2969,6 @@ class MarkdownReportGenerator:
             "",
             _md_table(("Item", "Resultado"), scope_rows),
             "",
-            "### Completude e frescor",
-            "",
-            _collection_quality_section(report.collection_metadata, self._locale),
-            "",
             "### Método",
             "",
             _md_table(
@@ -3236,6 +3232,10 @@ class MarkdownReportGenerator:
             _references_section(),
             "",
             "## Apêndice C — Métodos, regras e modelos",
+            "",
+            "### Completude e frescor",
+            "",
+            _collection_quality_section(report.collection_metadata, self._locale),
             "",
             _md_table(
                 ("ID/versão", "Tipo", "Inputs", "Parâmetros", "Limitação"),
