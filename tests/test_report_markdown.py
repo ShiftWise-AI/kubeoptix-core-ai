@@ -95,6 +95,33 @@ def analysis_tree(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_section14_subsections_and_caption(
+    analysis_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    ml_finding = bundle.analysis.findings[0].model_copy(update={
+        "id": "ML-TEST-001", "category": "MLANOM",
+    })
+    bundle = replace(bundle, analysis=bundle.analysis.model_copy(update={
+        "findings": (ml_finding,),
+    }))
+    markdown = MarkdownReportGenerator(locale).generate(bundle)
+    labels = CHARTS_AND_CAPTIONS[locale]
+    figure = labels["figures"]["fig_ml_insights"]
+    positions = [
+        markdown.index(f"### {labels['section14']['sub_ml_title']}"),
+        markdown.index(labels["section14"]["sub_ml_intro"]),
+        markdown.index(f"![{figure['alt']}][fig-ml-insights]"),
+        markdown.index(figure["caption"]),
+        markdown.index(f"### {labels['section14']['sub_findings_title']}"),
+        markdown.index("#### ML-TEST-001"),
+    ]
+    assert positions == sorted(positions)
+    assert "\n> " in markdown[positions[-2]:positions[-1]]
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_empty_namespace_suppresses_inapplicable_figures(
     analysis_tree: Path, tmp_path: Path, locale: str,
 ) -> None:

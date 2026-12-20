@@ -838,8 +838,9 @@ def test_ml_insights_lists_every_workload_and_flags_batch_exclusion(tmp_path: Pa
     )
     assert not any("…" in text for text in texts)
     labels = [text for text in _elements(path, "text") if (text.text or "").startswith(("P10 ", "P50 ", "P90 "))]
-    xs = sorted(float(text.get("x", "0")) for text in labels)
-    assert len(xs) == 3 and all(b - a >= 96 for a, b in zip(xs, xs[1:]))
+    assert len(labels) == 3
+    assert labels[0].get("text-anchor") == "end"
+    assert float(labels[1].get("y", "0")) > float(labels[0].get("y", "0"))
     panels = [
         rect for rect in _elements(path, "rect")
         if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
@@ -882,9 +883,9 @@ def test_ml_insights_renders_anomaly_score_and_each_fleet_metric(tmp_path: Path)
     assert float(fleet.attrib["y"]) + float(fleet.attrib["height"]) < float(svg.getroot().attrib["height"])
     assert svg.getroot().get("width") == "1400"
     assert rects[0].get("fill") == "#FFFFFF"
-    bands = [rect for rect in rects if rect.get("fill") == "#DBEAFE"]
-    pins = [circle for circle in _elements(path, "circle") if circle.get("fill") == "#EA580C"]
-    medians = [line for line in _elements(path, "path") if line.get("stroke") == "#1D4ED8"]
+    bands = [rect for rect in rects if rect.get("fill") == "#DBEAFE" and rect.get("stroke") is None]
+    pins = [circle for circle in _elements(path, "circle") if circle.get("fill") == "#EA580C" and circle.get("r") == "8"]
+    medians = [line for line in _elements(path, "path") if line.get("stroke") == "#1D4ED8" and line.get("stroke-width") == "2"]
     for band, pin, median, pin_fraction, median_fraction in zip(
         bands, pins, medians, (800 / 600, 384 / 640), (200 / 600, 128 / 640), strict=True,
     ):
@@ -893,6 +894,63 @@ def test_ml_insights_renders_anomaly_score_and_each_fleet_metric(tmp_path: Path)
         assert float(pin.attrib["cy"]) == pytest.approx(float(band.attrib["y"]) + float(band.attrib["height"]) / 2)
         median_x = float(re.search(r"-?\d+(?:\.\d+)?", median.attrib["d"])[0])
         assert median_x == pytest.approx(x + width * median_fraction)
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_ml_insights_legends_match_cluster_and_fleet_symbols(tmp_path: Path, locale: str) -> None:
+    findings = [
+        _finding("MLCLUST", evidence=(("Composição dos grupos", "[api, web]; [worker]"),)),
+        _finding("MLFLEET", workload="api", evidence=(("Feature: replicas", "valor=5, P10=1, P50=2, P90=3"),)),
+    ]
+    path = tmp_path / "legends.png"
+    report_charts.render_ml_insights_png(_bundle(findings=findings), path, locale=locale)
+    labels = CHARTS_AND_CAPTIONS[locale]["section14"]
+    texts = {element.text for element in _elements(path, "text")}
+    assert labels["kmeans_leg_group"].format(n=1) + " (2)" in texts
+    assert labels["kmeans_leg_singleton"] in texts
+    assert labels["kmeans_features_note"] in texts
+    assert all(labels[key] in texts for key in (
+        "fleet_leg_band", "fleet_leg_median", "fleet_leg_outlier", "fleet_leg_deviation",
+    ))
+    rects = _elements(path, "rect")
+    group_chip = next(rect for rect in rects if rect.get("rx") == "3" and rect.get("stroke") == "#94A3B8")
+    group_pills = [rect for rect in rects if rect.get("rx") == "12" and rect.get("fill") == group_chip.get("fill")]
+    assert len(group_pills) == 2
+    assert any(rect.get("fill") == "#F1F5F9" and rect.get("stroke") == "#64748B" and rect.get("rx") == "12" for rect in rects)
+    assert any(rect.get("fill") == "#DBEAFE" and rect.get("stroke") == "#93C5FD" for rect in rects)
+    assert any(rect.get("fill") == "#F97316" and rect.get("height") == "6" for rect in rects)
+    assert any(circle.get("fill") == "#EA580C" and circle.get("r") == "5" for circle in _elements(path, "circle"))
+    assert any(line.get("stroke") == "#1D4ED8" and line.get("stroke-width") == "2.5" for line in _elements(path, "path"))
+
+
+@pytest.mark.parametrize(
+    ("percentiles", "expected"),
+    [
+        ("P10=1, P50=1, P90=1", ("P10/P50/P90 = 1",)),
+        ("P10=1, P50=1, P90=3", ("P10 1", "P50 1", "P90 3")),
+        ("P10=1, P50=3, P90=3", ("P10 1", "P50 3", "P90 3")),
+        ("P10=1, P50=1.01, P90=1.02", ("P10 1", "P50 1.01", "P90 1.02")),
+    ],
+)
+def test_ml_percentile_labels_do_not_collide(
+    tmp_path: Path, percentiles: str, expected: tuple[str, ...],
+) -> None:
+    path = tmp_path / "percentiles.png"
+    finding = _finding("MLFLEET", workload="api", evidence=(("Feature: replicas", f"valor=100, {percentiles}"),))
+    report_charts.render_ml_insights_png(_bundle(findings=[finding]), path)
+    labels = [
+        element for element in _elements(path, "text")
+        if (element.text or "").startswith(("P10 ", "P50 ", "P90 ", "P10/P50/P90"))
+    ]
+    assert tuple(element.text for element in labels) == expected
+    if len(labels) == 3:
+        p10, p50, p90 = labels
+        assert float(p50.attrib["y"]) > float(p10.attrib["y"])
+        if float(p90.attrib["x"]) - float(p50.attrib["x"]) < 52:
+            assert p90.get("text-anchor") == "start"
+            assert float(p90.attrib["y"]) < float(p50.attrib["y"])
+        if float(p50.attrib["x"]) - float(p10.attrib["x"]) < 52:
+            assert p10.get("text-anchor") == "end"
 
 
 def test_ml_insights_keeps_long_anomalous_workload_inside_one_of_three_cards(tmp_path: Path) -> None:
@@ -908,7 +966,7 @@ def test_ml_insights_keeps_long_anomalous_workload_inside_one_of_three_cards(tmp
     _, *cards = [rect for rect in rects if rect.get("stroke") == "#E2E8F0"]
     assert len(cards) == 3 and len({card.get("y") for card in cards}) == 1
     middle = cards[1]
-    chip = [rect for rect in rects if rect.get("fill") == "#EFF6FF"][1]
+    chip = [rect for rect in rects if rect.get("fill") == "#F1F5F9" and rect.get("rx") == "12"][1]
     badge = next(rect for rect in rects if rect.get("fill") == "#FFF7ED")
     assert float(chip.attrib["height"]) > 25
     assert float(badge.attrib["x"]) + float(badge.attrib["width"]) < (

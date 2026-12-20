@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import colorsys
 import logging
 import math
 import re
@@ -1686,19 +1687,6 @@ def _fleet_markers(
     return markers
 
 
-def _spread_labels(positions: list[float], min_gap: float, low: float, high: float) -> list[float]:
-    """Shift label centres apart so neighbouring labels never overlap."""
-    order = sorted(range(len(positions)), key=positions.__getitem__)
-    placed = [min(high, max(low, value)) for value in positions]
-    for previous, current in zip(order, order[1:]):
-        placed[current] = max(placed[current], placed[previous] + min_gap)
-    if order and placed[order[-1]] > high:
-        placed[order[-1]] = high
-        for previous, current in zip(reversed(order[:-1]), reversed(order[1:])):
-            placed[previous] = min(placed[previous], placed[current] - min_gap)
-    return placed
-
-
 def render_ml_insights_png(
     bundle: AssessmentBundle | None,
     output_path: Path,
@@ -1706,10 +1694,13 @@ def render_ml_insights_png(
     locale: str = "pt-BR",
 ) -> None:
     from kubeoptix_core_ai.ml.features import (
+        FEATURE_NAMES,
         infer_workload_role,
         is_clustering_eligible,
     )
+    from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, validate_locale
 
+    chart_text = CHARTS_AND_CAPTIONS[validate_locale(locale)]["section14"]
     findings = _bundle_findings(bundle)
     workloads = _bundle_workloads(bundle)
     by_name = {workload.name: workload for workload in workloads}
@@ -1736,6 +1727,28 @@ def render_ml_insights_png(
     if len(cluster_rows) > 1 and len(cluster_rows[-1]) == 1:
         cluster_rows[-1].insert(0, cluster_rows[-2].pop())
     content_w = panel_w - panel_pad * 2
+    cluster_colors = [
+        "#{:02X}{:02X}{:02X}".format(
+            *(round(component * 255) for component in colorsys.hls_to_rgb(index / len(groups), 0.88, 0.65))
+        )
+        for index in range(len(groups))
+    ]
+    legend_items = [
+        (chart_text["kmeans_leg_group"].format(n=index) + f" ({len(names)})",
+         cluster_colors[index - 1], "#94A3B8")
+        for index, names in enumerate(groups, 1) if len(names) > 1
+    ]
+    legend_items.append((chart_text["kmeans_leg_singleton"], "#F1F5F9", "#64748B"))
+    legend_rows: list[list[tuple[str, str, str]]] = [[]]
+    legend_width = 0.0
+    for item in legend_items:
+        item_width = 34 + len(item[0]) * 7.5
+        if legend_rows[-1] and legend_width + item_width > content_w:
+            legend_rows.append([])
+            legend_width = 0
+        legend_rows[-1].append(item)
+        legend_width += item_width
+    legend_height = len(legend_rows) * 28
 
     def pills(names: list[str], width: float) -> list[tuple[list[str], str]]:
         result = []
@@ -1756,12 +1769,13 @@ def render_ml_insights_png(
     other_pills = pills(other_names, content_w)
     upper_height = max(
         124,
-        52 + sum(row_height + 14 for _, row_height, _ in rows)
-        + (28 + _ml_pills_height(other_pills) if other_pills else 0) + 34,
+        52 + legend_height + sum(row_height + 14 for _, row_height, _ in rows)
+        + (28 + _ml_pills_height(other_pills) if other_pills else 0)
+        + (28 if not groups and not other_names else 0) + 92,
     )
     fleet_markers = _fleet_markers(findings)
     fleet_top = upper_top + upper_height + 18
-    fleet_height = 54 + 118 * len(fleet_markers) + 20 if fleet_markers else 0
+    fleet_height = 86 + 145 * len(fleet_markers) + 20 if fleet_markers else 0
     height = (fleet_top + fleet_height if fleet_markers else upper_top + upper_height) + 44
     drawing = _canvas("Insights estatísticos e ML", height, locale, subtitle)
 
@@ -1775,6 +1789,16 @@ def render_ml_insights_png(
         font_family="DejaVu Sans", font_weight="bold",
     ))
     y = upper_top + 52
+    for legend_row in legend_rows:
+        x = upper_x + panel_pad
+        for label, fill, stroke in legend_row:
+            drawing.append(drawsvg.Rectangle(x, y, 14, 14, rx=3, fill=fill, stroke=stroke))
+            drawing.append(drawsvg.Text(
+                label, 12, x + 20, y + 12,
+                fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+            ))
+            x += 34 + len(label) * 7.5
+        y += 28
     cluster_index = 0
     for card_w, row_height, cards in rows:
         for column, (names, items) in enumerate(cards):
@@ -1792,13 +1816,15 @@ def render_ml_insights_png(
                 ellipsize(cluster_label, 42), 15, x + 14, y + 27,
                 fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
             ))
-            _draw_ml_pills(drawing, x + 14, y + 39, items)
+            fill = "#F1F5F9" if len(names) == 1 else cluster_colors[cluster_index - 1]
+            stroke = "#64748B" if len(names) == 1 else "#94A3B8"
+            _draw_ml_pills(drawing, x + 14, y + 39, items, fill=fill, stroke=stroke)
         y += row_height + 14
 
     if not groups and not other_names:
         drawing.append(drawsvg.Text(
             _t("Nenhum workload agrupado por K-Means.", locale), 14,
-            upper_x + panel_pad, upper_top + 78, fill=_THEME["text_secondary"],
+            upper_x + panel_pad, y + 20, fill=_THEME["text_secondary"],
             font_family="DejaVu Sans",
         ))
     if other_pills:
@@ -1808,11 +1834,20 @@ def render_ml_insights_png(
             fill=_THEME["text_secondary"], font_family="DejaVu Sans", font_weight="bold",
         ))
         _draw_ml_pills(drawing, upper_x + panel_pad, other_y + 12, other_pills)
-    note_y = upper_top + upper_height - 18
+    note_y = upper_top + upper_height - 72
     drawing.append(drawsvg.Text(
         _t("Workloads contínuos avaliados: {count}.", locale).format(count=continuous_count),
         12, upper_x + panel_pad, note_y, fill=_THEME["text_muted"], font_family="DejaVu Sans",
     ))
+    drawing.append(drawsvg.Text(
+        chart_text["kmeans_features_note"], 11, upper_x + panel_pad, note_y + 18,
+        fill="#64748B", font_family="DejaVu Sans",
+    ))
+    for index, line in enumerate(wrap(", ".join(FEATURE_NAMES), 175, break_long_words=False)):
+        drawing.append(drawsvg.Text(
+            line, 10, upper_x + panel_pad, note_y + 34 + index * 14,
+            fill="#64748B", font_family="DejaVu Sans Mono",
+        ))
     if fleet_markers:
         _draw_fleet_panel(drawing, fleet_top, fleet_height, fleet_markers, locale)
     _footer(drawing, "Análise estatística local", locale)
@@ -1829,11 +1864,12 @@ def _anomaly_badge_width(label: str) -> float:
 
 def _draw_ml_pills(
     drawing: drawsvg.Drawing, x: float, y: float, items: list[tuple[list[str], str]],
+    *, fill: str = "#EFF6FF", stroke: str = "none",
 ) -> None:
     for lines, badge in items:
         height = 25 + 16 * (len(lines) - 1)
         width = max(92, max(map(len, lines)) * 12 * _MONO_CHAR_W + 18)
-        drawing.append(drawsvg.Rectangle(x, y, width, height, rx=12, fill="#EFF6FF"))
+        drawing.append(drawsvg.Rectangle(x, y, width, height, rx=12, fill=fill, stroke=stroke))
         for index, line in enumerate(lines):
             drawing.append(drawsvg.Text(
                 line, 12, x + 9, centered_text_y(y + 16 * index, 25, 12),
@@ -1860,6 +1896,9 @@ def _draw_fleet_panel(
     markers: list[tuple[str, str, dict[str, float], dict[str, str]]],
     locale: str,
 ) -> None:
+    from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, validate_locale
+
+    chart_text = CHARTS_AND_CAPTIONS[validate_locale(locale)]["section14"]
     panel_x, panel_w, panel_pad = OUTER_PADDING, WIDTH - OUTER_PADDING * 2, 20
     drawing.append(drawsvg.Rectangle(
         panel_x, top, panel_w, height, rx=10,
@@ -1870,9 +1909,26 @@ def _draw_fleet_panel(
         19, panel_x + panel_pad, top + 34,
         fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
     ))
-    axis_left, axis_right = panel_x + 300, panel_x + panel_w - panel_pad
+    legend_y = top + 50
+    legend_x = panel_x + 24
+    for kind, key in (
+        ("band", "fleet_leg_band"), ("median", "fleet_leg_median"),
+        ("outlier", "fleet_leg_outlier"), ("deviation", "fleet_leg_deviation"),
+    ):
+        if kind == "band":
+            drawing.append(drawsvg.Rectangle(legend_x, legend_y, 18, 14, fill="#DBEAFE", stroke="#93C5FD"))
+        elif kind == "median":
+            drawing.append(drawsvg.Line(legend_x + 9, legend_y, legend_x + 9, legend_y + 14, stroke="#1D4ED8", stroke_width=2.5))
+        elif kind == "outlier":
+            drawing.append(drawsvg.Circle(legend_x + 9, legend_y + 7, 5, fill="#EA580C"))
+        else:
+            drawing.append(drawsvg.Rectangle(legend_x, legend_y + 4, 18, 6, fill="#F97316"))
+        label = chart_text[key]
+        drawing.append(drawsvg.Text(label, 12, legend_x + 25, legend_y + 12, fill="#475569", font_family="DejaVu Sans"))
+        legend_x += 45 + len(label) * 7.5
+    axis_left, axis_right = panel_x + 300, panel_x + panel_w - 150
     for index, (workload, feature, values, texts) in enumerate(markers):
-        row_top = top + 46 + index * 118
+        row_top = top + 82 + index * 145
         metric = feature
         if feature.startswith("cpu_"):
             metric = "CPU"
@@ -1905,24 +1961,36 @@ def _draw_fleet_panel(
         p10_x, _, p90_x = positions
         if p90_x > p10_x:
             drawing.append(drawsvg.Rectangle(p10_x, line_y - 10, p90_x - p10_x, 20, fill="#DBEAFE"))
-        label_x = _spread_labels(positions, 96, axis_left + 40, axis_right - 40)
-        for key, x, text_x in zip(keys, positions, label_x, strict=True):
-            if abs(x - text_x) > 2:
-                drawing.append(drawsvg.Line(
-                    x, line_y - 17, text_x, row_top + 29,
-                    stroke="#94A3B8", stroke_width=1,
-                ))
+        if values["P10"] == values["P50"] == values["P90"]:
             drawing.append(drawsvg.Text(
-                f"{key} {texts[key]}", 11, text_x, row_top + 28,
+                f"P10/P50/P90 = {texts['P50']}", 11, positions[1], line_y - 20,
                 fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
                 font_weight="bold", text_anchor="middle",
             ))
+        else:
+            labels = [f"{key} {texts[key]}" for key in keys]
+            close_left = positions[1] - positions[0] < max(52, (len(labels[0]) + len(labels[1])) * 11 * _MONO_CHAR_W / 2)
+            close_right = positions[2] - positions[1] < max(52, (len(labels[1]) + len(labels[2])) * 11 * _MONO_CHAR_W / 2)
+            for index_label, (label, x) in enumerate(zip(labels, positions, strict=True)):
+                below = index_label == 1 and (close_left or close_right)
+                anchor = "end" if index_label == 0 and close_left else (
+                    "start" if index_label == 2 and close_right else "middle"
+                )
+                drawing.append(drawsvg.Text(
+                    label, 11, x, line_y + 26 if below else line_y - 20,
+                    fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
+                    font_weight="bold", text_anchor=anchor,
+                ))
         # Draw P50 last so it stays visible when two or more percentiles coincide.
         for x, color in ((p10_x, "#94A3B8"), (p90_x, "#94A3B8"), (positions[1], "#1D4ED8")):
             drawing.append(drawsvg.Line(
                 x, line_y - 13, x, line_y + 13, stroke=color, stroke_width=2,
             ))
         value_x = scale(values["valor"])
+        drawing.append(drawsvg.Rectangle(
+            min(value_x, positions[1]), line_y + 11, abs(value_x - positions[1]), 6,
+            fill="#F97316",
+        ))
         drawing.append(drawsvg.Line(
             value_x, line_y - 18, value_x, line_y + 18,
             stroke="#EA580C", stroke_width=2,
@@ -1933,10 +2001,10 @@ def _draw_fleet_panel(
         label_value_x = min(max(value_x, axis_left + half_label), axis_right - half_label)
         if abs(value_x - label_value_x) > 2:
             drawing.append(drawsvg.Line(
-                value_x, line_y + 18, label_value_x, line_y + 24,
+                value_x, line_y + 18, label_value_x, line_y + 39,
                 stroke="#EA580C", stroke_width=1,
             ))
         drawing.append(drawsvg.Text(
-            value_label, 11, label_value_x, line_y + 36, fill="#9A3412",
+            value_label, 11, label_value_x, line_y + 51, fill="#9A3412",
             font_family="DejaVu Sans Mono", font_weight="bold", text_anchor="middle",
         ))

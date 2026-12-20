@@ -2118,6 +2118,7 @@ def _ml_insights_section(
         return ""
 
     labels = _ml_scope_labels(locale)
+    chart_text = CHARTS_AND_CAPTIONS[locale]
     has_fleet = any(
         finding.category == "MLFLEET"
         or (
@@ -2130,11 +2131,18 @@ def _ml_insights_section(
         for finding in ml_findings
     )
     blocks = [
-        f"### 14.1. {labels['title']}",
+        f"### {chart_text['section14']['sub_ml_title']}",
+        "",
+        chart_text["section14"]["sub_ml_intro"],
+        "",
+        emit_markdown_figure(
+            chart_text["figures"]["fig_ml_insights"]["alt"],
+            "fig-ml-insights",
+            chart_text["common"]["caption_prefix"],
+            chart_text["figures"]["fig_ml_insights"]["caption"],
+        ) if workloads else "",
         "",
         f"*{labels['fleet_question'] if has_fleet else labels['local_question']}*",
-        "",
-        f"![{labels['alt']}][fig-ml-insights]" if workloads else "",
         "",
         f"**{labels['reading']} ({labels['scope']}: {len(workloads)} {labels['workloads_local']}):**",
     ]
@@ -2377,7 +2385,7 @@ def _prioritized_findings_section(
                 source_ids,
             ))
             continue
-        blocks.extend([f"### {primary.id}", ""])
+        blocks.extend([f"#### {primary.id}", ""])
         if count > 1:
             ids_line = ", ".join(f"`{item.id}`" for item in group)
             occurrences = (
@@ -2442,7 +2450,7 @@ def _prioritized_findings_section(
         ])
     if informative:
         blocks.extend([
-            "### Achados Informativos",
+            "#### Achados Informativos",
             "",
             _md_table(("Regra / IDs", "Categoria", "Recursos afetados", "Resumo", "Fontes"), informative),
         ])
@@ -4469,12 +4477,8 @@ class MarkdownReportGenerator:
             "",
             _ml_insights_section(report.findings, ctx.workloads, self._locale),
             "",
-            (
-                f"### 14.2. {_ml_scope_labels(self._locale)['prioritized']}"
-                if any(finding.id.startswith("ML-") for finding in report.findings)
-                else ""
-            ),
-            "" if any(finding.id.startswith("ML-") for finding in report.findings) else "",
+            f"### {CHARTS_AND_CAPTIONS[self._locale]['section14']['sub_findings_title']}",
+            "",
             _prioritized_findings_section(prioritized, sources, self._locale, ctx.workloads),
             "",
             "---",
