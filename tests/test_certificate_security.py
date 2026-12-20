@@ -46,6 +46,7 @@ from kubeoptix_core_ai.report.markdown import (
     _certificate_assessment_section,
     write_assessment_pdf,
 )
+from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard, render_certificate_dashboard
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
@@ -491,11 +492,16 @@ def test_certificate_dashboard_image_and_inventory(
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     section = _certificate_assessment_section(
         bundle.context, "pt-BR", bundle.generated_at,
-        assets_dir=tmp_path / "assets", assets_prefix="assets",
+        assets_dir=tmp_path / "assets",
     )
-    assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
+    labels = CHARTS_AND_CAPTIONS["pt-BR"]
+    figure = labels["figures"]["fig_certificate_dashboard"]
+    assert f"![{figure['alt']}][fig-certificate-dashboard]" in section
+    assert f"{labels['common']['caption_prefix']}:* {figure['caption']}" in section
     assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
+    assert "data:image/png;base64," in embed_markdown_images(
+        section, markdown_dir=tmp_path, reference_dir=tmp_path / "assets",
+    )
     assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até |" in section
     assert "| Certificado | Dias restantes | Estado do ciclo de vida | Classificação quântica |" in section
     assert "Chave pública: Desconhecido; Assinatura: Desconhecido" in section

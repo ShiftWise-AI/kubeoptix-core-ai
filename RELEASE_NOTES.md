@@ -4,6 +4,10 @@
 
 ### Added
 
+- Added localized editorial captions and descriptive alt text to every report
+  figure, including capacity, QoS, certificates, and proposed namespace
+  architectures. Figure references and Base64 definitions remain limited to
+  images used by the current report across all four supported locales. (#140)
 - Added localized Section 14 subsections and an editorial caption for ML
   insights. The chart now identifies K-Means groups and singleton profiles,
   lists evaluated features, explains fleet percentile symbols, and prevents

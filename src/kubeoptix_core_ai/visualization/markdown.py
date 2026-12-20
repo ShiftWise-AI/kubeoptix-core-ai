@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from kubeoptix_core_ai.visualization.models import VisualizationSpec, VisualizationStatus
@@ -21,6 +22,18 @@ _CODE_RE = re.compile(r"```[^\n]*\n[\s\S]*?```|`[^`\n]*`")
 _REFERENCE_IMAGE_RE = re.compile(
     r"!\[(?:\\.|[^\]\\])*\]\[([A-Za-z0-9][A-Za-z0-9._-]*)\]"
 )
+_FIGURE_REFERENCE_IDS = {
+    "namespace_architecture": "fig-arch",
+    "ns_requests_allocatable": "fig-capacity",
+    "qos_distribution": "fig-qos",
+    "findings_pareto": "fig-findings-pareto",
+    "workload_scorecard": "fig-workload-scorecard",
+    "workload_sizing": "fig-workload-sizing",
+    "quota_saturation": "fig-quota-saturation",
+    "network_exposure": "fig-network-exposure",
+    "event_chain": "fig-event-chain",
+    "ml_insights": "fig-ml-insights",
+}
 
 
 class ImageReferenceCollector:
@@ -88,19 +101,6 @@ def embed_markdown_images(
         match.lower() for match in re.findall(r"(?m)^ {0,3}\[([^\]]+)\]:", content)
     }
     references: dict[str, str] = {}
-    aliases = {
-        "namespace_architecture": "fig-arch",
-        "ns_requests_allocatable": "fig-capacity",
-        "qos_distribution": "fig-qos",
-        "findings_pareto": "fig-findings-pareto",
-        "workload_scorecard": "fig-workload-scorecard",
-        "workload_sizing": "fig-workload-sizing",
-        "quota_saturation": "fig-quota-saturation",
-        "network_exposure": "fig-network-exposure",
-        "event_chain": "fig-event-chain",
-        "ml_insights": "fig-ml-insights",
-    }
-
     def replace(ref: str, alt: str) -> str | None:
         if ref.startswith("data:image/png;base64,"):
             png = base64.b64decode(ref.removeprefix("data:image/png;base64,"), validate=True)
@@ -112,7 +112,10 @@ def embed_markdown_images(
             if not image_path.is_file():
                 return None
             png = image_path.read_bytes()
-            candidate = aliases.get(image_path.stem, "fig-" + re.sub(r"[^a-z0-9.-]+", "-", image_path.stem.lower()).strip("-"))
+            candidate = _FIGURE_REFERENCE_IDS.get(
+                image_path.stem,
+                "fig-" + re.sub(r"[^a-z0-9.-]+", "-", image_path.stem.lower()).strip("-"),
+            )
         if ref not in references:
             figure_id = candidate
             suffix = 2
@@ -135,7 +138,14 @@ def embed_markdown_images(
         alt, figure_id = match.group(1), match.group(2)
         if markdown_dir is None or figure_id.lower() in existing:
             return match.group(0)
-        stem = figure_id.removeprefix("fig-").replace("-", "_")
+        reverse_aliases = {
+            reference_id: stem for stem, reference_id in _FIGURE_REFERENCE_IDS.items()
+        }
+        stem = reverse_aliases.get(figure_id.lower())
+        if stem is None and figure_id.lower().startswith("fig-proposed-ns-"):
+            stem = "proposed_ns_" + figure_id.removeprefix("fig-proposed-ns-")
+        if stem is None:
+            stem = figure_id.removeprefix("fig-").replace("-", "_")
         directory = reference_dir if reference_dir is not None else markdown_dir
         for filename in (f"{stem}.png", f"{stem.replace('_', '-')}.png"):
             candidate = directory / filename
@@ -155,7 +165,10 @@ def embed_markdown_images(
     return collector.append_to("".join(parts))
 
 
-def render_visualization_block(viz: VisualizationSpec) -> str:
+def render_visualization_block(
+    viz: VisualizationSpec,
+    figure_emitter: Callable[[str], str] | None = None,
+) -> str:
     """Formata uma visualização como seção Markdown com imagem PNG."""
     lines = [f"### {viz.title}", "", f"*{viz.question}*", ""]
 
@@ -177,7 +190,14 @@ def render_visualization_block(viz: VisualizationSpec) -> str:
             if len(viz.yaml_sources) > 10:
                 lines.append(f"- _… e mais {len(viz.yaml_sources) - 10} arquivo(s)_")
             lines.append("")
-        if viz.id in WIDE_DIAGRAM_VIZ_IDS or viz.id.startswith(PROPOSED_NAMESPACE_VIZ_PREFIX):
+        if figure_emitter is not None:
+            figure_id = _FIGURE_REFERENCE_IDS.get(viz.id)
+            if figure_id is None and viz.id.startswith(PROPOSED_NAMESPACE_VIZ_PREFIX):
+                figure_id = "fig-proposed-ns-" + viz.id.removeprefix(PROPOSED_NAMESPACE_VIZ_PREFIX)
+            if figure_id is None:
+                raise ValueError(f"No Markdown figure reference is defined for visualization {viz.id!r}")
+            lines.extend([figure_emitter(figure_id), ""])
+        elif viz.id in WIDE_DIAGRAM_VIZ_IDS or viz.id.startswith(PROPOSED_NAMESPACE_VIZ_PREFIX):
             lines.extend([_markdown_architecture_image(viz.title, viz.image_relpath), ""])
         else:
             lines.extend([_markdown_image(viz.title, viz.image_relpath), ""])
@@ -185,8 +205,11 @@ def render_visualization_block(viz: VisualizationSpec) -> str:
     return "\n".join(lines)
 
 
-def render_section_visualizations(visualizations: tuple[VisualizationSpec, ...]) -> str:
+def render_section_visualizations(
+    visualizations: tuple[VisualizationSpec, ...],
+    figure_emitter: Callable[[str], str] | None = None,
+) -> str:
     if not visualizations:
         return ""
-    blocks = [render_visualization_block(v) for v in visualizations]
+    blocks = [render_visualization_block(v, figure_emitter) for v in visualizations]
     return "\n".join(blocks)
