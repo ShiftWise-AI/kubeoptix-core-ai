@@ -14,6 +14,7 @@ import httpx
 from kubeoptix_core_ai.errors import ConfigurationError
 from kubeoptix_core_ai.report.i18n_report_messages import (
     CERTIFICATE_FINDING_MESSAGES,
+    REPORT_INTRO_MESSAGES,
     REPORT_MESSAGES,
     REPORT_PATTERNS,
 )
@@ -883,6 +884,16 @@ def validate_locale(language: object) -> str:
             + ", ".join(SUPPORTED_LOCALES)
         )
     return language
+
+
+def report_intro_message(key: str, locale: str) -> str:
+    """Return a localized fixed report-introduction message."""
+    locale = validate_locale(locale)
+    translations = REPORT_INTRO_MESSAGES[key]
+    if locale == "pt-BR":
+        return key
+    index = ("en-US", "es-ES", "it-IT").index(locale)
+    return translations[index]
 
 
 def _system_settings_endpoint(url: str | None = None) -> str:

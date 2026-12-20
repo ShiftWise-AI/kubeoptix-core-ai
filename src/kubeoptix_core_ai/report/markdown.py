@@ -78,6 +78,7 @@ from kubeoptix_core_ai.report.i18n import (
     format_locale_number,
     resolve_system_locale,
     semantic_label,
+    report_intro_message,
     translate_report,
     validate_locale,
 )
@@ -3168,6 +3169,81 @@ def _acronyms_legend() -> str:
     return "\n".join(parts)
 
 
+_INTRO_ACRONYM_MEANINGS: dict[str, tuple[str, str, str, str]] = {
+    "API": ("Application Programming Interface", "Interfaz de programación de aplicaciones", "Interfaccia di programmazione delle applicazioni", "Interface de programação de aplicações"),
+    "CPU": ("Central Processing Unit", "Unidad Central de Procesamiento", "Unità centrale di elaborazione", "Unidade Central de Processamento"),
+    "CRD": ("CustomResourceDefinition", "CustomResourceDefinition", "CustomResourceDefinition", "CustomResourceDefinition"),
+    "CSV": ("ClusterServiceVersion", "ClusterServiceVersion", "ClusterServiceVersion", "ClusterServiceVersion"),
+    "DNS": ("Domain Name System", "Sistema de nombres de dominio", "Sistema dei nomi di dominio", "Sistema de Nomes de Domínio"),
+    "ECC": ("Elliptic Curve Cryptography", "Criptografía de curva elíptica", "Crittografia a curva ellittica", "Criptografia de Curva Elíptica"),
+    "HNDL": ("Harvest Now, Decrypt Later", "Capturar ahora, descifrar después", "Acquisire ora, decifrare dopo", "Coletar Agora, Decifrar Depois"),
+    "HPA": ("Horizontal Pod Autoscaler", "Horizontal Pod Autoscaler", "Horizontal Pod Autoscaler", "Horizontal Pod Autoscaler"),
+    "K8s": ("Kubernetes", "Kubernetes", "Kubernetes", "Kubernetes"),
+    "ML": ("Machine Learning", "Aprendizaje automático", "Apprendimento automatico", "Aprendizado de máquina"),
+    "ML-*": ("Prefix for statistical/ML finding IDs", "Prefijo de los ID de hallazgos estadísticos/ML", "Prefisso degli ID dei risultati statistici/ML", "Prefixo dos IDs de findings estatísticos/ML"),
+    "OLM": ("Operator Lifecycle Manager", "Operator Lifecycle Manager", "Operator Lifecycle Manager", "Operator Lifecycle Manager"),
+    "PDB": ("PodDisruptionBudget", "PodDisruptionBudget", "PodDisruptionBudget", "PodDisruptionBudget"),
+    "PKI": ("Public Key Infrastructure", "Infraestructura de clave pública", "Infrastruttura a chiave pubblica", "Infraestrutura de Chave Pública"),
+    "PodMetrics": ("Runtime metrics collected through metrics.k8s.io", "Métricas de runtime recopiladas mediante metrics.k8s.io", "Metriche di runtime raccolte tramite metrics.k8s.io", "Métricas de runtime coletadas pela API metrics.k8s.io"),
+    "PVC": ("PersistentVolumeClaim", "PersistentVolumeClaim", "PersistentVolumeClaim", "PersistentVolumeClaim"),
+    "QoS": ("Quality of Service", "Calidad de servicio", "Qualità del servizio", "Qualidade de Serviço"),
+    "RBAC": ("Role-Based Access Control", "Control de acceso basado en roles", "Controllo degli accessi basato sui ruoli", "Controle de Acesso Baseado em Funções"),
+    "RES-*": ("Prefix for deterministic finding IDs", "Prefijo de los ID de hallazgos determinísticos", "Prefisso degli ID dei risultati deterministici", "Prefixo dos IDs de findings determinísticos"),
+    "RSA": ("Rivest-Shamir-Adleman", "Rivest-Shamir-Adleman", "Rivest-Shamir-Adleman", "Rivest-Shamir-Adleman"),
+    "SCC": ("Security Context Constraints", "Restricciones de contexto de seguridad", "Vincoli del contesto di sicurezza", "Restrições de Contexto de Segurança"),
+    "SHA-256": ("Secure Hash Algorithm, 256-bit", "Algoritmo de hash seguro de 256 bits", "Algoritmo di hash sicuro a 256 bit", "Algoritmo de Hash Seguro, 256 bits"),
+    "TLS": ("Transport Layer Security", "Seguridad de la capa de transporte", "Sicurezza del livello di trasporto", "Segurança da Camada de Transporte"),
+}
+
+
+def _report_introduction(source_content: str, locale: str) -> str:
+    parts = [
+        f"### {report_intro_message('Como ler este relatório', locale)}",
+        "",
+        f"- {report_intro_message('Use a navegação do relatório para percorrer as seções numeradas. A tabela do cabeçalho resume namespace, geração, scope, capacidade e ML; os apêndices preservam evidências granulares e fontes.', locale)}",
+        f"- {report_intro_message('Evidências observadas vêm diretamente dos artefatos coletados. Evidências derivadas são calculadas a partir desses dados. Inferências são interpretações condicionais e hipóteses; itens ausentes ou não coletados não devem ser tratados como confirmação de ausência de risco.', locale)}",
+        f"- {report_intro_message('Cada finding indica uma severidade (impacto esperado) e um nível de confiança (qualidade do suporte evidencial). Limitações, estado da coleta e janela temporal devem ser considerados antes da interpretação.', locale)}",
+        f"- {report_intro_message('As recomendações são pontos de partida técnicos, não ordens automáticas. Confirme o achado, valide as evidências no ambiente responsável e avalie impacto, dependências e reversibilidade antes de decidir ou aplicar uma ação.', locale)}",
+        "",
+        f"### {report_intro_message('Siglas e acrônimos', locale)}",
+        "",
+    ]
+    rows: list[tuple[str, str]] = []
+    for acronym, meanings in _INTRO_ACRONYM_MEANINGS.items():
+        if acronym.endswith("-*"):
+            prefix = re.escape(acronym[:-2])
+            pattern = rf"(?<![A-Za-z0-9]){prefix}-[A-Z]+(?:-[A-Z0-9]+)*"
+        else:
+            pattern = r"(?<![A-Za-z0-9])" + re.escape(acronym) + r"(?![A-Za-z0-9])"
+        if not re.search(pattern, source_content):
+            continue
+        meaning_index = {"en-US": 0, "es-ES": 1, "it-IT": 2, "pt-BR": 3}[locale]
+        rows.append((f"`{acronym}`", meanings[meaning_index]))
+    if rows:
+        parts.append(_md_table(
+            (
+                report_intro_message("Sigla", locale),
+                report_intro_message("Significado", locale),
+            ),
+            rows,
+        ))
+    else:
+        parts.append(report_intro_message("Siglas e acrônimos", locale))
+    parts.extend([
+        "",
+        f"### {report_intro_message('Isenção de responsabilidade e atualidade', locale)}",
+        "",
+        report_intro_message(
+            "Este relatório representa um snapshot dos dados disponíveis no momento da coleta e análise. Ele não necessariamente representa o estado atual do ambiente, pois o cluster pode ter sido alterado após a execução. Antes de decidir ou aplicar qualquer recomendação, a equipe responsável deve revisar os achados, confirmar que as evidências continuam atuais e validar as ações no contexto do ambiente. As recomendações não garantem um resultado específico. O desenvolvedor da ferramenta não se responsabiliza pelos resultados decorrentes de decisões ou ações tomadas com base neste documento.",
+            locale,
+        ),
+        "",
+        "---",
+        "",
+    ])
+    return "\n".join(parts)
+
+
 def _references_section() -> str:
     redhat_tech_rows = [
         (topic, f"[{title}]({url})")
@@ -3383,6 +3459,7 @@ class MarkdownReportGenerator:
             "configuração declarada; usage é métrica observada. Um snapshot não "
             "equivale a uma série histórica. As fontes técnicas estão no Apêndice A.",
             "",
+            "{REPORT_INTRO}",
             "{REPORT_NAVIGATION}",
             "",
             "---",
@@ -3737,7 +3814,12 @@ class MarkdownReportGenerator:
             "",
             _acronyms_legend(),
         ]
-        main_content = translate_report("\n".join(sections) + "\n", self._locale)
+        source_main_content = "\n".join(sections) + "\n"
+        main_content = translate_report(source_main_content, self._locale)
+        main_content = main_content.replace(
+            "{REPORT_INTRO}",
+            _report_introduction(source_main_content, self._locale),
+        )
         appendix_content = translate_report(
             "\n".join(appendix_sections) + "\n",
             self._locale,
