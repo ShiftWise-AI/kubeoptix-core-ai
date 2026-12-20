@@ -136,6 +136,138 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Matriz de madurez de los workloads",
         "Matrice di maturità dei workload",
     ),
+    "Qual é a concentração de volume e severidade dos riscos por domínio técnico no namespace?": (
+        "How are risk volume and severity concentrated across technical domains in the namespace?",
+        "¿Cómo se concentran el volumen y la severidad de los riesgos por dominio técnico en el namespace?",
+        "Come si concentrano volume e severità dei rischi per dominio tecnico nel namespace?",
+    ),
+    "Como os fluxos de entrada, serviços internos, workloads e dependências de configuração/armazenamento se conectam no namespace?": (
+        "How do ingress flows, internal services, workloads, and configuration/storage dependencies connect in the namespace?",
+        "¿Cómo se conectan en el namespace los flujos de entrada, los servicios internos, los workloads y las dependencias de configuración/almacenamiento?",
+        "Come si collegano nel namespace i flussi in ingresso, i servizi interni, i workload e le dipendenze di configurazione/storage?",
+    ),
+    "Qual é o nível de prontidão operacional de cada workload nos pilares avaliados (recursos/QoS, probes, disponibilidade e segurança)?": (
+        "What is each workload's operational readiness across the evaluated pillars (resources/QoS, probes, availability, and security)?",
+        "¿Cuál es el nivel de preparación operativa de cada workload en los pilares evaluados (recursos/QoS, probes, disponibilidad y seguridad)?",
+        "Qual è il livello di preparazione operativa di ogni workload nei pilastri valutati (risorse/QoS, probe, disponibilità e sicurezza)?",
+    ),
+    "Como as reservas (`requests`) e tetos (`limits`) de CPU e memória se distribuem entre os workloads do namespace?": (
+        "How are CPU and memory reservations (`requests`) and ceilings (`limits`) distributed across namespace workloads?",
+        "¿Cómo se distribuyen las reservas (`requests`) y los límites (`limits`) de CPU y memoria entre los workloads del namespace?",
+        "Come sono distribuite tra i workload del namespace le riserve (`requests`) e i limiti (`limits`) di CPU e memoria?",
+    ),
+    "Qual é a taxa de ocupação atual das cotas de objetos e recursos impostas ao namespace?": (
+        "What is the current utilization of the object and resource quotas imposed on the namespace?",
+        "¿Cuál es la ocupación actual de las cuotas de objetos y recursos impuestas al namespace?",
+        "Qual è il livello attuale di utilizzo delle quote di oggetti e risorse imposte al namespace?",
+    ),
+    "Qual é a superfície de exposição externa do namespace e quais workloads contam com isolamento por `NetworkPolicy`?": (
+        "What is the namespace's external exposure surface, and which workloads have `NetworkPolicy` isolation?",
+        "¿Cuál es la superficie de exposición externa del namespace y qué workloads cuentan con aislamiento mediante `NetworkPolicy`?",
+        "Qual è la superficie di esposizione esterna del namespace e quali workload dispongono di isolamento tramite `NetworkPolicy`?",
+    ),
+    "Como os eventos `Warning` coletados se relacionam com falhas de componentes, sondas ou autoscaling no namespace?": (
+        "How do the collected `Warning` events relate to component, probe, or autoscaling failures in the namespace?",
+        "¿Cómo se relacionan los eventos `Warning` recopilados con fallos de componentes, probes o escalado automático en el namespace?",
+        "In che modo gli eventi `Warning` raccolti sono correlati a errori di componenti, probe o autoscaling nel namespace?",
+    ),
+    "Contagem de findings: {total}; criticidade crítica: {critical}, alta: {high}, média: {medium}. Top categorias por contagem: {categories}.": (
+        "Finding count: {total}; critical severity: {critical}, high: {high}, medium: {medium}. Top categories by count: {categories}.",
+        "Recuento de hallazgos: {total}; severidad crítica: {critical}, alta: {high}, media: {medium}. Categorías principales por cantidad: {categories}.",
+        "Conteggio dei finding: {total}; severità critica: {critical}, alta: {high}, media: {medium}. Principali categorie per conteggio: {categories}.",
+    ),
+    "nenhuma categoria": ("no categories", "ninguna categoría", "nessuna categoria"),
+    "Inventário — Route/Ingress: {entries}; vínculos Service-workload: {links}; objetos de configuração/persistência associados: {configs} (ConfigMaps: {configmaps}, Secrets: {secrets}, PVCs: {pvcs}).": (
+        "Inventory — Route/Ingress entries: {entries}; Service-to-workload links: {links}; attached configuration/persistence objects: {configs} (ConfigMaps: {configmaps}, Secrets: {secrets}, PVCs: {pvcs}).",
+        "Inventario — Route/Ingress: {entries}; vínculos Service-workload: {links}; objetos de configuración/persistencia asociados: {configs} (ConfigMaps: {configmaps}, Secrets: {secrets}, PVC: {pvcs}).",
+        "Inventario — Route/Ingress: {entries}; collegamenti Service-workload: {links}; oggetti di configurazione/persistenza collegati: {configs} (ConfigMap: {configmaps}, Secret: {secrets}, PVC: {pvcs}).",
+    ),
+    "Não há workloads disponíveis para o scorecard de controles declarados.": (
+        "No workloads are available for the declared-control scorecard.",
+        "No hay workloads disponibles para la matriz de controles declarados.",
+        "Nessun workload disponibile per la scorecard dei controlli dichiarati.",
+    ),
+    "Todos os workloads compartilham o mesmo patamar de maturidade ({score}%). A pontuação reflete os controles declarados nos manifests.": (
+        "All workloads share the same maturity level ({score}%). The score reflects controls declared in the manifests.",
+        "Todos los workloads comparten el mismo nivel de madurez ({score}%). La puntuación refleja los controles declarados en los manifiestos.",
+        "Tutti i workload condividono lo stesso livello di maturità ({score}%). Il punteggio riflette i controlli dichiarati nei manifest.",
+    ),
+    "Maior cobertura dos controles declarados: {strongest} ({best}%). Maiores lacunas: {gaps} ({lowest}%). A pontuação reflete os controles declarados nos manifests.": (
+        "Highest declared-control coverage: {strongest} ({best}%). Largest gaps: {gaps} ({lowest}%). Scores reflect controls declared in the manifests.",
+        "Mayor cobertura de controles declarados: {strongest} ({best}%). Mayores brechas: {gaps} ({lowest}%). La puntuación refleja los controles declarados en los manifiestos.",
+        "Maggiore copertura dei controlli dichiarati: {strongest} ({best}%). Lacune maggiori: {gaps} ({lowest}%). I punteggi riflettono i controlli dichiarati nei manifest.",
+    ),
+    "Maior reserva declarada de CPU: {cpu}; maior reserva declarada de memória: {memory}. Workloads sem requests completos de CPU e memória (BestEffort ou parcial): {unreserved}. {metrics}": (
+        "Largest declared CPU request: {cpu}; largest memory request: {memory}. Workloads without complete CPU and memory requests (BestEffort or partial): {unreserved}. {metrics}",
+        "Mayor reserva de CPU declarada: {cpu}; mayor reserva de memoria declarada: {memory}. Workloads sin requests completos de CPU y memoria (BestEffort o parciales): {unreserved}. {metrics}",
+        "Richiesta CPU dichiarata più alta: {cpu}; richiesta di memoria dichiarata più alta: {memory}. Workload senza request complete di CPU e memoria (BestEffort o parziali): {unreserved}. {metrics}",
+    ),
+    "PodMetrics/usage indisponíveis neste snapshot.": (
+        "PodMetrics/usage were unavailable in this snapshot.",
+        "PodMetrics/usage no estaban disponibles en esta instantánea.",
+        "PodMetrics/usage non erano disponibili in questo snapshot.",
+    ),
+    "PodMetrics/usage presentes neste snapshot; usage é uma medida pontual.": (
+        "PodMetrics/usage were present in this snapshot; usage is a point-in-time measure.",
+        "PodMetrics/usage estaban presentes en esta instantánea; usage es una medición puntual.",
+        "PodMetrics/usage erano presenti in questo snapshot; usage è una misurazione puntuale.",
+    ),
+    "não declarado": ("not declared", "no declarado", "non dichiarato"),
+    "ResourceQuota(s): {names}; não foi possível calcular frações de uso dos recursos.": (
+        "ResourceQuota(s): {names}; no resource usage fractions could be calculated.",
+        "ResourceQuota(s): {names}; no se pudieron calcular fracciones de uso de recursos.",
+        "ResourceQuota: {names}; non è stato possibile calcolare le frazioni di utilizzo delle risorse.",
+    ),
+    "ResourceQuota(s): {names}. Maiores saturações: {resources}.": (
+        "ResourceQuota(s): {names}. Top saturation: {resources}.",
+        "ResourceQuota(s): {names}. Mayor saturación: {resources}.",
+        "ResourceQuota: {names}. Saturazioni più alte: {resources}.",
+    ),
+    "Route/Ingress declarados: {entries}; com TLS: {tls}; sem TLS: {plain}. Cobertura declarada de NetworkPolicy (workloads): Ingress {ingress}/{workloads}; Egress {egress}/{workloads}.": (
+        "Declared Route/Ingress: {entries}; with TLS: {tls}; without TLS: {plain}. Declared NetworkPolicy coverage (workloads): Ingress {ingress}/{workloads}; Egress {egress}/{workloads}.",
+        "Route/Ingress declarados: {entries}; con TLS: {tls}; sin TLS: {plain}. Cobertura declarada de NetworkPolicy (workloads): Ingress {ingress}/{workloads}; Egress {egress}/{workloads}.",
+        "Route/Ingress dichiarati: {entries}; con TLS: {tls}; senza TLS: {plain}. Copertura dichiarata di NetworkPolicy (workload): Ingress {ingress}/{workloads}; Egress {egress}/{workloads}.",
+    ),
+    "Nenhuma cadeia Warning com reason foi observada neste snapshot.": (
+        "No Warning chain with a reason was observed in this snapshot.",
+        "No se observó ninguna cadena Warning con motivo en esta instantánea.",
+        "Nessuna catena Warning con motivo è stata osservata in questo snapshot.",
+    ),
+    "Warning sem efeito operacional confirmado neste snapshot.": (
+        "No operational effect was confirmed in this snapshot.",
+        "No se confirmó ningún efecto operativo en esta instantánea.",
+        "Nessun effetto operativo è stato confermato in questo snapshot.",
+    ),
+    "Warning de métrica/escalado de HPA registrado.": (
+        "HPA metrics/scaling warning recorded.",
+        "Advertencia de métricas/escalado de HPA registrada.",
+        "Avviso di metriche/scaling HPA registrato.",
+    ),
+    "Warning de probe de saúde registrado.": (
+        "health-probe warning recorded.",
+        "Advertencia de probe de salud registrada.",
+        "Avviso di probe di salute registrato.",
+    ),
+    "Warning de montagem/anexação de volume registrado.": (
+        "volume mount/attachment warning recorded.",
+        "Advertencia de montaje/anexión de volumen registrada.",
+        "Avviso di montaggio/collegamento del volume registrato.",
+    ),
+    "Warning de agendamento registrado.": (
+        "scheduling warning recorded.",
+        "Advertencia de planificación registrada.",
+        "Avviso di pianificazione registrato.",
+    ),
+    "Warning de OOM de container registrado.": (
+        "container OOM warning recorded.",
+        "Advertencia OOM del contenedor registrada.",
+        "Avviso OOM del container registrato.",
+    ),
+    "Cadeia observada: {count}x `{reason}` em `{target}`; efeito operacional: {effect}. É um snapshot, não uma série temporal.": (
+        "Observed chain: {count}x `{reason}` for `{target}`; operational effect: {effect}. This is a snapshot, not a time series.",
+        "Cadena observada: {count}x `{reason}` en `{target}`; efecto operativo: {effect}. Es una instantánea, no una serie temporal.",
+        "Catena osservata: {count}x `{reason}` per `{target}`; effetto operativo: {effect}. È uno snapshot, non una serie temporale.",
+    ),
     "Sizing por workload": (
         "Sizing by workload",
         "Dimensionamiento por workload",

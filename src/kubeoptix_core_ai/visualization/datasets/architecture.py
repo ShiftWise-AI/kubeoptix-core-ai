@@ -59,7 +59,7 @@ class _EntryPoint:
     secrets: tuple[str, ...] = ()
 
 
-def _entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
+def architecture_entry_points(bundle: AssessmentBundle) -> tuple[_EntryPoint, ...]:
     entries = []
     for route in bundle.context.routes:
         details = [route.host] if route.host else []
@@ -210,7 +210,7 @@ def build_report_architecture_diagram(
                 source_id=service_id, target_id=workload_id(workload), edge_type="selects",
                 evidence=(matched("service.spec.selector ⊆ pod template labels", source=service.source),),
             ))
-    for entry in _entry_points(bundle):
+    for entry in architecture_entry_points(bundle):
         targets = tuple(
             name for name in dict.fromkeys(entry.backends)
             if not proposal or f"service:{name}" in nodes
