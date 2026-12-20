@@ -191,7 +191,12 @@ def test_ml_insights_section_is_dynamic_pure_markdown_and_localized(
     )
     rendered = _ml_insights_section(findings, workloads, locale)
 
-    assert f"### 14.1. {title}" in rendered
+    chart_text = i18n.CHARTS_AND_CAPTIONS[locale]
+    figure = chart_text["figures"]["fig_ml_insights"]
+    assert rendered.startswith(f"### {chart_text['section14']['sub_ml_title']}\n")
+    assert chart_text["section14"]["sub_ml_intro"] in rendered
+    assert f"![{figure['alt']}][fig-ml-insights]" in rendered
+    assert f"_*{chart_text['common']['caption_prefix']}:* {figure['caption']}_" in rendered
     assert scope in rendered
     assert "PodMetrics" in rendered
     assert "[`ML-MLANOM-001`](#ml-mlanom-001)" in rendered

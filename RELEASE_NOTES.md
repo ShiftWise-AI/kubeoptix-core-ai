@@ -4,6 +4,11 @@
 
 ### Added
 
+- Added localized Section 14 subsections and an editorial caption for ML
+  insights. The chart now identifies K-Means groups and singleton profiles,
+  lists evaluated features, explains fleet percentile symbols, and prevents
+  overlapping percentile labels. Available in `pt-BR`, `en-US`, `es-ES`,
+  and `it-IT`. (#139)
 - Documented the Havaster evaluation collection contract and added integration
   coverage for a reduced collection fixture. Findings, evidence, provenance,
   manifest selection, and explicit `pods.metrics.k8s.io` absence remain
