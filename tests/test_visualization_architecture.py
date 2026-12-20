@@ -20,7 +20,11 @@ from kubeoptix_core_ai.analysis.namespace_partition import (
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.models.source import FieldRef
 from kubeoptix_core_ai.models.storage import VolumeSpec
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES, translate_report
+from kubeoptix_core_ai.report.i18n import (
+    CHARTS_AND_CAPTIONS,
+    SUPPORTED_LOCALES,
+    translate_report,
+)
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.datasets.architecture import (
@@ -457,7 +461,10 @@ def test_architecture_section_suggests_namespace_split(
         assert f"`{group.suggested_name}`" in overview
         png = assets / f"proposed_ns_{group.slug}.png"
         has_diagram = len(group.workload_names) > 1 or group.workload_names == ("standalone-0",)
-        assert (png.name in overview) == has_diagram
+        figure_alt = CHARTS_AND_CAPTIONS["pt-BR"]["figures"]["fig_proposed_ns"]["alt"]
+        assert (
+            f"![{figure_alt}][fig-proposed-ns-{group.slug}]" in overview
+        ) == has_diagram
         assert png.is_file() == has_diagram
         assert (f"[fig-proposed-ns-{group.slug}]: data:image/png;base64," in embedded) == has_diagram
         if has_diagram:

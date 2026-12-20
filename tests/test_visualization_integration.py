@@ -15,6 +15,7 @@ from kubeoptix_core_ai.models.finding import Finding, Severity
 from kubeoptix_core_ai.models.finding import EvidenceItem
 from kubeoptix_core_ai.models.inventory import EventSpec
 from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from kubeoptix_core_ai.visualization.builders import build_all_visualizations
@@ -104,7 +105,9 @@ def test_markdown_contains_png_images(
     assets_dir = tmp_path / "assets"
     md = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
 
-    assert "![CPU request por workload]" in md or ".png)" in md
+    capacity_alt = CHARTS_AND_CAPTIONS["pt-BR"]["figures"]["fig_capacity"]["alt"]
+    assert f"![{capacity_alt}][fig-capacity]" in md
+    assert "data:image/png;base64," in md
     assert "### Visualização do namespace" not in md
     assert list(assets_dir.glob("*.png"))
 
@@ -173,7 +176,8 @@ def test_warning_events_drive_event_chain_from_aggregated_reasons(
     assert "FailedGetResourceMetric" in svg
     assert "461" in svg
     markdown = MarkdownReportGenerator().generate(bundle, assets_dir=assets_dir)
-    assert "![Cadeia causal de eventos][fig-event-chain]" in markdown
+    event_alt = CHARTS_AND_CAPTIONS["pt-BR"]["figures"]["fig_event_chain"]["alt"]
+    assert f"![{event_alt}][fig-event-chain]" in markdown
 
 
 def test_besteffort_namespace_omits_sizing_chart(

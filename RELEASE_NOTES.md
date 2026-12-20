@@ -9,6 +9,10 @@
   collision checks, pure-Markdown HTML rejection, i18n catalog parity across
   `pt-BR`, `en-US`, `es-ES`, and `it-IT`, and exact 1:1 Markdown figure
   reference/definition parity. (#141)
+- Added localized editorial captions and descriptive alt text to every report
+  figure, including capacity, QoS, certificates, and proposed namespace
+  architectures. Figure references and Base64 definitions remain limited to
+  images used by the current report across all four supported locales. (#140)
 - Added localized Section 14 subsections and an editorial caption for ML
   insights. The chart now identifies K-Means groups and singleton profiles,
   lists evaluated features, explains fleet percentile symbols, and prevents

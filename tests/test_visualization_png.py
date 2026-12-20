@@ -131,6 +131,11 @@ def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges
     assert texts_by_value["Memória (MiB)"][0].get("x") == "748"
     assert {element.get("x") for element in texts_by_value["Request (garantido)"]} == {"254", "766"}
     assert {element.get("x") for element in texts_by_value["Limit (teto)"]} == {"364", "876"}
+    swatches = [
+        element for element in root.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("width") == "12" and element.get("height") == "12"
+    ]
+    assert {element.get("x") for element in swatches} == {"236", "346", "748", "858"}
     workload_label = texts_by_value["application-workload-n…"][0]
     assert workload_label.attrib["x"] == "222"
     assert workload_label.attrib["text-anchor"] == "end"
@@ -163,6 +168,38 @@ def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges
     assert {element.get("d") for element in zero_axes} == {
         "M236,166 L236,242", "M748,166 L748,242",
     }
+
+
+def test_workload_sizing_bars_start_at_the_aligned_panel_origins(tmp_path: Path) -> None:
+    workload = _workload("api")
+    container = workload.containers[0].model_copy(update={
+        "cpu_request": parse_cpu_quantity(
+            "100m", source=workload.source, field_path="resources.requests.cpu",
+        ),
+        "cpu_limit": parse_cpu_quantity(
+            "200m", source=workload.source, field_path="resources.limits.cpu",
+        ),
+        "memory_request": parse_memory_quantity(
+            "128Mi", source=workload.source, field_path="resources.requests.memory",
+        ),
+        "memory_limit": parse_memory_quantity(
+            "256Mi", source=workload.source, field_path="resources.limits.memory",
+        ),
+    })
+    workload = workload.model_copy(update={"containers": (container,)})
+    path = tmp_path / "sizing-bars.png"
+    report_charts.render_workload_sizing_png(_bundle(workloads=(workload,)), path)
+    rects = _elements(path, "rect")
+    for color, expected_x in (
+        ("#2563EB", "236"), ("#93C5FD", "236"),
+        ("#0D9488", "748"), ("#99F6E4", "748"),
+    ):
+        bars = [
+            element for element in rects
+            if element.get("fill") == color and float(element.get("width", "0")) > 20
+        ]
+        assert bars
+        assert {element.get("x") for element in bars} == {expected_x}
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
@@ -943,6 +980,8 @@ def test_ml_percentile_labels_do_not_collide(
         if (element.text or "").startswith(("P10 ", "P50 ", "P90 ", "P10/P50/P90"))
     ]
     assert tuple(element.text for element in labels) == expected
+    coordinates = {(element.get("x"), element.get("y")) for element in labels}
+    assert len(coordinates) == len(labels)
     if len(labels) == 3:
         p10, p50, p90 = labels
         assert float(p50.attrib["y"]) > float(p10.attrib["y"])
