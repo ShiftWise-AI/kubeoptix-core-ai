@@ -37,7 +37,8 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                             'quota_leg_warn': 'Atenção (60%–79%)',
                             'quota_leg_crit': 'Crítico (>= 80%)',
                             'quota_leg_threshold': 'Limiar de alerta (80%)'},
-           'section14': {'sub_ml_title': '14.1 Visão estatística e Machine Learning local',
+           'section14': {'s14_title': 'Findings priorizados',
+                         'sub_ml_title': '14.1 Visão estatística e Machine Learning local',
                          'sub_ml_intro': 'Os sinais abaixo combinam agrupamento não supervisionado e '
                                          'comparação estatística contra percentis da frota para apoiar '
                                          'investigações de right-sizing e padronização. Diferentemente das '
@@ -167,7 +168,8 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                             'quota_leg_warn': 'Warning (60%–79%)',
                             'quota_leg_crit': 'Critical (>= 80%)',
                             'quota_leg_threshold': 'Alert threshold (80%)'},
-           'section14': {'sub_ml_title': '14.1 Statistical Overview and Local Machine Learning',
+           'section14': {'s14_title': 'Statistical Insights and Prioritized Findings',
+                         'sub_ml_title': '14.1 Statistical Overview and Local Machine Learning',
                          'sub_ml_intro': 'The signals below combine unsupervised clustering and statistical '
                                          'comparison against fleet percentiles to support right-sizing and '
                                          'standardization reviews. Unlike deterministic rules (`RES-*`), '
@@ -293,7 +295,8 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                             'quota_leg_warn': 'Atención (60%–79%)',
                             'quota_leg_crit': 'Crítico (>= 80%)',
                             'quota_leg_threshold': 'Umbral de alerta (80%)'},
-           'section14': {'sub_ml_title': '14.1 Visión estadística y Machine Learning local',
+           'section14': {'s14_title': 'Insights estadísticos y hallazgos priorizados',
+                         'sub_ml_title': '14.1 Visión estadística y Machine Learning local',
                          'sub_ml_intro': 'Las señales siguientes combinan agrupamiento no supervisado y '
                                          'comparación estadística frente a percentiles de la flota para '
                                          'apoyar revisiones de right-sizing y estandarización. A diferencia '
@@ -428,7 +431,8 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                             'quota_leg_warn': 'Attenzione (60%–79%)',
                             'quota_leg_crit': 'Critico (>= 80%)',
                             'quota_leg_threshold': 'Soglia di allerta (80%)'},
-           'section14': {'sub_ml_title': '14.1 Panoramica statistica e Machine Learning locale',
+           'section14': {'s14_title': 'Insight statistici e rilievi prioritizzati',
+                         'sub_ml_title': '14.1 Panoramica statistica e Machine Learning locale',
                          'sub_ml_intro': 'I segnali seguenti combinano clustering non supervisionato e '
                                          'confronto statistico rispetto ai percentili della flotta per '
                                          'supportare analisi di right-sizing e standardizzazione. A '

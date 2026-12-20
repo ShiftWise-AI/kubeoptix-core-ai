@@ -42,7 +42,7 @@ def test_chart_catalog_has_all_keys_in_every_locale() -> None:
             "quota_leg_threshold",
         },
         "section14": {
-            "sub_ml_title", "sub_ml_intro", "sub_findings_title", "ml_svg_title",
+            "s14_title", "sub_ml_title", "sub_ml_intro", "sub_findings_title", "ml_svg_title",
             "ml_svg_subtitle", "kmeans_title", "kmeans_leg_group",
             "kmeans_leg_singleton", "kmeans_features_note", "fleet_title",
             "fleet_leg_band", "fleet_leg_median", "fleet_leg_outlier",

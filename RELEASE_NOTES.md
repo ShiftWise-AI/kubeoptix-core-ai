@@ -82,6 +82,9 @@
 
 ### Fixed
 
+- Refined workload sizing and quota chart legends and geometry, corrected ML
+  panel alignment and percentile-label collision handling, and localized the
+  Section 14 heading and validation callout across all supported locales. (#142)
 - Aligned Section 5 workload sizing charts with shared CPU and memory rows,
   exact bar origins, right-aligned workload labels, and localized BestEffort
   badges. Aligned ResourceQuota bars and resource labels, added localized

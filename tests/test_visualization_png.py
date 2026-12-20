@@ -152,7 +152,7 @@ def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges
         element for element in texts if "".join(element.itertext()) == "Sem req/lim (BestEffort)"
     ]
     assert {element.get("x") for element in badge_labels} == {"305", "817"}
-    assert {element.get("y") for element in badge_labels} == {"195.85"}
+    assert {element.get("y") for element in badge_labels} == {"196.85"}
     guide_lines = [
         element for element in root.findall(".//{http://www.w3.org/2000/svg}path")
         if element.get("stroke") == "#F1F5F9"
