@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -231,6 +232,9 @@ def test_batch_uses_current_namespace_assets_and_fresh_payload(
             assert match is not None
             image = base64.b64decode(match.group(1))
             assert image == (output / f"ml-{bundle.analysis.namespace}_assets" / f"{figure}.png").read_bytes()
+            assert hashlib.sha256(image).hexdigest() == hashlib.sha256(
+                (output / f"ml-{bundle.analysis.namespace}_assets" / f"{figure}.png").read_bytes()
+            ).hexdigest()
         body, _, footer = text.partition("\n[fig-")
         referenced = set(re.findall(r"!\[[^\]]*\]\[(fig-[^]]+)\]", body))
         defined = set(re.findall(r"(?m)^\[(fig-[^]]+)\]: data:image/png;base64,", "\n[fig-" + footer))
@@ -1224,6 +1228,10 @@ def test_inline_images_are_references_at_eof(
     assert len(data_rows) <= 16
     assert "![" in markdown
     assert "[fig-capacity]" in markdown and "[fig-qos]" in markdown and "[fig-arch]" in markdown
+    body = re.split(r"\n\[fig-[^]]+\]: data:image/png;base64,", markdown, maxsplit=1)[0]
+    referenced = set(re.findall(r"!\[[^\]]*\]\[(fig-[^]]+)\]", body))
+    definitions = set(re.findall(r"(?m)^\[(fig-[^]]+)\]: data:image/png;base64,", markdown))
+    assert referenced == definitions
     data_lines = [line for line in markdown.splitlines() if "data:image/png;base64," in line]
     assert data_lines and all(re.fullmatch(r"\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+", line) for line in data_lines)
     assert not any(line.startswith("[fig-image") for line in data_lines)

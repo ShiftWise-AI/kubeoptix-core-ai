@@ -977,6 +977,28 @@ def test_ml_insights_keeps_long_anomalous_workload_inside_one_of_three_cards(tmp
     assert "Anomalia (-0.221)" in [item.text for item in _elements(path, "text")]
 
 
+def test_ml_fleet_panel_text_positions_do_not_collide(tmp_path: Path) -> None:
+    findings = [
+        _finding(
+            "MLFLEET",
+            workload="api",
+            evidence=(
+                ("Feature: cpu_request_m", "valor=900m, P10=100m, P50=300m, P90=700m"),
+                ("Feature: mem_request_mib", "valor=512Mi, P10=128Mi, P50=256Mi, P90=768Mi"),
+            ),
+        ),
+    ]
+    path = tmp_path / "ml-fleet-collision.png"
+    report_charts.render_ml_insights_png(
+        _bundle(findings=findings, workloads=[_workload("api")]),
+        path,
+    )
+
+    texts = _elements(path, "text")
+    positions = [(text.get("x"), text.get("y")) for text in texts]
+    assert len(positions) == len(set(positions))
+
+
 def test_ml_insights_omits_fleet_panel_without_fleet_findings(tmp_path: Path) -> None:
     path = tmp_path / "ml-no-fleet.png"
     report_charts.render_ml_insights_png(
