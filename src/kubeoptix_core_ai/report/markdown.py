@@ -97,8 +97,6 @@ from kubeoptix_core_ai.visualization.datasets.workload_maturity import (
 )
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
 from kubeoptix_core_ai.visualization.markdown import (
-    _markdown_architecture_image,
-    _markdown_image,
     embed_markdown_images,
     render_section_visualizations,
 )
@@ -1207,7 +1205,8 @@ def _architecture_inventory(
 def _append_architecture_image_block(
     lines: list[str],
     *,
-    title: str,
+    figure_id: str,
+    locale: str,
     image_path: str | None,
     inventory: str,
     yaml_sources: tuple[str, ...],
@@ -1228,8 +1227,7 @@ def _append_architecture_image_block(
         if len(yaml_sources) > 12:
             lines.append(f"- _… e mais {len(yaml_sources) - 12} arquivo(s)_")
         lines.append("")
-    lines.append(_markdown_architecture_image(title, image_path))
-    lines.append("")
+    lines.append(_localized_figure_markdown(figure_id, locale))
 
 
 def _proposed_namespaces_section(
@@ -1376,7 +1374,8 @@ def _proposed_namespaces_section(
         )
         _append_architecture_image_block(
             lines,
-            title=f"Arquitetura proposta — {group.suggested_name}",
+            figure_id=f"fig-proposed-ns-{group.slug}",
+            locale=locale,
             image_path=result.image_relpath if result else None,
             inventory=inventory,
             yaml_sources=result.yaml_sources if result else (),
@@ -1461,7 +1460,6 @@ def _namespace_architecture_section(
         lines.append("_Diagrama de arquitetura indisponível no diretório de saída atual._")
         return "\n".join(lines)
 
-    figure = _markdown_architecture_image("Arquitetura do namespace", image_path)
     lines.append(
         render_figure_block(
             translate_report(
@@ -1469,7 +1467,7 @@ def _namespace_architecture_section(
                 "de configuração/armazenamento se conectam no namespace?",
                 locale,
             ),
-            figure,
+            _localized_figure_markdown("fig-arch", locale),
             _architecture_figure_summary(diagram, locale),
         )
     )
@@ -2478,9 +2476,25 @@ def emit_markdown_figure(
     return f"![{alt_text}][{ref_id}]\n\n_*{caption_prefix}:* {caption_body}_\n"
 
 
+def _localized_figure_markdown(figure_id: str, locale: str) -> str:
+    figure_key = (
+        "fig_proposed_ns"
+        if figure_id.startswith("fig-proposed-ns-")
+        else figure_id.replace("-", "_")
+    )
+    labels = CHARTS_AND_CAPTIONS[validate_locale(locale)]
+    figure = labels["figures"][figure_key]
+    return emit_markdown_figure(
+        figure["alt"],
+        figure_id,
+        labels["common"]["caption_prefix"],
+        figure["caption"],
+    )
+
+
 def render_figure_block(question_i18n: str, figure_markdown: str, summary_i18n: str) -> str:
     """Render a pure-Markdown guide, figure and observed-data summary."""
-    return f"*{question_i18n}*\n\n{figure_markdown}\n\n_{summary_i18n}_"
+    return f"*{question_i18n}*\n\n{figure_markdown.rstrip()}\n\n_{summary_i18n}_"
 
 
 def _format_report_count(value: int | Decimal, locale: str) -> str:
@@ -2489,16 +2503,14 @@ def _format_report_count(value: int | Decimal, locale: str) -> str:
 
 def _format_figure_block(
     question: str,
-    alt: str,
     figure_id: str,
     summary: str,
     locale: str,
 ) -> str:
     question_i18n = translate_report(question, locale)
-    alt_i18n = translate_report(alt, locale)
     return render_figure_block(
         question_i18n,
-        f"![{alt_i18n}][{figure_id}]",
+        _localized_figure_markdown(figure_id, locale),
         summary,
     )
 
@@ -2776,7 +2788,6 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
         _md_table(headers, [row], ("---:",) * 5),
         _format_figure_block(
             "Qual é a concentração de volume e severidade dos riscos por domínio técnico no namespace?",
-            "Distribuição de findings por categoria e severidade",
             "fig-findings-pareto",
             _findings_figure_summary(report, locale),
             locale,
@@ -3543,7 +3554,7 @@ def _quantum_status_token(status: str) -> str:
 
 def _certificate_assessment_section(
     ctx: AnalysisContext, locale: str, now: datetime, *,
-    assets_dir: Path | None = None, assets_prefix: str = "",
+    assets_dir: Path | None = None,
 ) -> str:
     def t(message: str) -> str:
         return certificate_message(message, locale)
@@ -3586,9 +3597,8 @@ def _certificate_assessment_section(
     if assets_dir is not None:
         filename = "certificate-dashboard.png"
         render_certificate_dashboard(dashboard, assets_dir / filename, locale)
-        image_path = f"{assets_prefix}/{filename}" if assets_prefix else filename
         sections.extend([
-            _markdown_image(t("Digital Certificate Security"), image_path),
+            _localized_figure_markdown("fig-certificate-dashboard", locale),
             "",
         ])
     sections.extend([
@@ -4160,7 +4170,6 @@ class MarkdownReportGenerator:
             self._locale,
             bundle.generated_at,
             assets_dir=assets_dir,
-            assets_prefix=assets_prefix,
         )
         redistribution = _proposed_namespaces_section(
             bundle,
@@ -4260,13 +4269,15 @@ class MarkdownReportGenerator:
             _format_figure_block(
                 "Qual é o nível de prontidão operacional de cada workload nos pilares "
                 "avaliados (recursos/QoS, probes, disponibilidade e segurança)?",
-                "Matriz de maturidade dos workloads",
                 "fig-workload-scorecard",
                 _workload_scorecard_summary(bundle, self._locale),
                 self._locale,
             ) if ctx.workloads else chart_common["not_applicable_no_workloads"],
             "",
-            render_section_visualizations(visualizations.by_section("namespace_overview")),
+            render_section_visualizations(
+                visualizations.by_section("namespace_overview"),
+                lambda figure_id: _localized_figure_markdown(figure_id, self._locale),
+            ),
             "",
             "---",
             "",
@@ -4294,7 +4305,6 @@ class MarkdownReportGenerator:
                 _format_figure_block(
                     "Como as reservas (`requests`) e tetos (`limits`) de CPU e memória "
                     "se distribuem entre os workloads do namespace?",
-                    "Sizing por workload",
                     "fig-workload-sizing",
                     _workload_sizing_summary(ctx, self._locale),
                     self._locale,
@@ -4323,7 +4333,6 @@ class MarkdownReportGenerator:
                 _format_figure_block(
                     "Qual é a taxa de ocupação atual das cotas de objetos e recursos "
                     "impostas ao namespace?",
-                    "Saturação da ResourceQuota",
                     "fig-quota-saturation",
                     _quota_figure_summary(ctx, self._locale),
                     self._locale,
@@ -4401,7 +4410,6 @@ class MarkdownReportGenerator:
             _format_figure_block(
                 "Qual é a superfície de exposição externa do namespace e quais workloads "
                 "contam com isolamento por `NetworkPolicy`?",
-                "Superfície de exposição e isolamento de rede",
                 "fig-network-exposure",
                 _network_exposure_summary(bundle, self._locale),
                 self._locale,
@@ -4436,7 +4444,6 @@ class MarkdownReportGenerator:
                 "\n\n" + _format_figure_block(
                     "Como os eventos `Warning` coletados se relacionam com falhas de "
                     "componentes, sondas ou autoscaling no namespace?",
-                    "Cadeia causal de eventos",
                     "fig-event-chain",
                     _event_chain_summary(bundle, self._locale),
                     self._locale,
@@ -4619,9 +4626,11 @@ class MarkdownReportGenerator:
         main_content = main_content.replace(
             "{REPORT_NAVIGATION}", "\n".join(navigation)
         )
+        markdown_dir = assets_dir.parent if assets_dir is not None else None
         main_content = embed_markdown_images(
             _prepare_report_content(main_content),
-            markdown_dir=None,
+            markdown_dir=markdown_dir,
+            reference_dir=assets_dir,
         )
         appendix_content = embed_markdown_images(
             _prepare_report_content(appendix_content),

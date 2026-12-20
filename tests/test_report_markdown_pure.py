@@ -31,7 +31,7 @@ _FORBIDDEN_HTML_FRAGMENTS = (
     "</svg>",
 )
 
-_HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
+_HTML_TAG_PATTERN = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s+[^<>]*)?\s*/?>")
 _FENCED_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`[^`]+`")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -159,6 +160,49 @@ def test_empty_namespace_suppresses_inapplicable_figures(
     assert common["not_applicable_no_quota"] in markdown
 
 
+def test_report_figure_captions_and_reference_definitions(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    markdown = write_assessment_report(
+        bundle, tmp_path / "localized-report", locale="pt-BR",
+    ).read_text(encoding="utf-8")
+
+    definitions = list(re.finditer(
+        r"(?m)^\[(fig-[^]]+)\]: data:image/png;base64,[A-Za-z0-9+/=]+$",
+        markdown,
+    ))
+    assert definitions
+    body = markdown[:definitions[0].start()]
+    footer = markdown[definitions[0].start():]
+    references = Counter(re.findall(r"!\[[^\]]*\]\[(fig-[^]]+)\]", body))
+    defined = Counter(match.group(1) for match in definitions)
+    assert references == defined
+    assert all(count == 1 for count in references.values())
+    assert all(
+        not line.strip() or re.fullmatch(
+            r"\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+", line,
+        )
+        for line in footer.splitlines()
+    )
+
+    labels = CHARTS_AND_CAPTIONS["pt-BR"]
+    for figure_id in references:
+        figure_key = (
+            "fig_proposed_ns"
+            if figure_id.startswith("fig-proposed-ns-")
+            else figure_id.replace("-", "_")
+        )
+        figure = labels["figures"][figure_key]
+        assert f"![{figure['alt']}][{figure_id}]" in body
+        caption = f"_*{labels['common']['caption_prefix']}:* {figure['caption']}_"
+        assert caption in body
+
+    prose = re.sub(r"```[^\n]*\n[\s\S]*?```", "", markdown)
+    assert not re.search(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?\s*/?>", prose)
+
+
 @pytest.mark.parametrize("kind", ("service", "route", "ingress"))
 def test_network_exposure_is_retained_without_workloads_when_entry_exists(
     analysis_tree: Path, tmp_path: Path, kind: str,
@@ -222,24 +266,27 @@ def test_batch_uses_current_namespace_assets_and_fresh_payload(
     output = tmp_path / "batch"
     first_path = write_assessment_report(first, output, locale="pt-BR")
     second_path = write_assessment_report(second, output, locale="pt-BR")
+    figure_hashes: dict[str, dict[str, str]] = {}
 
     for bundle, path in ((first, first_path), (second, second_path)):
         text = path.read_text(encoding="utf-8")
+        namespace_hashes = {}
         for figure in ("findings_pareto", "workload_scorecard", "workload_sizing", "ml_insights"):
             ref = figure.replace("_", "-")
             match = re.search(rf"^\[fig-{ref}\]: data:image/png;base64,(\S+)$", text, re.MULTILINE)
             assert match is not None
             image = base64.b64decode(match.group(1))
-            assert image == (output / f"ml-{bundle.analysis.namespace}_assets" / f"{figure}.png").read_bytes()
+            asset = (output / f"ml-{bundle.analysis.namespace}_assets" / f"{figure}.png").read_bytes()
+            assert image == asset
+            namespace_hashes[figure] = hashlib.sha256(image).hexdigest()
         body, _, footer = text.partition("\n[fig-")
         referenced = set(re.findall(r"!\[[^\]]*\]\[(fig-[^]]+)\]", body))
         defined = set(re.findall(r"(?m)^\[(fig-[^]]+)\]: data:image/png;base64,", "\n[fig-" + footer))
         assert referenced == defined
+        figure_hashes[bundle.analysis.namespace] = namespace_hashes
 
     for figure in ("findings_pareto", "workload_scorecard", "workload_sizing", "ml_insights"):
-        assert (output / f"ml-{EXAMPLE_NAMESPACE}_assets" / f"{figure}.png").read_bytes() != (
-            output / f"ml-{OTHER_NAMESPACE}_assets" / f"{figure}.png"
-        ).read_bytes()
+        assert figure_hashes[EXAMPLE_NAMESPACE][figure] != figure_hashes[OTHER_NAMESPACE][figure]
     previous = (output / f"ml-{OTHER_NAMESPACE}_assets" / "workload_scorecard.png").read_bytes()
     write_assessment_report(second, output, locale="en-US")
     current = (output / f"ml-{OTHER_NAMESPACE}_assets" / "workload_scorecard.png").read_bytes()
@@ -1411,22 +1458,27 @@ def test_all_illustrations_have_localized_guide_and_observed_summary(
     )
     blocks = {}
     guides = {}
+    captions = {}
     for figure_id in figure_ids:
         match = re.search(
-            rf"^\*([^\n]+)\*\n\n!\[([^\n]+)\]\[{re.escape(figure_id)}\]\n\n_([^\n]+)_$",
+            rf"^\*([^\n]+)\*\n\n!\[([^\n]+)\]\[{re.escape(figure_id)}\]"
+            r"\n\n(_\*[^\n]+\* [^\n]+_)\n\n_([^\n]+)_",
             markdown,
             flags=re.MULTILINE,
         )
         assert match is not None, figure_id
         assert match.group(2)
-        assert match.group(3)
-        blocks[figure_id] = match.group(3)
+        captions[figure_id] = match.group(3)
+        blocks[figure_id] = match.group(4)
         guides[figure_id] = match.group(1)
 
     for figure_id, source_question, marker in zip(
         figure_ids, question_sources, summary_markers, strict=True,
     ):
+        figure_key = figure_id.replace("-", "_")
+        localized_figure = CHARTS_AND_CAPTIONS[locale]["figures"][figure_key]
         assert guides[figure_id] == translate_report(source_question, locale)
+        assert localized_figure["caption"] in captions[figure_id]
         assert marker in blocks[figure_id]
         if locale != "pt-BR":
             assert guides[figure_id] != source_question
