@@ -4,6 +4,11 @@
 
 ### Added
 
+- Added a chart QA suite covering batch PNG isolation and SHA-256 uniqueness,
+  namespace-without-workload suppression, SVG sizing geometry, MLFLEET text
+  collision checks, pure-Markdown HTML rejection, i18n catalog parity across
+  `pt-BR`, `en-US`, `es-ES`, and `it-IT`, and exact 1:1 Markdown figure
+  reference/definition parity. (#141)
 - Added localized editorial captions and descriptive alt text to every report
   figure, including capacity, QoS, certificates, and proposed namespace
   architectures. Figure references and Base64 definitions remain limited to
