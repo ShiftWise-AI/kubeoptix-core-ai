@@ -32,8 +32,9 @@ def _interpret_numeric(dataset: ChartDataset) -> str:
 def _interpret_composition(dataset: CompositionDataset) -> str:
     total = sum(s.value for s in dataset.slices)
     parts = ", ".join(f"{s.label}: {int(s.value)}" for s in dataset.slices)
+    unit_label = "unidade" if int(total) == 1 else "unidades"
     return (
-        f"**Valor calculado:** distribuição entre {int(total)} unidade(s) — {parts}. "
+        f"**Valor calculado:** distribuição entre {int(total)} {unit_label} — {parts}. "
         f"Contagens derivadas dos dados ingeridos, sem inferência adicional."
     )
 

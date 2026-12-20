@@ -68,6 +68,12 @@
 
 ### Fixed
 
+- Corrected Markdown report localization and grouping for `pt-BR`, `en-US`,
+  `es-ES`, and `it-IT`. Severity summaries no longer duplicate English
+  constants, certificate findings are translated, grouped informative findings
+  do not repeat occurrence suffixes, internal `__no_app__` labels are replaced
+  in presentation, singular/plural forms are preserved, and the probe legend
+  is rendered only with tables that contain a Probes column. (#129)
 - Fixed missing workload CPU and memory limits being presented as zero values.
   Aggregated reports, workload tables, and request/limit charts now distinguish
   absent limits from explicitly declared zero limits and from partially

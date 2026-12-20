@@ -181,7 +181,8 @@ def grouped_finding_analysis_locale(findings: Sequence[Finding], locale: str) ->
                 else "occorrenze" if locale.startswith("it")
                 else "ocorrências"
             )
-            analysis = f"{analysis.rstrip('.')} ({len(findings)} {suffix})"
+            if not re.search(rf"\(\d+\s+{suffix}\)\s*$", analysis):
+                analysis = f"{analysis.rstrip('.')} ({len(findings)} {suffix})"
         return analysis
     return semantic_finding_template(primary, locale)
 

@@ -189,7 +189,7 @@ def test_single_worker_with_distribution_rules_reports_physical_limit() -> None:
     finding = next(
         finding
         for finding in builder.findings
-        if finding.category == "WNODE" and "possui 2 pod(s)" in finding.analysis
+        if finding.category == "WNODE" and "possui 2 pods" in finding.analysis
     )
     assert finding.recommendation is None
     assert "apenas 1 worker node" in finding.analysis

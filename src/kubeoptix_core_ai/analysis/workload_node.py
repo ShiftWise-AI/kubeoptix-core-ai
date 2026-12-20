@@ -160,13 +160,13 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                             else "não declara regras de distribuição"
                         )
                         concentration_analysis = (
-                            f"`{workload.name}` possui {count} pod(s) no nó "
+                            f"`{workload.name}` possui {count} {'pod' if count == 1 else 'pods'} no nó "
                             f"`{node_name}`, {distribution_state}, mas o cluster "
                             "possui apenas 1 worker node."
                         )
                     else:
                         concentration_analysis = (
-                            f"`{workload.name}` possui {count} pod(s) no nó "
+                            f"`{workload.name}` possui {count} {'pod' if count == 1 else 'pods'} no nó "
                             f"`{node_name}`."
                         )
                     if single_worker_limited:

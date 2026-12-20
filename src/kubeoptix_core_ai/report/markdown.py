@@ -880,11 +880,12 @@ def _probe_summary(workload: Workload) -> str:
     return "; ".join(parts)
 
 
-def _probe_legend() -> str:
-    return (
+def _probe_legend(locale: str) -> str:
+    source = (
         "_Legenda de probes: R = readiness, L = liveness, S = startup; "
-        "🟢 configurada, 🟠 ausente._\n"
+        "🟢 configurada, 🟠 ausente._"
     )
+    return translate_report(source, locale) + "\n"
 
 
 def _selector_summary(workload: Workload) -> str:
@@ -1931,7 +1932,18 @@ def _prioritized_findings_section(
         if primary.severity == Severity.INFO and not primary.id.startswith("ML-"):
             summary = " ".join(analysis.splitlines())
             if count > 1:
-                summary = f"{summary.rstrip('.')} ({count} ocorrências)"
+                duplicate_suffix = re.search(
+                    r"\(\d+\s+(?:ocorrências|occurrences|ocurrencias|occorrenze)\)\s*$",
+                    summary,
+                )
+                if not duplicate_suffix:
+                    suffix = (
+                        "occurrences" if locale.startswith("en")
+                        else "ocurrencias" if locale.startswith("es")
+                        else "occorrenze" if locale.startswith("it")
+                        else "ocorrências"
+                    )
+                    summary = f"{summary.rstrip('.')} ({count} {suffix})"
             informative.append((
                 ", ".join(f"`{item.id}`" for item in group),
                 f"`{primary.category}`",
@@ -2109,7 +2121,7 @@ def _executive_narrative(
 
     lines.append(translate_report(
         "O namespace `{namespace}` foi analisado com **{workloads}** e **{nodes}** no dump coletado. "
-        "Total de findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
+        "Total de findings: **{findings}** ({critical}, {high}, {medium}).",
         locale,
     ).format(
         namespace=report.namespace,
@@ -2216,8 +2228,11 @@ def _executive_narrative(
     if report.ml_enabled:
         ml_count = sum(1 for f in report.findings if f.category in _ML_CATEGORIES)
         if ml_count:
+            ml_label = (
+                "indício estatístico" if ml_count == 1 else "indícios estatísticos"
+            )
             themes.append(
-                f"1. **Sinais ML locais**: {ml_count} indícios estatísticos "
+                f"1. **Sinais ML locais**: {ml_count} {ml_label} "
                 "complementares — interpretar como hipóteses para investigação, "
                 "não como defeitos confirmados."
             )
@@ -3525,7 +3540,7 @@ class MarkdownReportGenerator:
             "### Workloads",
             "",
             compute_table,
-            _probe_legend(),
+            _probe_legend(self._locale),
             "### Dependências declaradas",
             "",
             dependency_table,
@@ -3584,7 +3599,6 @@ class MarkdownReportGenerator:
             "### Réplicas, HPA, VPA, PDB e probes",
             "",
             _availability_table(ctx.workloads),
-            _probe_legend(),
             "",
             _hpa_configuration_suggestions(bundle),
             "",
