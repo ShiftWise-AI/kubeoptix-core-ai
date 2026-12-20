@@ -23,13 +23,14 @@ def _workload_cpu_request_m(workload: Workload) -> float | None:
 
 
 def _workload_cpu_limit_m(workload: Workload) -> float | None:
+    if not workload.containers:
+        return None
     total = 0.0
-    has_any = False
     for container in workload.containers:
-        if container.cpu_limit is not None:
-            total += container.cpu_limit.normalized_value
-            has_any = True
-    return total if has_any else None
+        if container.cpu_limit is None:
+            return None
+        total += container.cpu_limit.normalized_value
+    return total
 
 
 def _workload_mem_request_bytes(workload: Workload) -> float | None:
@@ -37,13 +38,14 @@ def _workload_mem_request_bytes(workload: Workload) -> float | None:
 
 
 def _workload_mem_limit_bytes(workload: Workload) -> float | None:
+    if not workload.containers:
+        return None
     total = 0.0
-    has_any = False
     for container in workload.containers:
-        if container.memory_limit is not None:
-            total += container.memory_limit.normalized_value
-            has_any = True
-    return total if has_any else None
+        if container.memory_limit is None:
+            return None
+        total += container.memory_limit.normalized_value
+    return total
 
 
 def _cpu_provenance(workload: Workload, attr: str) -> tuple:
@@ -210,22 +212,24 @@ def build_cpu_request_limit_chart(bundle: AssessmentBundle) -> ChartDataset | No
         if req is None and lim is None:
             continue
         labels.append(wl.name)
-        request_points.append(
-            ChartPoint(
-                label=wl.name,
-                value=req or 0.0,
-                unit="m",
-                provenance=_cpu_provenance(wl, "cpu_request"),
+        if req is not None:
+            request_points.append(
+                ChartPoint(
+                    label=wl.name,
+                    value=req,
+                    unit="m",
+                    provenance=_cpu_provenance(wl, "cpu_request"),
+                )
             )
-        )
-        limit_points.append(
-            ChartPoint(
-                label=wl.name,
-                value=lim or 0.0,
-                unit="m",
-                provenance=_cpu_provenance(wl, "cpu_limit"),
+        if lim is not None:
+            limit_points.append(
+                ChartPoint(
+                    label=wl.name,
+                    value=lim,
+                    unit="m",
+                    provenance=_cpu_provenance(wl, "cpu_limit"),
+                )
             )
-        )
     if not labels:
         return None
     return ChartDataset(
@@ -252,22 +256,24 @@ def build_memory_request_limit_chart(bundle: AssessmentBundle) -> ChartDataset |
         if req is None and lim is None:
             continue
         labels.append(wl.name)
-        request_points.append(
-            ChartPoint(
-                label=wl.name,
-                value=(req or 0.0) / (1024**2),
-                unit="Mi",
-                provenance=_mem_provenance(wl, "memory_request"),
+        if req is not None:
+            request_points.append(
+                ChartPoint(
+                    label=wl.name,
+                    value=req / (1024**2),
+                    unit="Mi",
+                    provenance=_mem_provenance(wl, "memory_request"),
+                )
             )
-        )
-        limit_points.append(
-            ChartPoint(
-                label=wl.name,
-                value=(lim or 0.0) / (1024**2),
-                unit="Mi",
-                provenance=_mem_provenance(wl, "memory_limit"),
+        if lim is not None:
+            limit_points.append(
+                ChartPoint(
+                    label=wl.name,
+                    value=lim / (1024**2),
+                    unit="Mi",
+                    provenance=_mem_provenance(wl, "memory_limit"),
+                )
             )
-        )
     if not labels:
         return None
     return ChartDataset(

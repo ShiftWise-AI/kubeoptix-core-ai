@@ -80,8 +80,12 @@ def _sum_per_pod_times_replicas(
             missing_values.append(workload.name)
             continue
         if missing_container_count == container_count:
-            # No containers declare the resource: this is a known zero request.
-            pod_has_value = True
+            if attr.endswith("_limit"):
+                missing_values.append(workload.name)
+                continue
+            else:
+                # With no declared requests, the request is known to be zero.
+                pod_has_value = True
         elif missing_container_count:
             partial_values.append(workload.name)
             continue

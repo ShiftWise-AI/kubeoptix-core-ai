@@ -68,6 +68,10 @@
 
 ### Fixed
 
+- Fixed missing workload CPU and memory limits being presented as zero values.
+  Aggregated reports, workload tables, and request/limit charts now distinguish
+  absent limits from explicitly declared zero limits and from partially
+  available container limits. (#127)
 - Excluded internal collection directories, including `_cluster`,
   `_collection-metadata`, and `worknodes`, from namespace discovery and
   report generation. Unexpected root directories now preserve explicit
