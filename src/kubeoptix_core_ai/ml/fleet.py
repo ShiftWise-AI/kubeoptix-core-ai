@@ -226,7 +226,7 @@ def analyze_fleet(
                         EvidenceItem(
                             description="Baseline",
                             value=(
-                                f"{fleet_n} workloads, papel={role}, "
+                                f"{fleet_n} workloads / {fleet_ns} namespaces, papel={role}, "
                                 f"ambiente={infer_environment(namespace)}, {desc}"
                             ),
                         ),

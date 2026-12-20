@@ -68,6 +68,12 @@
 
 ### Fixed
 
+- Added a dedicated Section 14.1 ML insights subsection for the
+  `[fig-ml-insights]` chart, with localized guide questions, dynamic summaries
+  for active `MLFLEET`, `MLANOM`, `MLCLUST`, and `MLSIM` models, internal links
+  to `ML-*` cards, and explicit statistical scope for available or missing
+  `PodMetrics`. Markdown rendering remains pure across `pt-BR`, `en-US`,
+  `es-ES`, and `it-IT`. (#131)
 - Aligned namespace CPU and memory request totals across reports, capacity
   charts, and findings for multi-container workloads with partial requests.
   Capacity charts now render when node allocatable data is available, even

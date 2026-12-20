@@ -1939,6 +1939,379 @@ def _finding_link(finding_id: str, section_ids: dict[str, str]) -> str:
     return f"[`{finding_id}`](#{anchor})"
 
 
+def _ml_scope_labels(locale: str) -> dict[str, str]:
+    labels = {
+        "pt-BR": {
+            "title": "Panorama estatístico e insights de ML",
+            "fleet_question": "Como os workloads deste namespace se comparam com a frota corporativa e quais desvios merecem investigação?",
+            "local_question": "Como os workloads deste namespace se agrupam, se assemelham ou desviam estatisticamente entre si?",
+            "reading": "Leitura dos modelos executados",
+            "scope": "escopo",
+            "workloads_local": "workloads locais",
+            "fleet": "Percentis de frota",
+            "fleet_scope": "escopo da comparação",
+            "workloads": "workloads",
+            "namespaces": "namespaces",
+            "role": "papel",
+            "excluding": "excluindo o próprio namespace",
+            "anomaly": "Detecção de anomalia",
+            "fleet_anomaly": "Isolation Forest de frota",
+            "local_anomaly": "Isolation Forest local",
+            "cluster": "Agrupamento de perfis",
+            "similarity": "Similaridade estrutural",
+            "cosine": "Cosseno",
+            "score": "score",
+            "features": "features estáticas",
+            "convergence": "maior convergência observada",
+            "singleton": "cluster singleton",
+            "scope_note": "Escopo estatístico",
+            "runtime_present": "métricas de runtime (`PodMetrics`) disponíveis neste snapshot; os modelos combinaram esses sinais, quando utilizáveis, com configuração estática declarada.",
+            "runtime_absent": "métricas de runtime (`PodMetrics`) indisponíveis neste snapshot; os modelos avaliaram exclusivamente configuração estática declarada (`requests`, `limits`, razões, réplicas e probes).",
+            "hypothesis": "Sinais estatísticos indicam atipicidade para investigação, não defeito confirmado.",
+            "prioritized": "Lista priorizada de findings",
+            "alt": "Insights estatísticos e ML",
+        },
+        "en-US": {
+            "title": "Statistical overview and ML insights",
+            "fleet_question": "How do this namespace's workloads compare with the corporate fleet, and which deviations require investigation?",
+            "local_question": "How do this namespace's workloads group, resemble one another, or deviate statistically?",
+            "reading": "Executed models overview",
+            "scope": "scope",
+            "workloads_local": "local workloads",
+            "fleet": "Fleet percentiles",
+            "fleet_scope": "comparison scope",
+            "workloads": "workloads",
+            "namespaces": "namespaces",
+            "role": "role",
+            "excluding": "excluding the namespace itself",
+            "anomaly": "Anomaly detection",
+            "fleet_anomaly": "fleet Isolation Forest",
+            "local_anomaly": "local Isolation Forest",
+            "cluster": "Profile clustering",
+            "similarity": "Structural similarity",
+            "cosine": "Cosine",
+            "score": "score",
+            "features": "static features",
+            "convergence": "highest convergence observed",
+            "singleton": "singleton cluster",
+            "scope_note": "Statistical scope",
+            "runtime_present": "runtime metrics (`PodMetrics`) are available in this snapshot; the models combined these signals, where usable, with declared static configuration.",
+            "runtime_absent": "runtime metrics (`PodMetrics`) are unavailable in this snapshot; the models evaluated declared static configuration only (`requests`, `limits`, ratios, replicas, and probes).",
+            "hypothesis": "Statistical signals indicate atypicality for investigation, not confirmed defects.",
+            "prioritized": "Prioritized findings",
+            "alt": "Statistical and ML insights",
+        },
+        "es-ES": {
+            "title": "Panorama estadístico e insights de ML",
+            "fleet_question": "¿Cómo se comparan los workloads de este namespace con la flota corporativa y qué desviaciones requieren investigación?",
+            "local_question": "¿Cómo se agrupan, se asemejan o se desvían estadísticamente los workloads de este namespace?",
+            "reading": "Lectura de los modelos ejecutados",
+            "scope": "alcance",
+            "workloads_local": "workloads locales",
+            "fleet": "Percentiles de flota",
+            "fleet_scope": "alcance de la comparación",
+            "workloads": "workloads",
+            "namespaces": "namespaces",
+            "role": "rol",
+            "excluding": "excluyendo el propio namespace",
+            "anomaly": "Detección de anomalías",
+            "fleet_anomaly": "Isolation Forest de flota",
+            "local_anomaly": "Isolation Forest local",
+            "cluster": "Agrupamiento de perfiles",
+            "similarity": "Similaridad estructural",
+            "cosine": "Coseno",
+            "score": "puntuación",
+            "features": "features estáticas",
+            "convergence": "mayor convergencia observada",
+            "singleton": "cluster singleton",
+            "scope_note": "Alcance estadístico",
+            "runtime_present": "las métricas de ejecución (`PodMetrics`) están disponibles en esta instantánea; los modelos combinaron estas señales, cuando fueron utilizables, con la configuración estática declarada.",
+            "runtime_absent": "las métricas de ejecución (`PodMetrics`) no están disponibles en esta instantánea; los modelos evaluaron exclusivamente la configuración estática declarada (`requests`, `limits`, razones, réplicas y probes).",
+            "hypothesis": "Las señales estadísticas indican atipicidad para investigación, no un defecto confirmado.",
+            "prioritized": "Lista priorizada de hallazgos",
+            "alt": "Insights estadísticos y ML",
+        },
+        "it-IT": {
+            "title": "Panoramica statistica e insight ML",
+            "fleet_question": "Come si confrontano i workload di questo namespace con la fleet aziendale e quali deviazioni richiedono un'indagine?",
+            "local_question": "Come si raggruppano, si somigliano o deviano statisticamente i workload di questo namespace?",
+            "reading": "Lettura dei modelli eseguiti",
+            "scope": "ambito",
+            "workloads_local": "workload locali",
+            "fleet": "Percentili della fleet",
+            "fleet_scope": "ambito del confronto",
+            "workloads": "workload",
+            "namespaces": "namespace",
+            "role": "ruolo",
+            "excluding": "escludendo il namespace stesso",
+            "anomaly": "Rilevamento anomalie",
+            "fleet_anomaly": "Isolation Forest della fleet",
+            "local_anomaly": "Isolation Forest locale",
+            "cluster": "Clustering dei profili",
+            "similarity": "Similarità strutturale",
+            "cosine": "Coseno",
+            "score": "score",
+            "features": "feature statiche",
+            "convergence": "maggiore convergenza osservata",
+            "singleton": "cluster singleton",
+            "scope_note": "Ambito statistico",
+            "runtime_present": "le metriche runtime (`PodMetrics`) sono disponibili nello snapshot; i modelli hanno combinato questi segnali, quando utilizzabili, con la configurazione statica dichiarata.",
+            "runtime_absent": "le metriche runtime (`PodMetrics`) non sono disponibili nello snapshot; i modelli hanno valutato esclusivamente la configurazione statica dichiarata (`requests`, `limits`, rapporti, repliche e probe).",
+            "hypothesis": "I segnali statistici indicano atipicità da investigare, non un difetto confermato.",
+            "prioritized": "Elenco prioritizzato dei risultati",
+            "alt": "Insight statistici e ML",
+        },
+    }
+    return labels.get(locale, labels["pt-BR"])
+
+
+def _first_evidence_value(finding: Finding, description: str) -> str:
+    for item in finding.evidence:
+        if item.description == description:
+            return item.value or ""
+    return ""
+
+
+def _ml_formatted_number(value: str, locale: str, decimals: int = 3) -> str:
+    try:
+        return format_locale_number(float(value), locale, decimals=decimals)
+    except (TypeError, ValueError):
+        return value
+
+
+def _ml_finding_links(findings: tuple[Finding, ...], category: str) -> str:
+    ids = list(dict.fromkeys(
+        finding.id for finding in findings if finding.category == category
+    ))
+    return ", ".join(
+        f"[`{finding_id}`](#{generate_markdown_slug(finding_id)})"
+        for finding_id in ids
+    )
+
+
+def _ml_insights_section(
+    findings: tuple[Finding, ...],
+    workloads: tuple[Workload, ...],
+    locale: str,
+) -> str:
+    ml_findings = tuple(finding for finding in findings if finding.id.startswith("ML-"))
+    if not ml_findings:
+        return ""
+
+    labels = _ml_scope_labels(locale)
+    has_fleet = any(
+        finding.category == "MLFLEET"
+        or (
+            finding.category == "MLANOM"
+            and any(
+                "frota" in item.description.lower() or "fleet" in item.description.lower()
+                for item in finding.evidence
+            )
+        )
+        for finding in ml_findings
+    )
+    blocks = [
+        f"### 14.1. {labels['title']}",
+        "",
+        f"*{labels['fleet_question'] if has_fleet else labels['local_question']}*",
+        "",
+        f"![{labels['alt']}][fig-ml-insights]",
+        "",
+        f"**{labels['reading']} ({labels['scope']}: {len(workloads)} {labels['workloads_local']}):**",
+    ]
+
+    fleet_findings = tuple(finding for finding in ml_findings if finding.category == "MLFLEET")
+    if fleet_findings:
+        fleet_n = 0
+        fleet_ns = 0
+        role = "service"
+        baseline_findings = fleet_findings + tuple(
+            finding for finding in ml_findings
+            if finding.category == "MLANOM"
+            and any(
+                "frota" in item.description.lower() or "fleet" in item.description.lower()
+                for item in finding.evidence
+            )
+        )
+        for finding in baseline_findings:
+            baseline = _first_evidence_value(finding, "Baseline")
+            match = re.search(r"(\d+)\s+workloads(?:\s*/\s*(\d+)\s+namespaces)?", baseline)
+            if match:
+                fleet_n = int(match.group(1))
+                if match.group(2):
+                    fleet_ns = int(match.group(2))
+            role_match = re.search(r"papel=([^,\s]+)", baseline)
+            if role_match:
+                role = role_match.group(1)
+        deviations: list[str] = []
+        for finding in fleet_findings:
+            workload = finding.workload or finding.namespace
+            feature_item = next(
+                (item for item in finding.evidence if item.description.startswith("Feature:")),
+                None,
+            )
+            if feature_item is None:
+                continue
+            feature = feature_item.description.removeprefix("Feature: ").strip()
+            value_match = re.search(r"valor=([^,]+)", feature_item.value or "")
+            p10_match = re.search(r"P10=([^,]+)", feature_item.value or "")
+            p50_match = re.search(r"P50=([^,]+)", feature_item.value or "")
+            p90_match = re.search(r"P90=([^,]+)", feature_item.value or "")
+            if not value_match:
+                continue
+            try:
+                observed_value = float(value_match.group(1))
+                p90_value = float(p90_match.group(1)) if p90_match else None
+                p10_value = float(p10_match.group(1)) if p10_match else None
+            except ValueError:
+                observed_value = 0.0
+                p90_value = None
+                p10_value = None
+            if p90_value is not None and observed_value > p90_value:
+                threshold_match = p90_match
+                threshold_label = "P90"
+            elif p10_value is not None:
+                threshold_match = p10_match
+                threshold_label = "P10"
+            else:
+                threshold_match = p90_match
+                threshold_label = "P90"
+            threshold_text = ""
+            if threshold_match:
+                threshold_text = (
+                    f"{threshold_label}= {_ml_formatted_number(threshold_match.group(1), locale)}"
+                )
+            if p50_match:
+                threshold_text += (
+                    f"; P50={_ml_formatted_number(p50_match.group(1), locale)}"
+                )
+            observed = _ml_formatted_number(value_match.group(1), locale)
+            deviations.append(
+                f"{workload}: {feature}={observed}"
+                + (f"; {threshold_text}" if threshold_text else "")
+            )
+        links = _ml_finding_links(fleet_findings, "MLFLEET")
+        scope_text = (
+            f"{len(workloads)} {labels['workloads_local']} "
+            f"({labels['fleet_scope']}: "
+            f"{fleet_n} {labels['workloads']}"
+            + (
+                f" em {fleet_ns} {labels['namespaces']}"
+                if fleet_ns
+                else ""
+            )
+            + f", {labels['role']}=`{role}`, {labels['excluding']})"
+        )
+        deviation_text = "; ".join(deviations)
+        blocks.append(
+            f"- **{labels['fleet']} ({scope_text}):** "
+            f"{deviation_text}"
+            f"{f' (ver {links})' if links else ''}"
+        )
+
+    anomaly_findings = tuple(finding for finding in ml_findings if finding.category == "MLANOM")
+    if anomaly_findings:
+        fleet_anomalies = tuple(
+            finding for finding in anomaly_findings
+            if any(
+                "frota" in item.description.lower() or "fleet" in item.description.lower()
+                for item in finding.evidence
+            )
+        )
+        local_anomalies = tuple(
+            finding for finding in anomaly_findings if finding not in fleet_anomalies
+        )
+        for scoped, label in (
+            (fleet_anomalies, labels["fleet_anomaly"]),
+            (local_anomalies, labels["local_anomaly"]),
+        ):
+            if not scoped:
+                continue
+            summaries: list[str] = []
+            for finding in scoped:
+                score = ""
+                for item in finding.evidence:
+                    match = re.search(r"decision_function=(-?[\d.]+)", item.value or "")
+                    if match:
+                        score = _ml_formatted_number(match.group(1), locale)
+                        break
+                features_value = _first_evidence_value(finding, "Features analisadas")
+                summary = f"`{finding.workload or finding.namespace}`"
+                if score:
+                    summary += f" ({labels['score']} = {score})"
+                if features_value:
+                    summary += f"; {labels['features']}: {features_value}"
+                summaries.append(summary)
+            links = _ml_finding_links(scoped, "MLANOM")
+            blocks.append(
+                f"- **{labels['anomaly']} ({label}):** "
+                f"{'; '.join(summaries)}"
+                f"{f' (ver {links})' if links else ''}"
+            )
+
+    cluster_findings = tuple(finding for finding in ml_findings if finding.category == "MLCLUST")
+    if cluster_findings:
+        k_value = "?"
+        compositions: list[str] = []
+        singletons: list[str] = []
+        for finding in cluster_findings:
+            k_match = re.search(r"k=(\d+)", _first_evidence_value(finding, "K-Means"))
+            if k_match:
+                k_value = k_match.group(1)
+            composition = _first_evidence_value(finding, "Composição dos grupos")
+            if composition:
+                compositions.append(composition)
+            singleton = _first_evidence_value(finding, "Cluster singleton")
+            if singleton and finding.workload:
+                singletons.append(finding.workload)
+        detail = (
+            f"{len(compositions)} {labels['similarity'].lower()} "
+            if False
+            else ""
+        )
+        if compositions:
+            detail = compositions[0]
+        elif singletons:
+            detail = f"{labels['singleton']}: {', '.join(sorted(set(singletons)))}"
+        links = _ml_finding_links(cluster_findings, "MLCLUST")
+        blocks.append(
+            f"- **{labels['cluster']} (K-Means, `k={k_value}`):** "
+            f"{detail}"
+            f"{f'; {labels['singleton']}: ' + ', '.join(sorted(set(singletons))) if singletons and compositions else ''}"
+            f"{f' (ver {links})' if links else ''}"
+        )
+
+    similarity_findings = tuple(finding for finding in ml_findings if finding.category == "MLSIM")
+    if similarity_findings:
+        pairs: list[str] = []
+        for finding in similarity_findings:
+            pair = _first_evidence_value(finding, "Par de workloads")
+            score_item = _first_evidence_value(finding, "Similaridade de cosseno")
+            score_match = re.search(r"([\d.]+)", score_item)
+            pair_text = pair or (finding.workload or finding.namespace)
+            if score_match:
+                pair_text += (
+                    f" ({labels['score']} = "
+                    f"{_ml_formatted_number(score_match.group(1), locale)})"
+                )
+            pairs.append(pair_text)
+        links = _ml_finding_links(similarity_findings, "MLSIM")
+        blocks.append(
+            f"- **{labels['similarity']} ({labels['cosine']}):** "
+            f"{labels['convergence']} entre {', '.join(pairs)}"
+            f"{f' (ver {links})' if links else ''}"
+        )
+
+    runtime_present = any(workload.metrics for workload in workloads)
+    scope_text = labels["runtime_present"] if runtime_present else labels["runtime_absent"]
+    blocks.extend([
+        "",
+        f"> **{labels['scope_note']}:** {scope_text} {labels['hypothesis']}",
+        "",
+    ])
+    return "\n".join(blocks)
+
+
 def _prioritized_findings_section(
     findings: tuple[Finding, ...],
     source_registry: _SourceRegistry,
@@ -3741,12 +4114,14 @@ class MarkdownReportGenerator:
             "",
             "## 14. Findings priorizados",
             "",
+            _ml_insights_section(report.findings, ctx.workloads, self._locale),
+            "",
             (
-                "![Insights estatísticos e ML][fig-ml-insights]"
+                f"### 14.2. {_ml_scope_labels(self._locale)['prioritized']}"
                 if any(finding.id.startswith("ML-") for finding in report.findings)
                 else ""
             ),
-            "",
+            "" if any(finding.id.startswith("ML-") for finding in report.findings) else "",
             _prioritized_findings_section(prioritized, sources, self._locale, ctx.workloads),
             "",
             "---",
