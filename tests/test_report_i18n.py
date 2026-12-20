@@ -336,6 +336,30 @@ def test_action_plan_and_recommendations_are_translated(
     assert "Validar em ambiente não produtivo" not in plan
 
 
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "Confirmar a referência ao Secret"),
+        ("en-US", "Confirm the Secret reference"),
+        ("es-ES", "Confirmar la referencia al Secret"),
+        ("it-IT", "Verificare il riferimento al Secret"),
+    ],
+)
+def test_missing_secret_action_is_localized(locale: str, expected: str) -> None:
+    finding = Finding(
+        id="RES-SECRET-001", category="SECRET", severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH, namespace="test", analysis="test",
+        recommendation="Validar a evidência antes de definir uma ação.",
+        evidence=(EvidenceItem(description="referência não resolvida"),),
+    )
+
+    plan = i18n.translate_report(_action_plan_table((finding,), {}, locale), locale)
+
+    assert expected in plan
+    assert "| — |" not in plan
+    assert "Validar a evidência antes de definir uma ação." not in plan
+
+
 @pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
 @pytest.mark.parametrize(
     ("category", "rule_id"),

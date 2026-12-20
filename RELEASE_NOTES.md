@@ -68,6 +68,11 @@
 
 ### Fixed
 
+- Aligned namespace CPU and memory request totals across reports, capacity
+  charts, and findings for multi-container workloads with partial requests.
+  Capacity charts now render when node allocatable data is available, even
+  without PodMetrics. Action plans provide localized recommendations and
+  identify affected resources from findings and associated evidence. (#130)
 - Corrected Markdown report localization and grouping for `pt-BR`, `en-US`,
   `es-ES`, and `it-IT`. Severity summaries no longer duplicate English
   constants, certificate findings are translated, grouped informative findings
@@ -84,10 +89,10 @@
   namespace validation errors instead of being processed as namespaces.
   (#123)
 - Corrected namespace CPU and memory request percentages against allocatable
-  pool capacity. Missing or partially available requests and unknown desired
-  replicas are now reported as unavailable instead of 0.00%; explicit zero
-  requests remain valid known-zero values. Finding evidence and report charts
-  preserve resource-specific coverage and limitations. (#122)
+  pool capacity. Unknown desired replicas and incomplete workload data are
+  reported as unavailable instead of 0.00%; explicit zero requests remain
+  valid known-zero values. Finding evidence and report charts preserve
+  resource-specific coverage and limitations. (#122)
 - Validated the Harvester assessment contract and aligned Core AI ingestion
   with quantum metadata schema v4. TLS observations now preserve `verified`,
   `unverified`, and `failed` states, and quantum evidence snapshots are selected

@@ -5,11 +5,12 @@ from __future__ import annotations
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.helpers import (
+    derive_scheduling_pool_selector,
     format_cpu_millicores,
     matching_nodes,
     pool_cpu_allocatable_millicores,
-    workload_total_cpu_request_millicores,
 )
+from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 
 # Uso de CPU (métrica) abaixo de 10% do request configurado → sinal de superdimensionamento
@@ -172,9 +173,7 @@ def analyze_cpu(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                             sources=(snapshot.source, workload.source),
                         )
     # --- Namespace vs pool allocatable (por nodeSelector dominante) ---
-    selectors = {tuple(sorted(w.node_selector.items())) for w in ctx.workloads if w.node_selector}
-    if not selectors:
-        selectors = {()}
+    selectors = {tuple(sorted(derive_scheduling_pool_selector(ctx.workloads).items()))}
 
     for selector_tuple in selectors:
         selector = dict(selector_tuple)
@@ -183,17 +182,8 @@ def analyze_cpu(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         if pool_cpu is None:
             continue
 
-        ns_cpu = 0.0
-        has_ns_cpu = False
-        for workload in ctx.workloads:
-            if selector and workload.node_selector != selector:
-                continue
-            total = workload_total_cpu_request_millicores(workload)
-            if total is not None:
-                ns_cpu += total
-                has_ns_cpu = True
-
-        if not has_ns_cpu or pool_cpu <= 0:
+        ns_cpu = summarize_workloads(ctx.workloads).cpu_requests.total_normalized
+        if ns_cpu is None or pool_cpu <= 0:
             continue
 
         ratio = ns_cpu / pool_cpu

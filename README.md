@@ -197,6 +197,12 @@ companion `*_appendix.md`. The limitations table omits fully collected domains.
 Embedded PNGs are referenced in the body and stored as Base64 definitions at the
 end of the report.
 
+Namespace request totals sum declared container requests per pod and multiply by
+desired replicas. Missing container requests contribute zero and partial
+declarations are noted; missing replica counts remain unknown. The capacity
+chart uses collected node allocatable values independently of PodMetrics and
+flags incomplete node capacity. Requests represent reservations, not actual usage.
+
 ### Operational log benchmark
 
 The project includes a deterministic benchmark for operational failure patterns in

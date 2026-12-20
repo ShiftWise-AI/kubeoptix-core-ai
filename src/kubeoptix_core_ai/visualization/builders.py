@@ -39,6 +39,7 @@ def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
             "locale": locale,
             "title": translate_report(dataset.title, locale),
             "question": translate_report(dataset.question, locale),
+            "note": translate_report(dataset.note, locale) if dataset.note else None,
             "x_labels": tuple(translate_report(label, locale) for label in dataset.x_labels),
             "x_axis_label": translate_report(dataset.x_axis_label, locale),
             "y_axis_label": translate_report(dataset.y_axis_label, locale),

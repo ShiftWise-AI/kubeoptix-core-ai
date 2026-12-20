@@ -834,18 +834,20 @@ def _overall_completeness(report: AnalysisReport) -> str:
     return "Desconhecida"
 
 
+_SENSITIVE_EVIDENCE = re.compile(
+    r"secret|token|credential|password|private.?key|chave privada",
+    re.IGNORECASE,
+)
+
+
 def _finding_evidence_fragments(finding: Finding, locale: str) -> list[str]:
-    sensitive = re.compile(
-        r"secret|token|credential|password|private.?key|chave privada",
-        re.IGNORECASE,
-    )
     lines: list[str] = []
     for item in finding.evidence:
         line = item.description
         if item.value:
             value = (
                 "[redigido]"
-                if sensitive.search(f"{item.description} {item.field_path or ''}")
+                if _SENSITIVE_EVIDENCE.search(f"{item.description} {item.field_path or ''}")
                 else translate_report(item.value, locale)
             )
             line += f": `{value}`"
@@ -1825,6 +1827,7 @@ def _action_plan_table(
     findings: tuple[Finding, ...],
     section_ids: dict[str, str],
     locale: str = "pt-BR",
+    workloads: tuple[Workload, ...] = (),
 ) -> str:
     actionable = [
         f for f in findings
@@ -1846,22 +1849,52 @@ def _action_plan_table(
             return "Alto" if category in {"OPER", "STORAGE"} else "Médio"
         return "Baixo"
 
+    def action(finding: Finding) -> str:
+        recommendation = (finding.recommendation or "").strip()
+        if recommendation and recommendation not in {
+            "—", "Validar a evidência antes de definir uma ação.",
+        }:
+            return recommendation
+        return {
+            "STORAGE": "Verificar o PVC e a configuração de armazenamento dos recursos afetados.",
+            "WNODE": "Verificar requests e capacidade dos nós antes de ajustar o agendamento.",
+            "SECRET": "Confirmar a referência ao Secret e sua disponibilidade sem expor seu conteúdo.",
+            "LOG": "Investigar os sinais nos logs e correlacioná-los com os recursos afetados.",
+        }.get(finding.category, "Investigar a evidência e verificar a configuração dos recursos afetados.")
+
+    workload_kinds = {workload.name: workload.kind for workload in workloads}
     grouped_actions: dict[tuple[str, str], list[Finding]] = {}
     for finding in actionable:
         criterion = _acceptance_criterion(finding)
-        key = (finding.recommendation or "", criterion)
+        key = (action(finding), criterion)
         grouped_actions.setdefault(key, []).append(finding)
 
     rows: list[tuple[str, ...]] = []
-    for (_, criterion), members in grouped_actions.items():
+    for (recommendation, criterion), members in grouped_actions.items():
         primary = min(members, key=lambda f: (order.get(f.severity, 5), f.id))
         finding_ids = ", ".join(_finding_link(item.id, section_ids) for item in sorted(members, key=lambda f: f.id))
-        resources = sorted({
-            resource
-            for item in members
-            for resource in finding_resources(item, {})
-        })
-        resources_cell = ", ".join(resources) if resources else "—"
+        resources: set[str] = set()
+        for item in members:
+            item_resources = set(finding_resources(item, workload_kinds))
+            if not item_resources:
+                for evidence in item.evidence:
+                    if evidence.value and not _SENSITIVE_EVIDENCE.search(
+                        f"{evidence.description} {evidence.field_path or ''}"
+                    ):
+                        item_resources.update(
+                            f"`{match}`" for match in re.findall(
+                                r"(?<![\w./-])([A-Z][A-Za-z0-9]*/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?![\w./-])",
+                                evidence.value,
+                            )
+                        )
+                if item.category == "LOG" and item.workload:
+                    item_resources.update(
+                        f"`{workload.kind}/{workload.name}`"
+                        for workload in workloads
+                        if workload.app_group == item.workload
+                    )
+            resources.update(item_resources)
+        resources_cell = ", ".join(sorted(resources)) if resources else "Não identificado na coleta"
         finding_cell = f"{finding_ids}; Recursos: {resources_cell}"
         effort_values = {effort(item) for item in members}
         effort_cell = "Alto" if "Alto" in effort_values else "Médio" if "Médio" in effort_values else "Baixo"
@@ -1875,7 +1908,7 @@ def _action_plan_table(
         rows.append(
             (
                 _severity_priority(primary.severity),
-                primary.recommendation or "—",
+                recommendation,
                 finding_cell,
                 effort_cell,
                 criterion,
@@ -3720,7 +3753,7 @@ class MarkdownReportGenerator:
             "",
             "## 15. Plano de ação",
             "",
-            _action_plan_table(report.findings, section_ids, self._locale),
+            _action_plan_table(report.findings, section_ids, self._locale, ctx.workloads),
             "",
             "---",
             "",
