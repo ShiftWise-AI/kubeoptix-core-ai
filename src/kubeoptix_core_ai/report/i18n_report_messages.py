@@ -1,5 +1,50 @@
 """Additional report prose, indexed by source text and supported locale."""
 
+REPORT_INTRO_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Como ler este relatório": (
+        "How to read this report",
+        "Cómo leer este informe",
+        "Come leggere questo rapporto",
+    ),
+    "Use a navegação do relatório para percorrer as seções numeradas. A tabela do cabeçalho resume namespace, geração, scope, capacidade e ML; os apêndices preservam evidências granulares e fontes.": (
+        "Use the report navigation to move through the numbered sections. The header table summarizes the namespace, generation, scope, capacity and ML; the appendices preserve granular evidence and sources.",
+        "Utilice la navegación del informe para recorrer las secciones numeradas. La tabla del encabezado resume el namespace, la generación, el alcance, la capacidad y el ML; los apéndices conservan las evidencias granulares y las fuentes.",
+        "Usare la navigazione del rapporto per scorrere le sezioni numerate. La tabella iniziale riassume namespace, generazione, ambito, capacità e ML; le appendici conservano evidenze granulari e fonti.",
+    ),
+    "Evidências observadas vêm diretamente dos artefatos coletados. Evidências derivadas são calculadas a partir desses dados. Inferências são interpretações condicionais e hipóteses; itens ausentes ou não coletados não devem ser tratados como confirmação de ausência de risco.": (
+        "Observed evidence comes directly from the collected artifacts. Derived evidence is calculated from those data. Inferences are conditional interpretations and hypotheses; missing or uncollected items must not be treated as confirmation that no risk exists.",
+        "Las evidencias observadas proceden directamente de los artefactos recopilados. Las evidencias derivadas se calculan a partir de esos datos. Las inferencias son interpretaciones condicionales e hipótesis; los elementos ausentes o no recopilados no deben considerarse confirmación de ausencia de riesgo.",
+        "Le evidenze osservate provengono direttamente dagli artefatti raccolti. Le evidenze derivate sono calcolate dai dati. Le inferenze sono interpretazioni condizionate e ipotesi; gli elementi assenti o non raccolti non devono essere considerati conferma dell'assenza di rischi.",
+    ),
+    "Cada finding indica uma severidade (impacto esperado) e um nível de confiança (qualidade do suporte evidencial). Limitações, estado da coleta e janela temporal devem ser considerados antes da interpretação.": (
+        "Each finding indicates a severity (expected impact) and a confidence level (quality of evidential support). Collection state, limitations and the temporal window must be considered before interpretation.",
+        "Cada hallazgo indica una severidad (impacto esperado) y un nivel de confianza (calidad del soporte probatorio). Antes de interpretar, deben considerarse las limitaciones, el estado de recopilación y la ventana temporal.",
+        "Ogni risultato indica una severità (impatto atteso) e un livello di affidabilità (qualità del supporto probatorio). Prima dell'interpretazione devono essere considerate limitazioni, stato della raccolta e finestra temporale.",
+    ),
+    "As recomendações são pontos de partida técnicos, não ordens automáticas. Confirme o achado, valide as evidências no ambiente responsável e avalie impacto, dependências e reversibilidade antes de decidir ou aplicar uma ação.": (
+        "Recommendations are technical starting points, not automatic instructions. Confirm the finding, validate the evidence in the responsible environment, and assess impact, dependencies and reversibility before deciding on or applying an action.",
+        "Las recomendaciones son puntos de partida técnicos, no instrucciones automáticas. Confirme el hallazgo, valide las evidencias en el entorno responsable y evalúe impacto, dependencias y reversibilidad antes de decidir o aplicar una acción.",
+        "Le raccomandazioni sono punti di partenza tecnici, non istruzioni automatiche. Confermare il risultato, verificare le evidenze nell'ambiente responsabile e valutare impatto, dipendenze e reversibilità prima di decidere o applicare un'azione.",
+    ),
+    "Siglas e acrônimos": (
+        "Acronyms and abbreviations",
+        "Siglas y abreviaturas",
+        "Sigle e abbreviazioni",
+    ),
+    "Sigla": ("Acronym", "Sigla", "Sigla"),
+    "Significado": ("Meaning", "Significado", "Significato"),
+    "Isenção de responsabilidade e atualidade": (
+        "Disclaimer and currency",
+        "Exención de responsabilidad y actualidad",
+        "Esclusione di responsabilità e aggiornamento",
+    ),
+    "Este relatório representa um snapshot dos dados disponíveis no momento da coleta e análise. Ele não necessariamente representa o estado atual do ambiente, pois o cluster pode ter sido alterado após a execução. Antes de decidir ou aplicar qualquer recomendação, a equipe responsável deve revisar os achados, confirmar que as evidências continuam atuais e validar as ações no contexto do ambiente. As recomendações não garantem um resultado específico. O desenvolvedor da ferramenta não se responsabiliza pelos resultados decorrentes de decisões ou ações tomadas com base neste documento.": (
+        "This report represents a snapshot of the data available at the time of collection and analysis. It does not necessarily represent the current state of the environment, because the cluster may have changed after execution. Before deciding on or applying any recommendation, the responsible team must review the findings, confirm that the evidence remains current, and validate the actions in the environment context. Recommendations do not guarantee a specific outcome. The tool developer is not responsible for results arising from decisions or actions taken based on this document.",
+        "Este informe representa una instantánea de los datos disponibles en el momento de la recopilación y el análisis. No representa necesariamente el estado actual del entorno, ya que el cluster puede haber cambiado después de la ejecución. Antes de decidir o aplicar cualquier recomendación, el equipo responsable debe revisar los hallazgos, confirmar que las evidencias siguen siendo actuales y validar las acciones en el contexto del entorno. Las recomendaciones no garantizan un resultado específico. El desarrollador de la herramienta no se responsabiliza de los resultados derivados de decisiones o acciones tomadas con base en este documento.",
+        "Questo rapporto rappresenta un'istantanea dei dati disponibili al momento della raccolta e dell'analisi. Non rappresenta necessariamente lo stato attuale dell'ambiente, perché il cluster potrebbe essere cambiato dopo l'esecuzione. Prima di decidere o applicare qualsiasi raccomandazione, il team responsabile deve riesaminare i risultati, confermare che le evidenze siano ancora aggiornate e verificare le azioni nel contesto dell'ambiente. Le raccomandazioni non garantiscono uno specifico risultato. Lo sviluppatore dello strumento non è responsabile dei risultati derivanti da decisioni o azioni intraprese sulla base di questo documento.",
+    ),
+}
+
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     "O namespace `{namespace}` foi analisado com **{workloads}** e **{nodes}** no dump coletado. Total de findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).": (
         "The namespace `{namespace}` was analyzed with **{workloads}** and **{nodes}** in the collected dump. Total findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",

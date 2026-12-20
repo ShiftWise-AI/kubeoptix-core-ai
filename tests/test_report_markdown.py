@@ -125,6 +125,47 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("locale", "guide", "glossary", "disclaimer", "snapshot", "evidence", "recommendation", "no_guarantee", "not_responsible"),
+    [
+        ("pt-BR", "Como ler este relatório", "Siglas e acrônimos", "Isenção de responsabilidade e atualidade", "snapshot", "evidências", "recomendações", "não garantem", "não se responsabiliza"),
+        ("en-US", "How to read this report", "Acronyms and abbreviations", "Disclaimer and currency", "snapshot", "evidence", "recommendations", "do not guarantee", "not responsible"),
+        ("es-ES", "Cómo leer este informe", "Siglas y abreviaturas", "Exención de responsabilidad y actualidad", "instantánea", "evidencias", "recomendaciones", "no garantizan", "no se responsabiliza"),
+        ("it-IT", "Come leggere questo rapporto", "Sigle e abbreviazioni", "Esclusione di responsabilità e aggiornamento", "istantanea", "evidenze", "raccomandazioni", "non garantiscono", "non è responsabile"),
+    ],
+)
+def test_report_introduction_precedes_first_numbered_section(
+    analysis_tree: Path,
+    tmp_path: Path,
+    locale: str,
+    guide: str,
+    glossary: str,
+    disclaimer: str,
+    snapshot: str,
+    evidence: str,
+    recommendation: str,
+    no_guarantee: str,
+    not_responsible: str,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    md = MarkdownReportGenerator(locale).generate(bundle)
+
+    guide_position = md.index(guide)
+    first_section_position = md.index("## 1.")
+    assert guide_position < first_section_position
+    assert glossary in md
+    assert disclaimer in md
+    assert snapshot in md.lower()
+    assert evidence in md.lower()
+    assert recommendation in md.lower()
+    assert no_guarantee in md.lower()
+    assert not_responsible in md.lower()
+
+
 def test_limitation_summary_groups_granular_manifest_entries() -> None:
     metadata = tuple(
         CollectionMetadata(

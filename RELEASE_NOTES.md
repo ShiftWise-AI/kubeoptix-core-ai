@@ -4,6 +4,12 @@
 
 ### Added
 
+- Added an introductory reading guide, an evidence-based glossary, and a
+  localized disclaimer snapshot before the first numbered section of Markdown
+  reports. The guide distinguishes observed, derived, inferred, and missing
+  evidence, explains severity and confidence, and directs users to validate
+  findings and recommendations before action. Available in `pt-BR`, `en-US`,
+  `es-ES`, and `it-IT`. (#117)
 - Executive certificate dashboard summarizing certificate inventory, post-quantum
   algorithm classification, quantum-readiness status, and expiration windows.
   Dashboard labels are localized across the supported report locales.
