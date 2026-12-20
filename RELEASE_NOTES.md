@@ -68,6 +68,10 @@
 
 ### Fixed
 
+- Aligned Section 5 workload sizing charts with shared CPU and memory rows,
+  exact bar origins, right-aligned workload labels, and localized BestEffort
+  badges. Aligned ResourceQuota bars and resource labels, added localized
+  severity legends, and marked the 80% alert threshold. (#138)
 - Isolated report image references by namespace and locale during batch
   generation, suppressed inapplicable charts with localized notes, and limited
   embedded PNG definitions to referenced figures. Workload sizing charts now

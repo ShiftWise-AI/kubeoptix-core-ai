@@ -529,147 +529,119 @@ def _nice_resource_max(values: list[float], resource: str) -> float:
     return float(rounded_mib * 1024**2)
 
 
+def _section5_svg_labels(locale: str) -> dict[str, str]:
+    from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, validate_locale
+
+    return CHARTS_AND_CAPTIONS[validate_locale(locale)]["section5_svg"]
+
+
 def render_workload_sizing_png(
     bundle: AssessmentBundle | None,
     output_path: Path,
     *,
     locale: str = "pt-BR",
 ) -> None:
+    labels = _section5_svg_labels(locale)
     workloads = _bundle_workloads(bundle)
     rows = [(workload.name, _workload_resources(workload)) for workload in workloads]
     if not rows:
-        rows = [("Sem workloads", {"cpu": (None, None), "memory": (None, None)})]
-    card_y = 145
-    height = max(card_y + 240 + 40, card_y + 118 + len(rows) * 46 + 60)
-    drawing = _canvas("Dimensionamento de CPU e Memória por Workload (Request vs. Limit)", height, locale)
-
-    cards = (
-        (40, "CPU (millicores)", "#93C5FD", "#1D4ED8", "cpu"),
-        (720, "Memória (MiB)", "#5EEAD4", "#0F766E", "memory"),
-    )
-    subtitle = _t("Análise de alocação de recursos por workload (Request vs. Limit)", locale)
+        rows = [("—", {"cpu": (None, None), "memory": (None, None)})]
+    height = 190 + len(rows) * 52 + 36
+    drawing = drawsvg.Drawing(WIDTH, height, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, WIDTH, height, fill="#FFFFFF"))
     drawing.append(drawsvg.Text(
-        ellipsize(subtitle, 118), 15, OUTER_PADDING, 66,
-        fill=_THEME["text_secondary"], font_family="DejaVu Sans",
+        labels["sizing_title"], 22, 40, 42,
+        fill="#0F172A", font_family="DejaVu Sans", font_weight="bold",
+    ))
+    drawing.append(drawsvg.Text(
+        labels["sizing_subtitle"], 13, 40, 68,
+        fill="#64748B", font_family="DejaVu Sans",
     ))
 
-    card_height = max(height - card_y - 40, 240)
-    name_width = 165
-    text_width = 130
-    for card_x, title, limit_color, request_color, resource in cards:
+    cards = (
+        {
+            "x": 40, "title": labels["cpu_panel_title"], "resource": "cpu",
+            "bar_x": 236, "bar_width": 340, "request_color": "#2563EB",
+            "limit_color": "#93C5FD", "legend_limit_x": 346,
+        },
+        {
+            "x": 720, "title": labels["mem_panel_title"], "resource": "memory",
+            "bar_x": 748, "bar_width": 490, "request_color": "#0D9488",
+            "limit_color": "#99F6E4", "legend_limit_x": 858,
+        },
+    )
+    for card in cards:
         drawing.append(drawsvg.Rectangle(
-            card_x, card_y, 640, card_height, rx=10,
+            card["x"], 92, 640, height - 112, rx=12,
             fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.2,
         ))
         drawing.append(drawsvg.Text(
-            title, 16, card_x + 24, card_y + 34,
-            fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
-        ))
-        legend_y = card_y + 66
-        drawing.append(drawsvg.Rectangle(
-            card_x + 24, legend_y - 12, 16, 16, rx=4, fill=request_color,
-        ))
-        drawing.append(drawsvg.Text(
-            "Request", 12, card_x + 46, legend_y,
-            fill=_THEME["text_primary"], font_family="DejaVu Sans",
+            card["title"], 15, card["bar_x"], 124,
+            fill="#0F172A", font_family="DejaVu Sans", font_weight="bold",
         ))
         drawing.append(drawsvg.Rectangle(
-            card_x + 112, legend_y - 12, 16, 16, rx=4, fill=limit_color,
+            card["bar_x"], 138, 12, 12, fill=card["request_color"],
         ))
         drawing.append(drawsvg.Text(
-            "Limit", 12, card_x + 134, legend_y,
-            fill=_THEME["text_primary"], font_family="DejaVu Sans",
+            labels["legend_request"], 8, card["bar_x"] + 18, 149,
+            fill="#334155", font_family="DejaVu Sans",
         ))
-
-    for card_x, _title, limit_color, request_color, resource in cards:
-        scale_values: list[float] = []
-        for _name, resources in rows:
-            request, limit = resources[resource]
-            if limit is not None:
-                scale_values.append(limit)
-            elif request is not None:
-                scale_values.append(request)
-        maximum = _nice_resource_max(scale_values, resource)
-        plot_left = card_x + 24 + name_width + 10
-        plot_width = 640 - 24 - name_width - 10 - text_width - 24
-        plot_left = card_x + 24 + name_width + 10
-
-        axis_top = card_y + 118
-        axis_bottom = axis_top + len(rows) * 46 - 22
-        for tick_index in range(5):
-            tick_value = maximum * tick_index / 4
-            tick_x = plot_left + plot_width * tick_index / 4
-            drawing.append(drawsvg.Line(
-                tick_x, axis_top - 16, tick_x, axis_bottom,
-                stroke="#E2E8F0", stroke_width=1,
-            ))
-            if resource == "cpu":
-                tick_label = "0" if tick_index == 0 else f"{tick_value:g}m"
-            else:
-                mib = tick_value / 1024**2
-                tick_label = "0" if tick_index == 0 else f"{mib:g} MiB"
-            drawing.append(drawsvg.Text(
-                tick_label, 12, tick_x, axis_bottom + 22,
-                fill=_THEME["text_muted"], font_family="DejaVu Sans",
-                text_anchor="middle",
-            ))
-
+        drawing.append(drawsvg.Rectangle(
+            card["legend_limit_x"], 138, 12, 12, fill=card["limit_color"],
+        ))
+        drawing.append(drawsvg.Text(
+            labels["legend_limit"], 8, card["legend_limit_x"] + 18, 149,
+            fill="#334155", font_family="DejaVu Sans",
+        ))
     for index, (name, resources) in enumerate(rows):
-        y = card_y + 118 + index * 46
+        row_center_y = 192 + index * 52
+        guide_y = row_center_y + 26
+        for card in cards:
+            drawing.append(drawsvg.Line(
+                card["x"], guide_y, card["x"] + 640, guide_y,
+                stroke="#F1F5F9", stroke_width=1,
+            ))
         drawing.append(drawsvg.Text(
-            ellipsize(name, 22), 13, cards[0][0] + 24 + name_width,
-            centered_text_y(y, 24, 13),
-            fill=_THEME["text_primary"], font_family="DejaVu Sans",
+            ellipsize(name, 23), 12, 222,
+            centered_text_y(row_center_y - 10, 20, 12),
+            fill="#334155", font_family="DejaVu Sans Mono",
             text_anchor="end",
         ))
-        for card_x, _title, limit_color, request_color, resource in cards:
+        for card in cards:
+            resource = card["resource"]
+            bar_x = card["bar_x"]
+            bar_width = card["bar_width"]
             request, limit = resources[resource]
             scale_values = [
-                candidate_limit if candidate_limit is not None else candidate_request or 0
+                max(candidate_request or 0, candidate_limit or 0)
                 for _candidate_name, candidate_resources in rows
                 for candidate_request, candidate_limit in (candidate_resources[resource],)
             ]
             maximum = _nice_resource_max(scale_values, resource)
-            plot_left = card_x + 24 + name_width + 10
-            plot_width = 640 - 24 - name_width - 10 - text_width - 24
-            request_height = 24 * 0.95 * 0.9 * 0.7
-            limit_height = request_height * 1.4
-            if limit is not None:
-                limit_width = plot_width * min(limit / maximum, 1)
+            request_width = bar_width * min((request or 0) / maximum, 1)
+            limit_width = bar_width * min((limit or 0) / maximum, 1)
+            if limit_width > 0:
                 drawing.append(drawsvg.Rectangle(
-                    plot_left, y - (limit_height - 24) / 2,
-                    limit_width, limit_height, rx=5, fill=limit_color,
+                    bar_x, row_center_y - 10,
+                    limit_width, 20, rx=5, fill=card["limit_color"],
                 ))
-            if request is not None:
-                request_width = plot_width * min(request / maximum, 1)
+            if request_width > 0:
                 drawing.append(drawsvg.Rectangle(
-                    plot_left, y + (24 - request_height) / 2,
-                    request_width, request_height, rx=5, fill=request_color,
+                    bar_x, row_center_y - 10,
+                    request_width, 20, rx=5, fill=card["request_color"],
                 ))
 
-            pill_x = plot_left + plot_width + 10
-            if request is None and limit is None:
-                pill_w = 82
+            no_resources = request in (None, 0) and limit in (None, 0)
+            if no_resources:
+                badge_y = row_center_y - 11
                 drawing.append(drawsvg.Rectangle(
-                    pill_x, y, pill_w, 24, rx=12,
+                    bar_x, badge_y, 138, 22, rx=5,
                     fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
                 ))
                 drawing.append(drawsvg.Text(
-                    "BestEffort", 11, pill_x + pill_w / 2,
-                    centered_text_y(y, 24, 11),
-                    fill="#92400E", font_family="DejaVu Sans",
-                    text_anchor="middle",
-                ))
-            elif limit is None:
-                pill_w = 82
-                drawing.append(drawsvg.Rectangle(
-                    pill_x, y, pill_w, 24, rx=12,
-                    fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
-                ))
-                drawing.append(drawsvg.Text(
-                    "Sem Limit", 11, pill_x + pill_w / 2,
-                    centered_text_y(y, 24, 11),
-                    fill="#92400E", font_family="DejaVu Sans",
+                    labels["no_req_lim_badge"], 11, bar_x + 69,
+                    centered_text_y(badge_y, 22, 11),
+                    fill="#92400E", font_family="DejaVu Sans", font_weight="bold",
                     text_anchor="middle",
                 ))
             else:
@@ -677,10 +649,15 @@ def render_workload_sizing_png(
                 if resource == "memory":
                     text = f"{text} MiB"
                 drawing.append(drawsvg.Text(
-                    text, 12, pill_x,
-                    centered_text_y(y, 24, 12),
-                    fill="#334155", font_family="DejaVu Sans",
+                    text, 11, bar_x + max(request_width, limit_width) + 10,
+                    centered_text_y(row_center_y - 10, 20, 11),
+                    fill="#475569", font_family="DejaVu Sans",
                 ))
+    for card in cards:
+        drawing.append(drawsvg.Line(
+            card["bar_x"], 166, card["bar_x"], height - 36,
+            stroke="#CBD5E1", stroke_width=1,
+        ))
     save_drawing(drawing, output_path)
 
 
@@ -690,6 +667,7 @@ def render_quota_saturation_png(
     *,
     locale: str = "pt-BR",
 ) -> None:
+    labels = _section5_svg_labels(locale)
     rows: list[tuple[str, float, str]] = []
     for quota in bundle.context.resource_quotas if bundle is not None else ():
         for resource, hard_raw in quota.hard.items():
@@ -703,76 +681,89 @@ def render_quota_saturation_png(
             rows.append((resource, pct, f"{quota.used.get(resource, '0')} / {hard_raw} ({pct:.0f}%)"))
     if not rows:
         rows = [("secrets", 0, "0 / 0 (0%)"), ("pods", 0, "0 / 0 (0%)"), ("pvcs", 0, "0 / 0 (0%)")]
-    height = 130 + len(rows) * 64 + 50
-    drawing = _canvas(
-        "Saturação da ResourceQuota",
-        height,
-        locale,
-        "Consumo de recursos versus limites estabelecidos no namespace",
-    )
-
-    track_x = 80
-    track_w = 1240
-    track_h = 22
-    track_y_start = 196
-    row_spacing = 64
-
-    for pct in range(0, 101, 20):
-        tick_x = track_x + track_w * pct / 100
-        if pct:
-            drawing.append(drawsvg.Line(
-                tick_x, track_y_start - 8, tick_x, height - 38,
-                stroke="#E2E8F0", stroke_width=1,
-            ))
-        drawing.append(drawsvg.Text(
-            f"{pct}%", 12, tick_x,
-            height - 18,
-            fill="#475569", font_family="DejaVu Sans",
-            text_anchor="middle",
-        ))
-
-    alert_x = track_x + track_w * 0.80
-    drawing.append(drawsvg.Line(
-        alert_x, 151, alert_x, track_y_start + len(rows) * row_spacing - row_spacing + track_h,
-        stroke="#EF4444", stroke_width=2, stroke_dasharray="8 6",
-    ))
-    badge_w = 82
-    badge_h = 24
-    drawing.append(drawsvg.Rectangle(
-        alert_x - badge_w / 2, 140, badge_w, badge_h,
-        rx=6, fill="#FEF2F2", stroke="#FCA5A5", stroke_width=1,
+    height = 195 + len(rows) * 54 + 45
+    drawing = drawsvg.Drawing(WIDTH, height, origin=(0, 0))
+    drawing.append(drawsvg.Rectangle(0, 0, WIDTH, height, fill="#FFFFFF"))
+    drawing.append(drawsvg.Text(
+        labels["quota_title"], 22, 40, 42,
+        fill="#0F172A", font_family="DejaVu Sans", font_weight="bold",
     ))
     drawing.append(drawsvg.Text(
-        "Alerta 80%", 12, alert_x, 157,
-        fill="#DC2626", font_family="DejaVu Sans", font_weight="bold",
-        text_anchor="middle",
+        labels["quota_subtitle"], 13, 40, 68,
+        fill="#64748B", font_family="DejaVu Sans",
+    ))
+    drawing.append(drawsvg.Rectangle(
+        40, 92, 1320, height - 108, rx=12,
+        fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.2,
     ))
 
+    legend_items = (
+        (236, "quota_leg_normal", "#2563EB", "square"),
+        (440, "quota_leg_warn", "#D97706", "square"),
+        (660, "quota_leg_crit", "#DC2626", "square"),
+        (880, "quota_leg_threshold", "#DC2626", "line"),
+    )
+    for legend_x, label_key, color, sample_type in legend_items:
+        if sample_type == "line":
+            drawing.append(drawsvg.Line(
+                legend_x + 6, 112, legend_x + 6, 128,
+                stroke=color, stroke_width=1.8, stroke_dasharray="6,4",
+            ))
+        else:
+            drawing.append(drawsvg.Rectangle(
+                legend_x, 114, 12, 12, rx=2, fill=color,
+            ))
+        drawing.append(drawsvg.Text(
+            labels[label_key], 12, legend_x + 18, 125,
+            fill="#334155", font_family="DejaVu Sans",
+        ))
+
+    track_x = 236
+    track_w = 960
+    track_h = 22
+    track_y_start = 176
+    row_spacing = 54
     for index, (resource, value, display) in enumerate(rows):
         y = track_y_start + index * row_spacing
         clamped = max(0.0, min(100.0, value))
-        value_color = "#DC2626" if clamped >= 80 else "#D97706" if clamped >= 60 else "#2563EB"
         drawing.append(drawsvg.Text(
-            resource, 14, track_x, y - 8,
-            fill=_THEME["text_primary"], font_family="DejaVu Sans Mono",
-            font_weight="bold",
-        ))
-        drawing.append(drawsvg.Text(
-            display, 14, 1320, y - 8,
-            fill=value_color, font_family="DejaVu Sans",
-            font_weight="bold", text_anchor="end",
+            resource, 12, 222, centered_text_y(y, track_h, 12),
+            fill="#334155", font_family="DejaVu Sans Mono",
+            text_anchor="end",
         ))
         drawing.append(drawsvg.Rectangle(
             track_x, y, track_w, track_h,
             rx=6, fill="#F1F5F9",
         ))
+        drawing.append(drawsvg.Text(
+            display, 12, 1212, centered_text_y(y, track_h, 12),
+            fill="#0F172A", font_family="DejaVu Sans",
+            font_weight="bold", text_anchor="start",
+        ))
         if value > 0:
-            clamped = max(0.0, min(100.0, value))
             color = "#DC2626" if clamped >= 80 else "#D97706" if clamped >= 60 else "#2563EB"
             drawing.append(drawsvg.Rectangle(
                 track_x, y, track_w * clamped / 100, track_h,
                 rx=6, fill=color,
             ))
+
+    alert_x = track_x + 0.8 * track_w
+    for pct in range(0, 101, 20):
+        tick_x = track_x + track_w * pct / 100
+        if pct != 80:
+            drawing.append(drawsvg.Line(
+                tick_x, track_y_start - 8, tick_x, height - 30,
+                stroke="#E2E8F0", stroke_width=1,
+            ))
+        drawing.append(drawsvg.Text(
+            f"{pct}%", 11, tick_x, height - 24,
+            fill="#475569", font_family="DejaVu Sans",
+            text_anchor="middle",
+        ))
+    drawing.append(drawsvg.Line(
+        alert_x, track_y_start - 8, alert_x, height - 30,
+        stroke="#DC2626", stroke_width=1.8, stroke_dasharray="6,4",
+    ))
     save_drawing(drawing, output_path)
 
 

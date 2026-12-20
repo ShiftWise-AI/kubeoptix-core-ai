@@ -28,7 +28,7 @@ from kubeoptix_core_ai.models.security import (
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES
+from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, SUPPORTED_LOCALES
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.models import (
     ChartDataset,
@@ -79,7 +79,7 @@ def test_workload_sizing_memory_request_and_limit_use_distinct_bar_colors(tmp_pa
     drawing = ET.parse(svg)
     memory_rectangles = [
         element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
-        if element.get("fill") in ("#5EEAD4", "#0F766E")
+        if element.get("fill") in ("#99F6E4", "#0D9488")
         and float(element.get("width", "0")) > 20
     ]
     fills = {element.get("fill") for element in memory_rectangles}
@@ -92,10 +92,9 @@ def test_workload_sizing_memory_request_and_limit_use_distinct_bar_colors(tmp_pa
         for element in memory_rectangles
     }
 
-    assert fills == {"#5EEAD4", "#0F766E"}
-    assert widths["#5EEAD4"] > widths["#0F766E"]
-    assert heights["#0F766E"] == pytest.approx(24 * 0.95 * 0.9 * 0.7)
-    assert heights["#5EEAD4"] == pytest.approx(heights["#0F766E"] * 1.4)
+    assert fills == {"#99F6E4", "#0D9488"}
+    assert widths["#99F6E4"] > widths["#0D9488"]
+    assert heights == {"#99F6E4": 20, "#0D9488": 20}
 
 
 @pytest.mark.parametrize("row_count", (1, 4, 10))
@@ -107,8 +106,95 @@ def test_workload_sizing_raster_contains_workload_rows(tmp_path: Path, row_count
     report_charts.render_workload_sizing_png(_bundle(workloads=(_workload("second"), *remaining)), second)
 
     with Image.open(first) as image:
-        assert image.height > 263 + (row_count - 1) * 46 + 24
+        assert image.height == 190 + row_count * 52 + 36
     assert first.read_bytes() != second.read_bytes()
+
+
+def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges(
+    tmp_path: Path,
+) -> None:
+    workload_name = "application-workload-name-too-long"
+    path = tmp_path / "workload_sizing.png"
+    report_charts.render_workload_sizing_png(
+        _bundle(workloads=(_workload(workload_name),)), path, locale="pt-BR",
+    )
+    root = ET.parse(path.with_suffix(".svg")).getroot()
+    texts = root.findall(".//{http://www.w3.org/2000/svg}text")
+    texts_by_value: dict[str, list[ET.Element]] = {}
+    for element in texts:
+        texts_by_value.setdefault("".join(element.itertext()), []).append(element)
+
+    assert root.get("width") == "1400"
+    assert float(root.get("height", "0")) == 278
+    assert texts_by_value["Dimensionamento de CPU e Memória por Workload"][0].get("x") == "40"
+    assert texts_by_value["CPU (millicores)"][0].get("x") == "236"
+    assert texts_by_value["Memória (MiB)"][0].get("x") == "748"
+    assert {element.get("x") for element in texts_by_value["Request (garantido)"]} == {"254", "766"}
+    assert {element.get("x") for element in texts_by_value["Limit (teto)"]} == {"364", "876"}
+    workload_label = texts_by_value["application-workload-n…"][0]
+    assert workload_label.attrib["x"] == "222"
+    assert workload_label.attrib["text-anchor"] == "end"
+    assert workload_label.attrib["font-family"] == "DejaVu Sans Mono"
+
+    badges = [
+        element for element in root.findall(".//{http://www.w3.org/2000/svg}rect")
+        if element.get("fill") == "#FEF3C7"
+    ]
+    assert {(element.get("x"), element.get("width"), element.get("height")) for element in badges} == {
+        ("236", "138", "22"), ("748", "138", "22"),
+    }
+    badge_labels = [
+        element for element in texts if "".join(element.itertext()) == "Sem req/lim (BestEffort)"
+    ]
+    assert {element.get("x") for element in badge_labels} == {"305", "817"}
+    assert {element.get("y") for element in badge_labels} == {"195.85"}
+    guide_lines = [
+        element for element in root.findall(".//{http://www.w3.org/2000/svg}path")
+        if element.get("stroke") == "#F1F5F9"
+    ]
+    assert len(guide_lines) == 2
+    assert {element.get("d") for element in guide_lines} == {
+        "M40,218 L680,218", "M720,218 L1360,218",
+    }
+    zero_axes = [
+        element for element in root.findall(".//{http://www.w3.org/2000/svg}path")
+        if element.get("stroke") == "#CBD5E1"
+    ]
+    assert {element.get("d") for element in zero_axes} == {
+        "M236,166 L236,242", "M748,166 L748,242",
+    }
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_section5_chart_labels_come_from_locale_catalog(tmp_path: Path, locale: str) -> None:
+    labels = CHARTS_AND_CAPTIONS[locale]["section5_svg"]
+    sizing_path = tmp_path / "sizing.png"
+    quota_path = tmp_path / "quota.png"
+    report_charts.render_workload_sizing_png(_bundle(), sizing_path, locale=locale)
+    quota_bundle = SimpleNamespace(
+        analysis=SimpleNamespace(findings=()),
+        context=SimpleNamespace(workloads=(), events=(), resource_quotas=()),
+    )
+    report_charts.render_quota_saturation_png(quota_bundle, quota_path, locale=locale)
+
+    sizing_texts = {
+        "".join(element.itertext())
+        for element in _elements(sizing_path, "text")
+    }
+    quota_texts = {
+        "".join(element.itertext())
+        for element in _elements(quota_path, "text")
+    }
+    for key in (
+        "sizing_title", "sizing_subtitle", "cpu_panel_title", "mem_panel_title",
+        "legend_request", "legend_limit", "no_req_lim_badge",
+    ):
+        assert labels[key] in sizing_texts
+    for key in (
+        "quota_title", "quota_subtitle", "quota_leg_normal", "quota_leg_warn",
+        "quota_leg_crit", "quota_leg_threshold",
+    ):
+        assert labels[key] in quota_texts
 
 
 def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
@@ -151,39 +237,58 @@ def test_quota_saturation_uses_dynamic_canvas_tracks_and_alert_marker(tmp_path: 
     drawing = ET.parse(svg)
     root = drawing.getroot()
     assert root.get("width") == "1400"
-    assert float(root.get("height")) == pytest.approx(372)
+    assert float(root.get("height")) == pytest.approx(402)
 
     tracks = [
         element for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
-        if element.get("fill") == "#F1F5F9"
+        if element.get("fill") == "#F1F5F9" and element.get("height") == "22"
     ]
     assert len(tracks) == 3
-    assert all(float(element.get("x")) == 80 for element in tracks)
-    assert all(float(element.get("width")) == 1240 for element in tracks)
-    assert all(float(element.get("height")) == 22 for element in tracks)
+    assert all(float(element.get("x")) == 236 for element in tracks)
+    assert all(float(element.get("width")) == 960 for element in tracks)
 
     fills = {
         element.get("fill"): float(element.get("width", "0"))
         for element in drawing.findall(".//{http://www.w3.org/2000/svg}rect")
         if element.get("fill") in ("#2563EB", "#D97706", "#DC2626")
+        and element.get("height") == "22"
     }
-    assert fills["#D97706"] == pytest.approx(744)
-    assert fills["#2563EB"] == pytest.approx(248)
-    assert fills["#DC2626"] == pytest.approx(992)
+    assert fills["#D97706"] == pytest.approx(576)
+    assert fills["#2563EB"] == pytest.approx(192)
+    assert fills["#DC2626"] == pytest.approx(768)
 
     alert_lines = [
         element for element in drawing.findall(".//{http://www.w3.org/2000/svg}path")
-        if element.get("stroke") == "#EF4444"
+        if element.get("stroke") == "#DC2626"
+        and element.get("stroke-dasharray") == "6,4"
+        and element.get("d", "").startswith("M1004")
     ]
     assert len(alert_lines) == 1
-    assert alert_lines[0].get("d", "").startswith("M1072")
-    assert alert_lines[0].get("stroke-dasharray") == "8 6"
+    assert alert_lines[0].get("d", "").startswith("M1004")
+    assert alert_lines[0].get("stroke-width") == "1.8"
+
+    texts = {
+        "".join(element.itertext()): element
+        for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
+    }
+    assert texts["secrets"].get("x") == "222"
+    assert texts["secrets"].get("text-anchor") == "end"
+    assert texts["12 / 20 (60%)"].get("x") == "1212"
+    assert texts["12 / 20 (60%)"].get("text-anchor") == "start"
+    assert texts["Normal (< 60%)"].get("x") == "254"
+    assert texts["Atenção (60%–79%)"].get("x") == "458"
+    assert texts["Crítico (>= 80%)"].get("x") == "678"
+    assert texts["Limiar de alerta (80%)"].get("x") == "898"
+    assert {"0%", "20%", "40%", "60%", "80%", "100%"} <= set(texts)
 
     texts = {
         "".join(element.itertext())
         for element in drawing.findall(".//{http://www.w3.org/2000/svg}text")
     }
-    assert {"Alerta 80%", "12 / 20 (60%)", "10 / 50 (20%)", "8 / 10 (80%)", "secrets", "pods", "requests.cpu"} <= texts
+    assert {
+        "Limiar de alerta (80%)", "12 / 20 (60%)", "10 / 50 (20%)",
+        "8 / 10 (80%)", "secrets", "pods", "requests.cpu",
+    } <= texts
 
 
 def test_network_exposure_diagram_uses_three_columns_and_orthogonal_links(
