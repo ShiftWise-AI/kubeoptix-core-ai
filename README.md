@@ -95,6 +95,36 @@ Prepare a metadata directory using the [Harvester](https://github.com/ShiftWise-
 kubeoptix-core-ai --help
 ```
 
+### Havaster collection contract
+
+The assessment reads workload and evidence artifacts from namespace directories
+and node manifests from `worknodes/*.yaml`. Namespace inputs include workloads,
+Pods and PodMetrics, metric series, autoscalers, services, endpoints, routes,
+ConfigMaps, storage objects, quotas, policies, certificates, quantum evidence,
+operator CSVs, events and pod logs. `_collection-metadata/run-*/manifest.json`
+is used for source states and provenance; the latest manifest is selected.
+
+The following categories are not consumed by the current assessment and may be
+excluded from an evaluation-only collection when no separate product consumer
+requires them:
+
+- `_cluster/rbac`, `_cluster/security-context` and `_cluster/network-isolation`
+- specialized JSON under namespace `log-sampling`, `capacity`, `storage`,
+  `autoscaling`, `network-isolation` and `security-context`
+- the `events.events.k8s.io` copy when the canonical `events` representation
+  already contains the same event
+- duplicate workload, Service, ConfigMap and Route copies under `apps/`
+- PackageManifest catalog entries outside packages referenced by installed CSVs
+- unconsumed resource directories for controller revisions, ingresses,
+  BuildConfigs, Builds, image streams/tags and OpenShift roles/bindings
+- manifests and snapshots from runs older than the current run
+
+`pods.metrics.k8s.io` must be retained when present and an unavailable source
+must remain `not_available` in the latest manifest. Removing an unavailable
+metrics source or a consumed workload path must be detectable as an assessment
+change. The reduced-collection integration coverage is in
+`tests/test_reduced_collection.py`.
+
 ## Configuration
 
 | Variable | Required | Default | Description |

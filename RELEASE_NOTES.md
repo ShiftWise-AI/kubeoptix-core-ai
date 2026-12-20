@@ -4,6 +4,11 @@
 
 ### Added
 
+- Documented the Havaster evaluation collection contract and added integration
+  coverage for a reduced collection fixture. Findings, evidence, provenance,
+  manifest selection, and explicit `pods.metrics.k8s.io` absence remain
+  equivalent to the reference collection. Removing consumed paths is now
+  detectable. (#118)
 - Executive certificate dashboard summarizing certificate inventory, post-quantum
   algorithm classification, quantum-readiness status, and expiration windows.
   Dashboard labels are localized across the supported report locales.
