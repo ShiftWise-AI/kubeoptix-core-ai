@@ -5,10 +5,55 @@ from __future__ import annotations
 from pathlib import Path
 
 from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads, summarize_worknodes
+from kubeoptix_core_ai.models.source import DataSourceRef
+from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
+from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
 from kubeoptix_core_ai.parsers.deployment import parse_deployment
 from kubeoptix_core_ai.parsers.node import parse_node
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _workload(
+    name: str,
+    *,
+    replicas: int | None,
+    cpu_requests: tuple[str | None, ...],
+    memory_requests: tuple[str | None, ...] = (),
+) -> Workload:
+    source = DataSourceRef(
+        file_path=f"/tmp/{name}.yaml",
+        resource_kind="Deployment",
+        resource_name=name,
+        namespace="test-ns",
+    )
+    containers = tuple(
+        ContainerSpec(
+            name=f"container-{index}",
+            image="example/image",
+            cpu_request=(
+                parse_cpu_quantity(cpu, source=source, field_path="resources.requests.cpu")
+                if cpu is not None else None
+            ),
+            memory_request=(
+                parse_memory_quantity(memory, source=source, field_path="resources.requests.memory")
+                if memory is not None else None
+            ),
+            source=source,
+        )
+        for index, (cpu, memory) in enumerate(
+            zip(cpu_requests, memory_requests or (None,) * len(cpu_requests))
+        )
+    )
+    return Workload(
+        namespace="test-ns",
+        name=name,
+        app_group="test",
+        kind="Deployment",
+        replicas_desired=replicas,
+        containers=containers,
+        source=source,
+    )
 
 
 def test_summarize_workloads_backend_fixture() -> None:
@@ -28,6 +73,34 @@ def test_summarize_workloads_backend_fixture() -> None:
     assert summary.memory_requests.display == "768Mi"  # 384Mi x 2
     assert len(summary.cpu_requests.entries) == 1
     assert summary.cpu_requests.entries[0].value_raw == "350m"
+
+
+def test_summarize_workloads_distinguishes_missing_partial_zero_and_replicas() -> None:
+    missing = _workload("missing", replicas=2, cpu_requests=(None,))
+    explicit_zero = _workload("zero", replicas=3, cpu_requests=("0",), memory_requests=("0",))
+    partial = _workload("partial", replicas=2, cpu_requests=("100m", None))
+    unknown_replicas = _workload("unknown", replicas=None, cpu_requests=("100m",))
+
+    missing_summary = summarize_workloads((missing,))
+    assert missing_summary.cpu_requests.available is True
+    assert missing_summary.cpu_requests.total_normalized == 0.0
+    assert missing_summary.cpu_requests.note is None
+
+    zero_summary = summarize_workloads((explicit_zero,))
+    assert zero_summary.cpu_requests.available is True
+    assert zero_summary.cpu_requests.total_normalized == 0.0
+    assert zero_summary.memory_requests.available is True
+    assert zero_summary.memory_requests.total_normalized == 0.0
+
+    partial_summary = summarize_workloads((partial,))
+    assert partial_summary.cpu_requests.available is False
+    assert partial_summary.cpu_requests.total_normalized is None
+    assert "valores parcialmente disponíveis" in (partial_summary.cpu_requests.note or "")
+
+    replica_summary = summarize_workloads((unknown_replicas,))
+    assert replica_summary.cpu_requests.available is False
+    assert replica_summary.cpu_requests.total_normalized is None
+    assert "réplicas indisponíveis" in (replica_summary.cpu_requests.note or "")
 
 
 def test_summarize_worknodes_single_node() -> None:

@@ -68,6 +68,11 @@
 
 ### Fixed
 
+- Corrected namespace CPU and memory request percentages against allocatable
+  pool capacity. Missing or partially available requests and unknown desired
+  replicas are now reported as unavailable instead of 0.00%; explicit zero
+  requests remain valid known-zero values. Finding evidence and report charts
+  preserve resource-specific coverage and limitations. (#122)
 - Validated the Harvester assessment contract and aligned Core AI ingestion
   with quantum metadata schema v4. TLS observations now preserve `verified`,
   `unverified`, and `failed` states, and quantum evidence snapshots are selected
