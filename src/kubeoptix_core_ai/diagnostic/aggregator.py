@@ -61,29 +61,40 @@ def _sum_per_pod_times_replicas(
     has_any = False
     missing_replicas: list[str] = []
     missing_values: list[str] = []
+    partial_values: list[str] = []
 
     for workload in workloads:
         per_pod = 0.0
         pod_has_value = False
+        container_count = len(workload.containers)
+        missing_container_count = 0
         for container in workload.containers:
             qty: ResourceQuantity | None = getattr(container, attr)
             if qty is not None:
                 per_pod += qty.normalized_value
                 pod_has_value = True
+            else:
+                missing_container_count += 1
 
-        if not pod_has_value:
+        if container_count == 0:
             missing_values.append(workload.name)
             continue
+        if missing_container_count == container_count:
+            # No containers declare the resource: this is a known zero request.
+            pod_has_value = True
+        elif missing_container_count:
+            partial_values.append(workload.name)
+            continue
 
-        if workload.replicas_desired is None:
-            missing_replicas.append(workload.name)
+        if not pod_has_value or workload.replicas_desired is None:
+            if workload.replicas_desired is None:
+                missing_replicas.append(workload.name)
+            elif not pod_has_value:
+                missing_values.append(workload.name)
             continue
 
         total += per_pod * workload.replicas_desired
         has_any = True
-
-    if not has_any:
-        return None, "Nenhum valor disponível nos dados coletados"
 
     notes: list[str] = []
     if missing_replicas:
@@ -94,6 +105,15 @@ def _sum_per_pod_times_replicas(
         notes.append(
             "valores indisponíveis para: " + ", ".join(sorted(missing_values))
         )
+    if partial_values:
+        notes.append(
+            "valores parcialmente disponíveis para: "
+            + ", ".join(sorted(partial_values))
+        )
+
+    if not has_any:
+        note = "; ".join(notes) if notes else "Nenhum valor disponível nos dados coletados"
+        return None, note
 
     note = "; ".join(notes) if notes else None
     return total, note
@@ -120,6 +140,15 @@ def _resource_totals(
         display = _format_cpu_millicores(total)
     else:
         display = _format_memory_bytes(total)
+
+    if note:
+        return ResourceTotals(
+            available=False,
+            total_normalized=None,
+            display=display,
+            note=note,
+            entries=entries,
+        )
 
     return ResourceTotals(
         available=True,

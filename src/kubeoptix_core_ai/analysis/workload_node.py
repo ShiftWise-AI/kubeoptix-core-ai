@@ -19,6 +19,7 @@ from kubeoptix_core_ai.analysis.helpers import (
     pool_memory_allocatable_bytes,
 )
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
+from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
 
 
 def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None:
@@ -292,19 +293,65 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
     pool_mem = pool_memory_allocatable_bytes(pool_nodes)
 
     if ctx.workloads and pool_cpu and pool_mem:
-        ns_cpu = sum(
-            (w.total_cpu_request_per_pod_millicores or 0) * (w.replicas_desired or 0)
-            for w in ctx.workloads
+        workload_summary = summarize_workloads(ctx.workloads)
+        cpu_requests = workload_summary.cpu_requests
+        memory_requests = workload_summary.memory_requests
+        cpu_complete = (
+            cpu_requests.available
+            and cpu_requests.note is None
+            and cpu_requests.total_normalized is not None
         )
-        ns_mem = sum(
-            (w.total_memory_request_per_pod_bytes or 0) * (w.replicas_desired or 0)
-            for w in ctx.workloads
+        memory_complete = (
+            memory_requests.available
+            and memory_requests.note is None
+            and memory_requests.total_normalized is not None
         )
+        ns_cpu = cpu_requests.total_normalized if cpu_complete else None
+        ns_mem = memory_requests.total_normalized if memory_complete else None
         selector_desc = (
             ", ".join(f"{k}={v}" for k, v in sorted(selector.items()))
             if selector
             else "todos os nós coletados"
         )
+
+        analysis_parts: list[str] = []
+        if ns_cpu is not None:
+            analysis_parts.append(
+                f"CPU disponível: {ns_cpu / pool_cpu * 100:.2f}% "
+                f"({format_cpu_millicores(ns_cpu)} de "
+                f"{format_cpu_millicores(pool_cpu)})"
+            )
+        else:
+            analysis_parts.append(
+                f"CPU indisponível: {cpu_requests.note or 'cobertura incompleta'}"
+            )
+        if ns_mem is not None:
+            analysis_parts.append(
+                f"memória disponível: {ns_mem / pool_mem * 100:.2f}% "
+                f"({format_memory_bytes(ns_mem)} de "
+                f"{format_memory_bytes(pool_mem)})"
+            )
+        else:
+            analysis_parts.append(
+                f"memória indisponível: "
+                f"{memory_requests.note or 'cobertura incompleta'}"
+            )
+
+        if ns_cpu is not None and ns_mem is not None:
+            finding_analysis = (
+                f"Requests do namespace representam "
+                f"{ns_cpu / pool_cpu * 100:.2f}% CPU e "
+                f"{ns_mem / pool_mem * 100:.2f}% memória do pool allocatable "
+                f"({len(pool_nodes)} nós, pool `{selector_desc}`)."
+            )
+        else:
+            finding_analysis = (
+                "Cobertura de requests do namespace × pool allocatable "
+                f"({len(pool_nodes)} nós, pool `{selector_desc}`): "
+                + "; ".join(analysis_parts)
+                + "."
+            )
+
         builder.add(
             category="WNODE",
             severity=Severity.INFO,
@@ -314,14 +361,14 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                 EvidenceItem(
                     description="CPU request namespace vs pool allocatable",
                     value=(
-                        f"namespace={format_cpu_millicores(ns_cpu)}, "
+                        f"namespace={format_cpu_millicores(ns_cpu) if ns_cpu is not None else 'indisponível'}, "
                         f"pool={format_cpu_millicores(pool_cpu)}"
                     ),
                 ),
                 EvidenceItem(
                     description="Memory request namespace vs pool allocatable",
                     value=(
-                        f"namespace={format_memory_bytes(ns_mem)}, "
+                        f"namespace={format_memory_bytes(ns_mem) if ns_mem is not None else 'indisponível'}, "
                         f"pool={format_memory_bytes(pool_mem)}"
                     ),
                 ),
@@ -330,12 +377,7 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     value=f"selector={selector_desc}, nós={len(pool_nodes)}",
                 ),
             ),
-            analysis=(
-                f"Requests do namespace representam "
-                f"{ns_cpu / pool_cpu * 100:.2f}% CPU e "
-                f"{ns_mem / pool_mem * 100:.2f}% memória do pool allocatable "
-                f"({len(pool_nodes)} nós, pool `{selector_desc}`)."
-            ),
+            analysis=finding_analysis,
             limitation=(
                 "Capacidade reservada (requests), não consumo real. "
                 "Pool compartilhado entre namespaces."

@@ -246,3 +246,42 @@ def test_pool_request_ratio_preserves_requests_and_percentages() -> None:
     assert finding.evidence[0].value == "namespace=700m, pool=7500m"
     assert finding.evidence[1].value == "namespace=768Mi, pool=30972.10Mi"
     assert "9.33% CPU e 2.48% memória" in finding.analysis
+
+
+def test_pool_request_ratio_is_omitted_when_requests_or_replicas_are_unknown() -> None:
+    workload = enrich_workload(
+        parse_deployment(
+            FIXTURES / "deployment_backend_acesso_app.yaml",
+            app_group="backend-acesso-app",
+        )
+    )
+    workload = workload.model_copy(
+        update={
+            "replicas_desired": None,
+            "total_cpu_request_per_pod_millicores": workload.total_cpu_request_per_pod_millicores,
+            "total_memory_request_per_pod_bytes": workload.total_memory_request_per_pod_bytes,
+        }
+    )
+    node = parse_node(FIXTURES / "node_osc3dv0117.yaml")
+    builder = FindingBuilder()
+
+    analyze_workload_node(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace=workload.namespace,
+                workloads=(workload,),
+            ),
+            nodes=(node,),
+        ),
+        builder,
+    )
+
+    finding = next(
+        finding
+        for finding in builder.findings
+        if "Cobertura de requests do namespace" in finding.analysis
+    )
+    assert "CPU indisponível" in finding.analysis
+    assert "memória indisponível" in finding.analysis
+    assert "réplicas indisponíveis" in finding.analysis
+    assert finding.evidence[0].value.startswith("namespace=indisponível")
