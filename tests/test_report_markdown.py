@@ -27,11 +27,25 @@ from kubeoptix_core_ai.models.evidence import (
     TemporalScope,
 )
 from kubeoptix_core_ai.models.finding import Finding, Severity
-from kubeoptix_core_ai.models.inventory import DependencyEdge, DependencyStatus, EventSpec, ServiceEndpointsSpec
-from kubeoptix_core_ai.models.source import DataSourceRef
-from kubeoptix_core_ai.models.workload import HPASpec
+from kubeoptix_core_ai.models.inventory import (
+    ConfigMapSpec,
+    DependencyEdge,
+    DependencyStatus,
+    EventSpec,
+    SecretSpec,
+    ServiceEndpointsSpec,
+)
+from kubeoptix_core_ai.models.quota import ResourceQuotaSpec
+from kubeoptix_core_ai.models.security import LabelSelectorSpec, NetworkPolicySpec
+from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
+from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec, VolumeSpec
+from kubeoptix_core_ai.models.workload import HPACondition, HPASpec
 from kubeoptix_core_ai.report.finding_groups import finding_section_ids
-from kubeoptix_core_ai.report.i18n import SUPPORTED_LOCALES, translate_report
+from kubeoptix_core_ai.report.i18n import (
+    SUPPORTED_LOCALES,
+    format_locale_number,
+    translate_report,
+)
 from kubeoptix_core_ai.report.markdown import (
     _REDHAT_TECHNICAL_DOCUMENTATION,
     _SUPPLEMENTARY_TECHNICAL_DOCUMENTATION,
@@ -40,11 +54,13 @@ from kubeoptix_core_ai.report.markdown import (
     MarkdownReportGenerator,
     _dependency_rows,
     _limitation_summary_rows,
-    write_assessment_report,
     write_assessment_package,
+    write_assessment_report,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-from kubeoptix_core_ai.visualization.datasets.numeric import build_namespace_requests_vs_allocatable
+from kubeoptix_core_ai.visualization.datasets.numeric import (
+    build_namespace_requests_vs_allocatable,
+)
 from scripts.benchmark_report_structure import benchmark_report_structure
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -1064,6 +1080,231 @@ def test_inline_images_are_references_at_eof(
     assert all(not line or line in data_lines for line in markdown[first:].splitlines())
     if shutil.which("pandoc"):
         _validate_with_pandoc(markdown, path.parent)
+
+
+@pytest.mark.parametrize(
+    ("locale", "question_prefix", "quota_percent", "summary_markers"),
+    [
+        ("pt-BR", "Qual é", "60,0", (
+            "Contagem de findings", "Inventário", "Todos os workloads",
+            "Maior reserva declarada", "Maiores saturações",
+            "Route/Ingress declarados", "Cadeia observada",
+        )),
+        ("en-US", "How", "60.0", (
+            "Finding count", "Inventory", "All workloads",
+            "Largest declared CPU request", "Top saturation",
+            "Declared Route/Ingress", "Observed chain",
+        )),
+        ("es-ES", "¿Cómo", "60,0", (
+            "Recuento de hallazgos", "Inventario", "Todos los workloads",
+            "Mayor reserva de CPU", "Mayor saturación",
+            "Route/Ingress declarados", "Cadena observada",
+        )),
+        ("it-IT", "Come", "60,0", (
+            "Conteggio dei finding", "Inventario", "Tutti i workload",
+            "Richiesta CPU dichiarata più alta", "Saturazioni più alte",
+            "Route/Ingress dichiarati", "Catena osservata",
+        )),
+    ],
+)
+def test_all_illustrations_have_localized_guide_and_observed_summary(
+    analysis_tree: Path,
+    tmp_path: Path,
+    locale: str,
+    question_prefix: str,
+    quota_percent: str,
+    summary_markers: tuple[str, ...],
+) -> None:
+    resources = analysis_tree / EXAMPLE_NAMESPACE / "resources"
+    for kind, filename in (
+        ("services", "service_backend_acesso_app.yaml"),
+        ("routes.route.openshift.io", "route_backend_acesso_app.yaml"),
+        ("configmaps", "configmap_frontend.yaml"),
+    ):
+        folder = resources / kind
+        folder.mkdir(parents=True)
+        shutil.copy(FIXTURES / filename, folder / filename)
+
+    app = analysis_tree / EXAMPLE_NAMESPACE / "apps" / "backend-acesso-app"
+    ingress_dir = app / "ingresses"
+    ingress_dir.mkdir(parents=True)
+    (ingress_dir / "backend-ingress.yaml").write_text(
+        yaml.safe_dump({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {"name": "backend-ingress", "namespace": EXAMPLE_NAMESPACE},
+            "spec": {
+                "tls": [{"hosts": ["example.test"], "secretName": "app-secret"}],
+                "rules": [{
+                    "host": "example.test",
+                    "http": {"paths": [{
+                        "path": "/",
+                        "pathType": "Prefix",
+                        "backend": {"service": {
+                            "name": "backend-acesso-app",
+                            "port": {"number": 8081},
+                        }},
+                    }]},
+                }],
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    source = DataSourceRef(
+        file_path="synthetic-observed-resource.yaml",
+        resource_kind="TestResource",
+        resource_name="issue-132-test",
+        namespace=EXAMPLE_NAMESPACE,
+    )
+    workload = bundle.context.workloads[0]
+    hpa = HPASpec(
+        name="backend-hpa",
+        conditions=(HPACondition(condition_type="ScalingActive", status="False"),),
+        source=source.model_copy(update={
+            "resource_kind": "HorizontalPodAutoscaler",
+            "resource_name": "backend-hpa",
+        }),
+    )
+    workload = workload.model_copy(update={
+        "hpa": hpa,
+        "referenced_configmaps": ("example-frontend",),
+        "referenced_secrets": ("app-secret",),
+        "volumes": (
+            VolumeSpec(
+                name="data",
+                volume_type="persistentVolumeClaim",
+                claim_name="backend-data",
+                source=FieldRef(file_path=source.file_path, field_path="spec.volumes"),
+            ),
+        ),
+    })
+    quota_source = source.model_copy(update={
+        "resource_kind": "ResourceQuota",
+        "resource_name": "quota-main",
+    })
+    quota = ResourceQuotaSpec(
+        name="quota-main",
+        namespace=EXAMPLE_NAMESPACE,
+        hard={"secrets": "20", "pods": "50", "requests.cpu": "500m"},
+        used={"secrets": "12", "pods": "10", "requests.cpu": "250m"},
+        source=quota_source,
+    )
+    network_policy = NetworkPolicySpec(
+        name="default-deny",
+        namespace=EXAMPLE_NAMESPACE,
+        pod_selector=LabelSelectorSpec(),
+        policy_types=("Ingress", "Egress"),
+        source=source.model_copy(update={
+            "resource_kind": "NetworkPolicy",
+            "resource_name": "default-deny",
+        }),
+    )
+    event = EventSpec(
+        name="backend-hpa-warning",
+        namespace=EXAMPLE_NAMESPACE,
+        event_type="Warning",
+        reason="FailedGetResourceMetric",
+        count=921,
+        involved_kind="HorizontalPodAutoscaler",
+        involved_name="backend-hpa",
+        source=source.model_copy(update={
+            "resource_kind": "Event",
+            "resource_name": "backend-hpa-warning",
+        }),
+    )
+    context_bundle = bundle.context.bundle.model_copy(update={
+        "workloads": (workload,),
+        "resource_quotas": (quota,),
+        "network_policies": (network_policy,),
+        "events": (event,),
+        "configmaps": (
+            ConfigMapSpec(name="example-frontend", namespace=EXAMPLE_NAMESPACE, source=source),
+        ),
+        "secrets": (
+            SecretSpec(name="app-secret", namespace=EXAMPLE_NAMESPACE, source=source),
+        ),
+        "pvcs": (
+            PersistentVolumeClaimSpec(name="backend-data", namespace=EXAMPLE_NAMESPACE, source=source),
+        ),
+    })
+    bundle = replace(bundle, context=replace(bundle.context, bundle=context_bundle))
+
+    path = write_assessment_report(bundle, tmp_path / locale, locale=locale)
+    markdown = path.read_text(encoding="utf-8")
+    figure_ids = (
+        "fig-findings-pareto",
+        "fig-arch",
+        "fig-workload-scorecard",
+        "fig-workload-sizing",
+        "fig-quota-saturation",
+        "fig-network-exposure",
+        "fig-event-chain",
+    )
+    question_sources = (
+        "Qual é a concentração de volume e severidade dos riscos por domínio técnico no namespace?",
+        "Como os fluxos de entrada, serviços internos, workloads e dependências de configuração/armazenamento se conectam no namespace?",
+        "Qual é o nível de prontidão operacional de cada workload nos pilares avaliados (recursos/QoS, probes, disponibilidade e segurança)?",
+        "Como as reservas (`requests`) e tetos (`limits`) de CPU e memória se distribuem entre os workloads do namespace?",
+        "Qual é a taxa de ocupação atual das cotas de objetos e recursos impostas ao namespace?",
+        "Qual é a superfície de exposição externa do namespace e quais workloads contam com isolamento por `NetworkPolicy`?",
+        "Como os eventos `Warning` coletados se relacionam com falhas de componentes, sondas ou autoscaling no namespace?",
+    )
+    blocks = {}
+    guides = {}
+    for figure_id in figure_ids:
+        match = re.search(
+            rf"^\*([^\n]+)\*\n\n!\[([^\n]+)\]\[{re.escape(figure_id)}\]\n\n_([^\n]+)_$",
+            markdown,
+            flags=re.MULTILINE,
+        )
+        assert match is not None, figure_id
+        assert match.group(2)
+        assert match.group(3)
+        blocks[figure_id] = match.group(3)
+        guides[figure_id] = match.group(1)
+
+    for figure_id, source_question, marker in zip(
+        figure_ids, question_sources, summary_markers, strict=True,
+    ):
+        assert guides[figure_id] == translate_report(source_question, locale)
+        assert marker in blocks[figure_id]
+        if locale != "pt-BR":
+            assert guides[figure_id] != source_question
+    assert guides["fig-findings-pareto"].startswith(question_prefix)
+    assert "`quota-main/secrets`" in blocks["fig-quota-saturation"]
+    assert f"{quota_percent}% (12/20)" in blocks["fig-quota-saturation"]
+    assert (
+        f"{format_locale_number(50, locale, decimals=1)}% (250m/500m)"
+        in blocks["fig-quota-saturation"]
+    )
+    assert (
+        f"{format_locale_number(20, locale, decimals=1)}% (10/50)"
+        in blocks["fig-quota-saturation"]
+    )
+    assert re.search(r"ConfigMaps?: 1", blocks["fig-arch"])
+    assert re.search(r"PVCs?: 1", blocks["fig-arch"])
+    assert re.search(
+        r"(?:Service-to-workload links|vínculos Service-workload|collegamenti Service-workload): 1",
+        blocks["fig-arch"],
+    )
+    assert "PodMetrics/usage" in blocks["fig-workload-sizing"]
+    assert "Ingress" in blocks["fig-network-exposure"]
+    assert "1/1" in blocks["fig-network-exposure"]
+    network_counts = {
+        "pt-BR": "Route/Ingress declarados: 2; com TLS: 2; sem TLS: 0.",
+        "en-US": "Declared Route/Ingress: 2; with TLS: 2; without TLS: 0.",
+        "es-ES": "Route/Ingress declarados: 2; con TLS: 2; sin TLS: 0.",
+        "it-IT": "Route/Ingress dichiarati: 2; con TLS: 2; senza TLS: 0.",
+    }
+    assert network_counts[locale] in blocks["fig-network-exposure"]
+    assert "921x `FailedGetResourceMetric`" in blocks["fig-event-chain"]
+    assert "ScalingActive=False" in blocks["fig-event-chain"]
+    from tests.test_report_markdown_pure import assert_pure_markdown
+
+    assert_pure_markdown(markdown)
 
 
 def test_grouped_findings_link_to_their_pandoc_heading(

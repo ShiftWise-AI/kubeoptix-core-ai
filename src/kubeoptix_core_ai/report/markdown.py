@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 import re
-import zipfile
 import unicodedata
+import zipfile
 from base64 import b64encode
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -38,6 +39,7 @@ from kubeoptix_core_ai.analysis.namespace_partition import (
     propose_namespace_partition_from_context,
 )
 from kubeoptix_core_ai.analysis.report import evidence_status_label
+from kubeoptix_core_ai.analysis.security import _direction_policies
 from kubeoptix_core_ai.models.evidence import (
     CollectionMetadata,
     CollectionState,
@@ -76,16 +78,21 @@ from kubeoptix_core_ai.report.i18n import (
     certificate_message,
     format_locale_datetime,
     format_locale_number,
+    report_intro_message,
     resolve_system_locale,
     semantic_label,
-    report_intro_message,
     translate_report,
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.datasets.architecture import (
+    architecture_entry_points,
     build_proposed_namespace_architecture_diagram,
     build_report_architecture_diagram,
+)
+from kubeoptix_core_ai.visualization.datasets.quotas import parse_quota_quantity
+from kubeoptix_core_ai.visualization.datasets.workload_maturity import (
+    workload_maturity_scores,
 )
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
 from kubeoptix_core_ai.visualization.markdown import (
@@ -1453,7 +1460,18 @@ def _namespace_architecture_section(
         lines.append("_Diagrama de arquitetura indisponível no diretório de saída atual._")
         return "\n".join(lines)
 
-    lines.append(_markdown_architecture_image("Arquitetura do namespace", image_path))
+    figure = _markdown_architecture_image("Arquitetura do namespace", image_path)
+    lines.append(
+        render_figure_block(
+            translate_report(
+                "Como os fluxos de entrada, serviços internos, workloads e dependências "
+                "de configuração/armazenamento se conectam no namespace?",
+                locale,
+            ),
+            figure,
+            _architecture_figure_summary(diagram, locale),
+        )
+    )
     return "\n".join(lines)
 
 
@@ -2445,6 +2463,289 @@ def _section_link(label: str, title: str) -> str:
     return f"[{label}](#{quote(generate_markdown_slug(title))})"
 
 
+def render_figure_block(question_i18n: str, figure_markdown: str, summary_i18n: str) -> str:
+    """Render a pure-Markdown guide, figure and observed-data summary."""
+    return f"*{question_i18n}*\n\n{figure_markdown}\n\n_{summary_i18n}_"
+
+
+def _format_report_count(value: int | Decimal, locale: str) -> str:
+    return format_locale_number(value, locale, decimals=0)
+
+
+def _format_figure_block(
+    question: str,
+    alt: str,
+    figure_id: str,
+    summary: str,
+    locale: str,
+) -> str:
+    question_i18n = translate_report(question, locale)
+    alt_i18n = translate_report(alt, locale)
+    return render_figure_block(
+        question_i18n,
+        f"![{alt_i18n}][{figure_id}]",
+        summary,
+    )
+
+
+def _findings_figure_summary(report: AnalysisReport, locale: str) -> str:
+    severities = Counter(finding.severity for finding in report.findings)
+    categories = Counter(finding.category for finding in report.findings)
+    top_categories = ", ".join(
+        f"`{category}` ({_format_report_count(count, locale)})"
+        for category, count in sorted(categories.items(), key=lambda item: (-item[1], item[0]))[:3]
+    )
+    if not top_categories:
+        top_categories = translate_report("nenhuma categoria", locale)
+    return translate_report(
+        "Contagem de findings: {total}; criticidade crítica: {critical}, alta: {high}, "
+        "média: {medium}. Top categorias por contagem: {categories}.",
+        locale,
+    ).format(
+        total=_format_report_count(len(report.findings), locale),
+        critical=_format_report_count(severities[Severity.CRITICAL], locale),
+        high=_format_report_count(severities[Severity.HIGH], locale),
+        medium=_format_report_count(severities[Severity.MEDIUM], locale),
+        categories=top_categories,
+    )
+
+
+def _architecture_figure_summary(diagram: FlowchartDataset, locale: str) -> str:
+    route_count = sum(node.node_type == "route" for node in diagram.nodes)
+    service_links = sum(edge.edge_type == "selects" for edge in diagram.edges)
+    config_nodes = tuple(node for node in diagram.nodes if node.node_type == "config")
+    config_counts = Counter(
+        node.label.split("/", 1)[0]
+        for node in config_nodes
+        if "/" in node.label
+    )
+    return translate_report(
+        "Inventário — Route/Ingress: {entries}; vínculos Service-workload: {links}; "
+        "objetos de configuração/persistência associados: {configs} "
+        "(ConfigMaps: {configmaps}, Secrets: {secrets}, PVCs: {pvcs}).",
+        locale,
+    ).format(
+        entries=_format_report_count(route_count, locale),
+        links=_format_report_count(service_links, locale),
+        configs=_format_report_count(len(config_nodes), locale),
+        configmaps=_format_report_count(config_counts["ConfigMap"], locale),
+        secrets=_format_report_count(config_counts["Secret"], locale),
+        pvcs=_format_report_count(config_counts["PVC"], locale),
+    )
+
+
+def _workload_scorecard_summary(bundle: AssessmentBundle, locale: str) -> str:
+    scores = workload_maturity_scores(bundle)
+    if not scores:
+        source = "Não há workloads disponíveis para o scorecard de controles declarados."
+        return translate_report(source, locale)
+
+    best = max(score for _, score in scores)
+    lowest = min(score for _, score in scores)
+    if best == lowest:
+        return translate_report(
+            "Todos os workloads compartilham o mesmo patamar de maturidade ({score}%). "
+            "A pontuação reflete os controles declarados nos manifests.",
+            locale,
+        ).format(score=_format_report_count(best, locale))
+
+    strongest = ", ".join(f"`{name}`" for name, score in scores if score == best)
+    gaps = ", ".join(f"`{name}`" for name, score in scores if score == lowest)
+    return translate_report(
+        "Maior cobertura dos controles declarados: {strongest} ({best}%). Maiores lacunas: "
+        "{gaps} ({lowest}%). A pontuação reflete os controles declarados nos manifests.",
+        locale,
+    ).format(
+        strongest=strongest,
+        best=_format_report_count(best, locale),
+        gaps=gaps,
+        lowest=_format_report_count(lowest, locale),
+    )
+
+
+def _workload_sizing_summary(ctx: AnalysisContext, locale: str) -> str:
+    sizing: list[tuple[Workload, dict[str, float]]] = []
+    unreserved = 0
+    for workload in ctx.workloads:
+        containers = workload.containers
+        totals: dict[str, float] = {}
+        for resource in ("cpu", "memory"):
+            requests = [
+                getattr(container, f"{resource}_request")
+                for container in containers
+                if getattr(container, f"{resource}_request") is not None
+            ]
+            if requests:
+                totals[resource] = sum(quantity.normalized_value for quantity in requests)
+        if not containers or any(
+            getattr(container, f"{resource}_request") is None
+            for container in containers
+            for resource in ("cpu", "memory")
+        ):
+            unreserved += 1
+        sizing.append((workload, totals))
+
+    largest: dict[str, str] = {}
+    for resource, formatter in (
+        ("cpu", format_cpu_millicores),
+        ("memory", format_memory_bytes),
+    ):
+        candidates = [
+            (workload, values[resource])
+            for workload, values in sizing
+            if resource in values
+        ]
+        if candidates:
+            workload, value = max(candidates, key=lambda item: (item[1], item[0].name))
+            largest[resource] = f"`{workload.name}` ({formatter(value)})"
+        else:
+            largest[resource] = translate_report("não declarado", locale)
+
+    metrics = (
+        "PodMetrics/usage indisponíveis neste snapshot."
+        if not ctx.has_runtime_metrics
+        else "PodMetrics/usage presentes neste snapshot; usage é uma medida pontual."
+    )
+    return translate_report(
+        "Maior reserva declarada de CPU: {cpu}; maior reserva declarada de memória: {memory}. "
+        "Workloads sem requests completos de CPU e memória (BestEffort ou parcial): "
+        "{unreserved}. {metrics}",
+        locale,
+    ).format(
+        cpu=largest["cpu"],
+        memory=largest["memory"],
+        unreserved=_format_report_count(unreserved, locale),
+        metrics=translate_report(metrics, locale),
+    )
+
+
+def _quota_figure_summary(ctx: AnalysisContext, locale: str) -> str:
+    rows: list[tuple[Decimal, str, str, str, str]] = []
+    for quota in ctx.resource_quotas:
+        for resource, hard_raw in quota.hard.items():
+            used_raw = quota.used.get(resource, "0")
+            hard = parse_quota_quantity(hard_raw)
+            used = parse_quota_quantity(used_raw)
+            if hard is None or used is None or hard <= 0:
+                continue
+            rows.append((used / hard * 100, quota.name, resource, used_raw, hard_raw))
+
+    quota_names = ", ".join(f"`{quota.name}`" for quota in ctx.resource_quotas)
+    if not rows:
+        return translate_report(
+            "ResourceQuota(s): {names}; não foi possível calcular frações de uso dos recursos.",
+            locale,
+        ).format(names=quota_names)
+
+    top_rows = sorted(rows, key=lambda row: (-row[0], row[1], row[2]))[:3]
+    resources = ", ".join(
+        f"`{quota}/{resource}`: {format_locale_number(pct, locale, decimals=1)}% "
+        f"({used}/{hard})"
+        for pct, quota, resource, used, hard in top_rows
+    )
+    return translate_report(
+        "ResourceQuota(s): {names}. Maiores saturações: {resources}.",
+        locale,
+    ).format(names=quota_names, resources=resources)
+
+
+def _network_exposure_summary(bundle: AssessmentBundle, locale: str) -> str:
+    ctx = bundle.context
+    entry_points = architecture_entry_points(bundle)
+    tls_count = sum(
+        any(
+            detail.lower().startswith("tls:")
+            and detail.split(":", 1)[1].strip().lower() not in {"", "none"}
+            for detail in entry.details
+        )
+        for entry in entry_points
+    )
+    workload_count = len(ctx.workloads)
+    ingress_count = sum(
+        bool(_direction_policies(workload, ctx.network_policies, "Ingress"))
+        for workload in ctx.workloads
+    )
+    egress_count = sum(
+        bool(_direction_policies(workload, ctx.network_policies, "Egress"))
+        for workload in ctx.workloads
+    )
+    return translate_report(
+        "Route/Ingress declarados: {entries}; com TLS: {tls}; sem TLS: {plain}. "
+        "Cobertura declarada de NetworkPolicy (workloads): Ingress {ingress}/{workloads}; "
+        "Egress {egress}/{workloads}.",
+        locale,
+    ).format(
+        entries=_format_report_count(len(entry_points), locale),
+        tls=_format_report_count(tls_count, locale),
+        plain=_format_report_count(len(entry_points) - tls_count, locale),
+        ingress=_format_report_count(ingress_count, locale),
+        egress=_format_report_count(egress_count, locale),
+        workloads=_format_report_count(workload_count, locale),
+    )
+
+
+def _event_chain_summary(bundle: AssessmentBundle, locale: str) -> str:
+    groups: dict[tuple[str, str, str], int] = {}
+    for event in bundle.context.events:
+        if (event.event_type or "").lower() != "warning" or not event.reason:
+            continue
+        kind = event.involved_kind or "?"
+        name = event.involved_name or "recurso não identificado"
+        key = (event.reason, kind, name)
+        groups[key] = groups.get(key, 0) + (event.count or 1)
+    if not groups:
+        return translate_report(
+            "Nenhuma cadeia Warning com reason foi observada neste snapshot.",
+            locale,
+        )
+
+    (reason, kind, name), count = min(
+        groups.items(),
+        key=lambda item: (-item[1], item[0]),
+    )
+    effect = "Warning sem efeito operacional confirmado neste snapshot."
+    if reason in {"FailedGetResourceMetric", "FailedComputeMetricsReplicas", "FailedRescale"}:
+        hpa = next(
+            (
+                workload.hpa
+                for workload in bundle.context.workloads
+                if workload.hpa is not None and workload.hpa.name == name
+            ),
+            None,
+        )
+        condition = next(
+            (
+                condition
+                for condition in hpa.conditions
+                if condition.condition_type == "ScalingActive"
+            ),
+            None,
+        ) if hpa is not None else None
+        if condition is not None and condition.status.lower() == "false":
+            effect = "ScalingActive=False"
+        else:
+            effect = "Warning de métrica/escalado de HPA registrado."
+    elif reason in {"Unhealthy", "ProbeWarning"}:
+        effect = "Warning de probe de saúde registrado."
+    elif reason in {"FailedMount", "FailedAttachVolume"}:
+        effect = "Warning de montagem/anexação de volume registrado."
+    elif reason in {"FailedScheduling", "PodSchedulingGated"}:
+        effect = "Warning de agendamento registrado."
+    elif reason in {"OOMKilling", "OOMKilled"}:
+        effect = "Warning de OOM de container registrado."
+
+    return translate_report(
+        "Cadeia observada: {count}x `{reason}` em `{target}`; efeito operacional: {effect}. "
+        "É um snapshot, não uma série temporal.",
+        locale,
+    ).format(
+        count=_format_report_count(count, locale),
+        reason=reason,
+        target=f"{kind}/{name}",
+        effect=translate_report(effect, locale),
+    )
+
+
 def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[str, str]) -> str:
     counts = Counter(finding.severity for finding in report.findings)
     headers = (
@@ -2458,7 +2759,13 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     )
     lines = [
         _md_table(headers, [row], ("---:",) * 5),
-        "![Distribuição de findings por categoria e severidade][fig-findings-pareto]",
+        _format_figure_block(
+            "Qual é a concentração de volume e severidade dos riscos por domínio técnico no namespace?",
+            "Distribuição de findings por categoria e severidade",
+            "fig-findings-pareto",
+            _findings_figure_summary(report, locale),
+            locale,
+        ),
         "",
         "**Principais achados:**",
     ]
@@ -3935,7 +4242,14 @@ class MarkdownReportGenerator:
             "",
             _pod_inventory_log_reconciliation(ctx),
             "",
-            "![Matriz de maturidade dos workloads][fig-workload-scorecard]",
+            _format_figure_block(
+                "Qual é o nível de prontidão operacional de cada workload nos pilares "
+                "avaliados (recursos/QoS, probes, disponibilidade e segurança)?",
+                "Matriz de maturidade dos workloads",
+                "fig-workload-scorecard",
+                _workload_scorecard_summary(bundle, self._locale),
+                self._locale,
+            ),
             "",
             render_section_visualizations(visualizations.by_section("namespace_overview")),
             "",
@@ -3962,7 +4276,14 @@ class MarkdownReportGenerator:
             "### CPU e memória por workload",
             "",
             (
-                "![Sizing por workload][fig-workload-sizing]"
+                _format_figure_block(
+                    "Como as reservas (`requests`) e tetos (`limits`) de CPU e memória "
+                    "se distribuem entre os workloads do namespace?",
+                    "Sizing por workload",
+                    "fig-workload-sizing",
+                    _workload_sizing_summary(ctx, self._locale),
+                    self._locale,
+                )
                 if any(
                     quantity is not None
                     for workload in ctx.workloads
@@ -3983,7 +4304,14 @@ class MarkdownReportGenerator:
             "### Saturação de ResourceQuota",
             "",
             (
-                "![Saturação da ResourceQuota][fig-quota-saturation]"
+                _format_figure_block(
+                    "Qual é a taxa de ocupação atual das cotas de objetos e recursos "
+                    "impostas ao namespace?",
+                    "Saturação da ResourceQuota",
+                    "fig-quota-saturation",
+                    _quota_figure_summary(ctx, self._locale),
+                    self._locale,
+                )
                 if ctx.resource_quotas
                 else "Não há ResourceQuota no namespace; a saturação por quota não é avaliada."
             ),
@@ -4054,7 +4382,14 @@ class MarkdownReportGenerator:
             "",
             _security_summary_table(ctx),
             "",
-            "![Superfície de exposição e isolamento de rede][fig-network-exposure]",
+            _format_figure_block(
+                "Qual é a superfície de exposição externa do namespace e quais workloads "
+                "contam com isolamento por `NetworkPolicy`?",
+                "Superfície de exposição e isolamento de rede",
+                "fig-network-exposure",
+                _network_exposure_summary(bundle, self._locale),
+                self._locale,
+            ),
             "",
             "### Contexto de segurança dos workloads",
             "",
@@ -4082,9 +4417,19 @@ class MarkdownReportGenerator:
             "",
             _events_summary_table(ctx.events),
             (
-                "\n\n![Cadeia causal de eventos][fig-event-chain]"
-                if any((event.event_type or "").lower() == "warning" for event in ctx.events)
-                else "\n\nNão há Events Warning no snapshot; não há cadeia causal a gerar."
+                "\n\n" + _format_figure_block(
+                    "Como os eventos `Warning` coletados se relacionam com falhas de "
+                    "componentes, sondas ou autoscaling no namespace?",
+                    "Cadeia causal de eventos",
+                    "fig-event-chain",
+                    _event_chain_summary(bundle, self._locale),
+                    self._locale,
+                )
+                if any(
+                    (event.event_type or "").lower() == "warning" and event.reason
+                    for event in ctx.events
+                )
+                else "\n\nNão há Events Warning com reason no snapshot; não há cadeia causal a gerar."
             ),
             "",
             "---",

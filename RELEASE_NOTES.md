@@ -68,6 +68,10 @@
 
 ### Fixed
 
+- Added pure-Markdown guide questions and calculated summaries for the findings,
+  architecture, workload scorecard and sizing, quota saturation, network
+  exposure, and event-chain figures. Summaries use observed report data and are
+  localized across `pt-BR`, `en-US`, `es-ES`, and `it-IT`. (#132)
 - Added a dedicated Section 14.1 ML insights subsection for the
   `[fig-ml-insights]` chart, with localized guide questions, dynamic summaries
   for active `MLFLEET`, `MLANOM`, `MLCLUST`, and `MLSIM` models, internal links

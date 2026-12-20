@@ -8,7 +8,6 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from textwrap import wrap
@@ -32,6 +31,13 @@ from kubeoptix_core_ai.models.security import (
     NetworkPolicySpec,
 )
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
+from kubeoptix_core_ai.visualization.datasets.quotas import parse_quota_quantity
+from kubeoptix_core_ai.visualization.datasets.workload_maturity import (
+    maturity_score as _maturity_score,
+)
+from kubeoptix_core_ai.visualization.datasets.workload_maturity import (
+    workload_maturity_statuses as _workload_maturity_statuses,
+)
 from kubeoptix_core_ai.visualization.png._drawsvg import (
     OUTER_PADDING,
     centered_text_y,
@@ -217,116 +223,6 @@ _MATURITY_COLORS = {
     "Ausente": ("#FFEDD5", "#C2410C"),
     "N/A": ("#F1F5F9", "#64748B"),
 }
-
-
-def _finding_status(
-    workload: Workload,
-    findings: tuple[Any, ...],
-    categories: tuple[str, ...],
-) -> str | None:
-    matching = [
-        finding for finding in findings
-        if finding.workload == workload.name and finding.category in categories
-    ]
-    if not matching:
-        return None
-    if any(finding.severity in (Severity.CRITICAL, Severity.HIGH) for finding in matching):
-        return "Ausente"
-    return "Parcial"
-
-
-def _labels_match(labels: dict[str, str], match_labels: dict[str, str]) -> bool:
-    return bool(match_labels) and all(labels.get(key) == value for key, value in match_labels.items())
-
-
-def _workload_maturity_statuses(
-    workload: Workload,
-    findings: tuple[Any, ...],
-    bundle: AssessmentBundle | None,
-) -> tuple[str, ...]:
-    if workload.is_job_completed:
-        return ("N/A",) * 6
-
-    qos_status = _finding_status(workload, findings, ("QOS", "RES"))
-    qos = (workload.qos_class or "").lower()
-    if qos_status is None:
-        if qos == "guaranteed":
-            qos_status = "OK"
-        elif qos in ("burstable", "besteffort"):
-            qos_status = "Parcial" if qos == "burstable" else "Ausente"
-        else:
-            qos_status = "Parcial"
-
-    readiness_status = _finding_status(workload, findings, ("PROBE",))
-    if readiness_status is None:
-        containers = workload.containers
-        if containers:
-            configured = sum(container.readiness_probe is not None for container in containers)
-            readiness_status = "OK" if configured == len(containers) else (
-                "Parcial" if configured else "Ausente"
-            )
-        else:
-            readiness_status = "Ausente"
-
-    liveness_status = _finding_status(workload, findings, ("PROBE",))
-    if liveness_status is None:
-        containers = workload.containers
-        if containers:
-            configured = sum(container.liveness_probe is not None for container in containers)
-            liveness_status = "OK" if configured == len(containers) else (
-                "Parcial" if configured else "Ausente"
-            )
-        else:
-            liveness_status = "Ausente"
-
-    netpol_status = _finding_status(workload, findings, ("NETPOL",))
-    if netpol_status is None:
-        network_policies = bundle.context.bundle.network_policies if bundle is not None else ()
-        matching_policies = [
-            policy for policy in network_policies
-            if not policy.pod_selector.match_labels
-            or _labels_match(workload.pod_template_labels, policy.pod_selector.match_labels)
-        ]
-        netpol_status = "OK" if matching_policies else "Ausente"
-
-    security_status = _finding_status(workload, findings, ("SCC", "SECURITY"))
-    if security_status is None:
-        containers = workload.containers
-        if containers:
-            configured = sum(
-                container.security_context is not None
-                or workload.pod_security_context is not None
-                for container in containers
-            )
-            security_status = "OK" if configured == len(containers) else (
-                "Parcial" if configured else "Ausente"
-            )
-        elif workload.pod_security_context is not None:
-            security_status = "OK"
-        else:
-            security_status = "Ausente"
-
-    anti_affinity_status = _finding_status(workload, findings, ("SCHED", "WNODE"))
-    if anti_affinity_status is None:
-        anti_affinity_status = (
-            "OK" if isinstance(workload.affinity, dict)
-            and isinstance(workload.affinity.get("podAntiAffinity"), dict)
-            else "Ausente"
-        )
-
-    return (
-        qos_status,
-        readiness_status,
-        liveness_status,
-        netpol_status,
-        security_status,
-        anti_affinity_status,
-    )
-
-
-def _maturity_score(statuses: tuple[str, ...]) -> int:
-    weights = {"OK": 1.0, "Parcial": 0.5, "Ausente": 0.0, "N/A": 0.0}
-    return round(sum(weights[status] for status in statuses) * 100 / 6)
 
 
 def render_workload_scorecard_png(
@@ -789,35 +685,6 @@ def render_workload_sizing_png(
     save_drawing(drawing, output_path)
 
 
-def _quota_number(raw: str) -> float | None:
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)([A-Za-z]*)", raw.strip())
-    if match is None:
-        return None
-    factors = {
-        "": Decimal(1),
-        "m": Decimal("0.001"),
-        "k": Decimal(1_000),
-        "M": Decimal(1_000_000),
-        "G": Decimal(1_000_000_000),
-        "T": Decimal(1_000_000_000_000),
-        "P": Decimal(1_000_000_000_000_000),
-        "E": Decimal(1_000_000_000_000_000_000),
-        "Ki": Decimal(1024),
-        "Mi": Decimal(1024**2),
-        "Gi": Decimal(1024**3),
-        "Ti": Decimal(1024**4),
-        "Pi": Decimal(1024**5),
-        "Ei": Decimal(1024**6),
-    }
-    suffix = match.group(2)
-    if suffix not in factors:
-        return None
-    try:
-        return float(Decimal(match.group(1)) * factors[suffix])
-    except InvalidOperation:
-        return None
-
-
 def render_quota_saturation_png(
     bundle: AssessmentBundle | None,
     output_path: Path,
@@ -827,8 +694,10 @@ def render_quota_saturation_png(
     rows: list[tuple[str, float, str]] = []
     for quota in bundle.context.resource_quotas if bundle is not None else ():
         for resource, hard_raw in quota.hard.items():
-            hard = _quota_number(hard_raw)
-            used = _quota_number(quota.used.get(resource, "0"))
+            hard_value = parse_quota_quantity(hard_raw)
+            used_value = parse_quota_quantity(quota.used.get(resource, "0"))
+            hard = float(hard_value) if hard_value is not None else None
+            used = float(used_value) if used_value is not None else None
             if hard is None or used is None:
                 continue
             pct = 0.0 if hard == 0 else min(100, used / hard * 100)
