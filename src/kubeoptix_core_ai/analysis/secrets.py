@@ -151,6 +151,12 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                         if missing
                         else None
                     ),
+                    recommendation=(
+                        "Confirmar o Secret de registry referenciado e corrigir a ServiceAccount "
+                        "ou restaurar a credencial sem expor seu conteúdo."
+                        if missing
+                        else None
+                    ),
                     limitation=(
                         "A referência não confirma que a ServiceAccount foi usada "
                         "por um workload nem que o conteúdo do Secret é válido."
@@ -231,7 +237,11 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             recommendation=(
                 "Validar SecretStore, refresh e status do operador sem coletar valores."
                 if external.ready is not True
-                else None
+                else (
+                    "Confirmar a sincronização do ExternalSecret e restaurar o Secret alvo sem expor seu conteúdo."
+                    if severity is Severity.MEDIUM
+                    else None
+                )
             ),
             limitation=(
                 "O status externo não comprova que todos os campos remotos foram "
@@ -271,6 +281,10 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 "materialização do Secret."
                 if inventory_complete
                 else None
+            ),
+            recommendation=(
+                "Confirmar o Secret referenciado e corrigir a referência ou restaurar "
+                "o Secret sem expor seu conteúdo."
             ),
             limitation=(
                 "O Secret pode estar ausente ou não ter sido coletado; "

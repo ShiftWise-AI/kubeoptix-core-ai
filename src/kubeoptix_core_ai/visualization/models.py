@@ -59,6 +59,7 @@ class ChartDataset(BaseModel):
     x_axis_label: str = "Categoria"
     y_max: float | None = None
     locale: str = "pt-BR"
+    note: str | None = None
 
 
 class PieSlice(BaseModel):

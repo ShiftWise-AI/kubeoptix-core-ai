@@ -142,9 +142,9 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
     for label in dataset.x_labels:
         request = _point_for(dataset.series[0], label)
         capacity = _point_for(dataset.series[1], label)
-        if request is None or capacity is None:
-            raise ValueError(f"Missing request or capacity for {label!r}")
-        if any(not isfinite(point.value) or point.value < 0 for point in (request, capacity)):
+        if capacity is None:
+            raise ValueError(f"Missing capacity for {label!r}")
+        if any(not isfinite(point.value) or point.value < 0 for point in (capacity,) + ((request,) if request else ())):
             raise ValueError(f"Invalid request or capacity for {label!r}")
         points.append((label, request, capacity))
 
@@ -162,7 +162,7 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
         dataset.title, x=left, y=40, font_size=26, fill=theme["text_primary"], font_weight="bold",
     ))
     drawing.append(drawsvg.Text(
-        translate_report("Requests em relação à capacidade allocatable do pool (0% a 100%)", dataset.locale),
+        dataset.note or translate_report("Requests em relação à capacidade allocatable do pool (0% a 100%)", dataset.locale),
         x=left, y=68, font_size=15, fill=theme["text_secondary"],
     ))
     drawing.append(drawsvg.Line(left, axis_y, right, axis_y, stroke=theme["cluster_border"], stroke_width=2))
@@ -180,9 +180,9 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
     for index, (label, request, capacity) in enumerate(points):
         label_y = 112 + index * CAPACITY_ROW_STEP
         y = label_y + 12
-        percentage = request.value / capacity.value * 100 if capacity.value > 0 else None
+        percentage = request.value / capacity.value * 100 if request is not None and capacity.value > 0 else None
         fill_width = (right - left) * min(percentage, 100.0) / 100 if percentage is not None else 0
-        color = theme["cpu_fill"] if request.unit == "m" else theme["mem_fill"]
+        color = theme["cpu_fill"] if capacity.unit == "m" else theme["mem_fill"]
         drawing.append(drawsvg.Rectangle(left, y, right - left, CAPACITY_BAR_HEIGHT, fill=theme["track_bg"], rx=10))
         if fill_width > 0:
             track = drawsvg.ClipPath()
@@ -199,7 +199,7 @@ def render_capacity_png(dataset: ChartDataset, output_path: Path) -> None:
             pct = format_locale_percent(percentage, dataset.locale)
         inside_fill = percentage is not None and percentage >= 30
         drawing.append(drawsvg.Text(
-            f"{amount(request)} / {amount(capacity)} ({pct})",
+            f"{amount(request) if request is not None else translate_report('Indisponível', dataset.locale)} / {amount(capacity)} ({pct})",
             x=left + 16 + (0 if inside_fill else fill_width),
             y=centered_text_y(y, CAPACITY_BAR_HEIGHT, 18), font_size=18,
             fill=WHITE if inside_fill else color, font_weight="bold",

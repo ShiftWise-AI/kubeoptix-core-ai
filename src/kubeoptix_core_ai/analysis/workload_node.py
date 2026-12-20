@@ -129,6 +129,7 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                         f"Memory request por pod excede allocatable do nó `{node.name}`."
                     ),
                     impact="Pod pode não ser agendado neste nó.",
+                    recommendation="Reduzir o memory request ou usar nós com maior capacidade.",
                     sources=(workload.source, node.source),
                 )
 
@@ -298,12 +299,10 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
         memory_requests = workload_summary.memory_requests
         cpu_complete = (
             cpu_requests.available
-            and cpu_requests.note is None
             and cpu_requests.total_normalized is not None
         )
         memory_complete = (
             memory_requests.available
-            and memory_requests.note is None
             and memory_requests.total_normalized is not None
         )
         ns_cpu = cpu_requests.total_normalized if cpu_complete else None

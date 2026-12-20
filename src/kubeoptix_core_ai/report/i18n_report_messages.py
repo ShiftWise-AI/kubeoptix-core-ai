@@ -401,6 +401,86 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Validar la evidencia antes de definir una acción.",
         "Verificare l'evidenza prima di definire un'azione.",
     ),
+    "Confirmar o PVC referenciado no namespace e corrigir a referência ou restaurar o PVC necessário.": (
+        "Confirm the referenced PVC in the namespace and correct the reference or restore the required PVC.",
+        "Confirmar el PVC referenciado en el namespace y corregir la referencia o restaurar el PVC necesario.",
+        "Verificare il PVC referenziato nel namespace e correggere il riferimento o ripristinare il PVC necessario.",
+    ),
+    "Reduzir o memory request ou usar nós com maior capacidade.": (
+        "Reduce the memory request or use nodes with greater capacity.",
+        "Reducir el memory request o usar nodos con mayor capacidad.",
+        "Ridurre la memory request o usare nodi con maggiore capacità.",
+    ),
+    "Confirmar o Secret de registry referenciado e corrigir a ServiceAccount ou restaurar a credencial sem expor seu conteúdo.": (
+        "Confirm the referenced registry Secret and correct the ServiceAccount or restore the credential without exposing its contents.",
+        "Confirmar el Secret de registry referenciado y corregir la ServiceAccount o restaurar la credencial sin exponer su contenido.",
+        "Verificare il Secret del registry referenziato e correggere la ServiceAccount o ripristinare la credenziale senza esporne il contenuto.",
+    ),
+    "Confirmar a sincronização do ExternalSecret e restaurar o Secret alvo sem expor seu conteúdo.": (
+        "Confirm ExternalSecret synchronization and restore the target Secret without exposing its contents.",
+        "Confirmar la sincronización del ExternalSecret y restaurar el Secret destino sin exponer su contenido.",
+        "Verificare la sincronizzazione dell'ExternalSecret e ripristinare il Secret di destinazione senza esporne il contenuto.",
+    ),
+    "Confirmar o Secret referenciado e corrigir a referência ou restaurar o Secret sem expor seu conteúdo.": (
+        "Confirm the referenced Secret and correct the reference or restore the Secret without exposing its contents.",
+        "Confirmar el Secret referenciado y corregir la referencia o restaurar el Secret sin exponer su contenido.",
+        "Verificare il Secret referenziato e correggere il riferimento o ripristinare il Secret senza esporne il contenuto.",
+    ),
+    "Verificar o PVC e a configuração de armazenamento dos recursos afetados.": (
+        "Check the PVC and storage configuration of the affected resources.",
+        "Comprobar el PVC y la configuración de almacenamiento de los recursos afectados.",
+        "Verificare il PVC e la configurazione dello storage delle risorse interessate.",
+    ),
+    "Verificar requests e capacidade dos nós antes de ajustar o agendamento.": (
+        "Check node requests and capacity before adjusting scheduling.",
+        "Comprobar los requests y la capacidad de los nodos antes de ajustar la planificación.",
+        "Verificare le request e la capacità dei nodi prima di modificare la pianificazione.",
+    ),
+    "Confirmar a referência ao Secret e sua disponibilidade sem expor seu conteúdo.": (
+        "Confirm the Secret reference and its availability without exposing its contents.",
+        "Confirmar la referencia al Secret y su disponibilidad sin exponer su contenido.",
+        "Verificare il riferimento al Secret e la sua disponibilità senza esporne il contenuto.",
+    ),
+    "Investigar os sinais nos logs e correlacioná-los com os recursos afetados.": (
+        "Investigate log signals and correlate them with affected resources.",
+        "Investigar las señales en los logs y correlacionarlas con los recursos afectados.",
+        "Analizzare i segnali nei log e correlarli alle risorse interessate.",
+    ),
+    "Investigar a evidência e verificar a configuração dos recursos afetados.": (
+        "Investigate the evidence and check the affected resources' configuration.",
+        "Investigar la evidencia y comprobar la configuración de los recursos afectados.",
+        "Analizzare l'evidenza e verificare la configurazione delle risorse interessate.",
+    ),
+    "Não identificado na coleta": (
+        "Not identified in the collection",
+        "No identificado en la recopilación",
+        "Non identificato nella raccolta",
+    ),
+    "Pool compatível não identificado; capacidade dos nós coletados.": (
+        "Compatible pool not identified; capacity of collected nodes.",
+        "Pool compatible no identificado; capacidad de los nodos recopilados.",
+        "Pool compatibile non identificato; capacità dei nodi raccolti.",
+    ),
+    "Capacidade parcial: allocatable ausente em alguns nós.": (
+        "Partial capacity: allocatable is missing on some nodes.",
+        "Capacidad parcial: falta allocatable en algunos nodos.",
+        "Capacità parziale: allocatable assente su alcuni nodi.",
+    ),
+    "valores parcialmente disponíveis para:": (
+        "values partially declared for:",
+        "valores parcialmente declarados para:",
+        "valori parzialmente dichiarati per:",
+    ),
+    "valores indisponíveis para:": (
+        "values unavailable for:",
+        "valores no disponibles para:",
+        "valori non disponibili per:",
+    ),
+    "réplicas indisponíveis para:": (
+        "replicas unavailable for:",
+        "réplicas no disponibles para:",
+        "repliche non disponibili per:",
+    ),
     "A conclusão está limitada aos artefatos disponíveis nesta coleta.": (
         "The conclusion is limited to the artifacts available in this collection.",
         "La conclusión está limitada a los artefactos disponibles en esta recopilación.",

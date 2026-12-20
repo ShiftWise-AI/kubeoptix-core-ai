@@ -51,11 +51,11 @@ def _entries_from_workloads(
 def _sum_per_pod_times_replicas(
     workloads: tuple[Workload, ...],
     attr: str,
-) -> tuple[float | None, str | None]:
+) -> tuple[float | None, str | None, bool]:
     """
     Sum (value per pod × desired replicas) for each workload.
 
-    Returns (normalized_total, note) — the note is populated when gaps exist.
+    Returns the total, coverage note and whether the total is complete.
     """
     total = 0.0
     has_any = False
@@ -88,7 +88,6 @@ def _sum_per_pod_times_replicas(
                 pod_has_value = True
         elif missing_container_count:
             partial_values.append(workload.name)
-            continue
 
         if not pod_has_value or workload.replicas_desired is None:
             if workload.replicas_desired is None:
@@ -117,10 +116,13 @@ def _sum_per_pod_times_replicas(
 
     if not has_any:
         note = "; ".join(notes) if notes else "Nenhum valor disponível nos dados coletados"
-        return None, note
+        return None, note, False
 
     note = "; ".join(notes) if notes else None
-    return total, note
+    complete = not missing_replicas and not missing_values
+    if attr.endswith("_limit") and partial_values:
+        complete = False
+    return total, note, complete
 
 
 def _resource_totals(
@@ -130,7 +132,7 @@ def _resource_totals(
     resource_kind: str,
 ) -> ResourceTotals:
     entries = _entries_from_workloads(workloads, attr)
-    total, note = _sum_per_pod_times_replicas(workloads, attr)
+    total, note, complete = _sum_per_pod_times_replicas(workloads, attr)
 
     if total is None:
         return ResourceTotals(
@@ -145,7 +147,7 @@ def _resource_totals(
     else:
         display = _format_memory_bytes(total)
 
-    if note:
+    if not complete:
         return ResourceTotals(
             available=False,
             total_normalized=None,

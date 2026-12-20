@@ -289,11 +289,6 @@ def build_memory_request_limit_chart(bundle: AssessmentBundle) -> ChartDataset |
     )
 
 
-def _declares_no_requests(workloads: tuple[Workload, ...], attr: str) -> bool:
-    containers = [container for workload in workloads for container in workload.containers]
-    return bool(containers) and all(getattr(container, attr) is None for container in containers)
-
-
 def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDataset | None:
     workloads = bundle.context.workloads
     nodes = bundle.context.nodes
@@ -301,41 +296,43 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
 
     selector = derive_scheduling_pool_selector(workloads)
     pool_nodes = matching_nodes(nodes, selector)
-    pool_cpu = pool_cpu_allocatable_millicores(pool_nodes)
-    pool_mem = pool_memory_allocatable_bytes(pool_nodes)
+    unmatched_pool = bool(nodes) and not any(
+        node.cpu_allocatable is not None or node.memory_allocatable is not None
+        for node in pool_nodes
+    )
+    if unmatched_pool:
+        pool_nodes = nodes
+    cpu_nodes = tuple(node for node in pool_nodes if node.cpu_allocatable is not None)
+    mem_nodes = tuple(node for node in pool_nodes if node.memory_allocatable is not None)
+    pool_cpu = pool_cpu_allocatable_millicores(cpu_nodes)
+    pool_mem = pool_memory_allocatable_bytes(mem_nodes)
 
     cpu_req = wl_diag.cpu_requests.total_normalized
     mem_req = wl_diag.memory_requests.total_normalized
-    # BestEffort workloads declare no requests at all: their requested share
-    # of the pool is a known zero, not missing data.
-    if cpu_req is None and _declares_no_requests(workloads, "cpu_request"):
-        cpu_req = 0.0
-    if mem_req is None and _declares_no_requests(workloads, "memory_request"):
-        mem_req = 0.0
 
     labels: list[str] = []
-    request_vals: list[float] = []
+    request_vals: list[float | None] = []
     capacity_vals: list[float] = []
     provenance: list = []
 
-    if cpu_req is not None and pool_cpu is not None:
+    if pool_cpu is not None:
         labels.append("CPU")
         request_vals.append(cpu_req)
         capacity_vals.append(pool_cpu)
         provenance.append(
             calculated(
-                f"CPU request namespace: {wl_diag.cpu_requests.display if wl_diag.cpu_requests.available else format_cpu_millicores(cpu_req)}; "
+                f"CPU request namespace: {wl_diag.cpu_requests.display if cpu_req is not None else 'indisponível'}; "
                 f"allocatable pool: {format_cpu_millicores(pool_cpu)}",
             )
         )
 
-    if mem_req is not None and pool_mem is not None:
+    if pool_mem is not None:
         labels.append("Memória")
-        request_vals.append(mem_req / (1024**2))
+        request_vals.append(mem_req / (1024**2) if mem_req is not None else None)
         capacity_vals.append(pool_mem / (1024**2))
         provenance.append(
             calculated(
-                f"Mem request namespace: {wl_diag.memory_requests.display if wl_diag.memory_requests.available else format_memory_bytes(mem_req)}; "
+                f"Mem request namespace: {wl_diag.memory_requests.display if mem_req is not None else 'indisponível'}; "
                 f"allocatable pool: {format_memory_bytes(pool_mem)}",
             )
         )
@@ -346,6 +343,7 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
     request_points = tuple(
         ChartPoint(label=label, value=val, unit="m" if label == "CPU" else "Mi", provenance=(prov,))
         for label, val, prov in zip(labels, request_vals, provenance)
+        if val is not None
     )
     capacity_points = tuple(
         ChartPoint(label=label, value=val, unit="m" if label == "CPU" else "Mi", provenance=(prov,))
@@ -362,5 +360,13 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
         series=(
             ChartSeries(name="Request namespace", points=request_points, series_type="bar"),
             ChartSeries(name="Allocatable pool", points=capacity_points, series_type="bar"),
+        ),
+        note=(
+            "Pool compatível não identificado; capacidade dos nós coletados."
+            if unmatched_pool
+            else "Capacidade parcial: allocatable ausente em alguns nós."
+            if (pool_cpu is not None and len(cpu_nodes) != len(pool_nodes))
+            or (pool_mem is not None and len(mem_nodes) != len(pool_nodes))
+            else None
         ),
     )

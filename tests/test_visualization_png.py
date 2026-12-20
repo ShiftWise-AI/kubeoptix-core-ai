@@ -843,3 +843,60 @@ def test_capacity_dataset_treats_best_effort_requests_as_zero() -> None:
     assert dataset is not None and dataset.x_labels == ("CPU", "Memória")
     assert [point.value for point in dataset.series[0].points] == [0.0, 0.0]
     assert dataset.series[1].points[0].value == 7800
+
+
+def test_capacity_dataset_includes_partial_multicontainer_requests() -> None:
+    node_source = DataSourceRef(file_path="/tmp/node.yaml", resource_kind="Node", resource_name="node")
+    node = WorkNode(
+        name="node", source=node_source,
+        cpu_allocatable=parse_cpu_quantity("1000m", source=node_source, field_path="status.allocatable.cpu"),
+        memory_allocatable=parse_memory_quantity("1Gi", source=node_source, field_path="status.allocatable.memory"),
+    )
+    workload = _workload("api")
+    app = workload.containers[0].model_copy(update={
+        "cpu_request": parse_cpu_quantity("100m", source=workload.source, field_path="requests.cpu"),
+        "memory_request": parse_memory_quantity("128Mi", source=workload.source, field_path="requests.memory"),
+    })
+    workload = workload.model_copy(update={
+        "replicas_desired": 2,
+        "containers": (app, ContainerSpec(name="sidecar", source=workload.source)),
+    })
+    workloads = (workload,)
+    bundle = SimpleNamespace(
+        context=SimpleNamespace(workloads=workloads, nodes=(node,)),
+        diagnostic=SimpleNamespace(workloads=summarize_workloads(workloads)),
+    )
+
+    dataset = build_namespace_requests_vs_allocatable(bundle)
+
+    assert dataset is not None
+    assert [point.value for point in dataset.series[0].points] == [200.0, 256.0]
+
+
+def test_capacity_chart_preserves_unknown_requests_and_partial_nodes(tmp_path: Path) -> None:
+    source = DataSourceRef(file_path="/tmp/node.yaml", resource_kind="Node", resource_name="node")
+    node = WorkNode(
+        name="node", source=source,
+        cpu_allocatable=parse_cpu_quantity("1000m", source=source, field_path="status.allocatable.cpu"),
+    )
+    unknown_node = WorkNode(name="unknown", source=source)
+    workload = _workload("api").model_copy(update={"replicas_desired": None})
+    workloads = (workload,)
+    bundle = SimpleNamespace(
+        context=SimpleNamespace(workloads=workloads, nodes=(node, unknown_node)),
+        diagnostic=SimpleNamespace(workloads=summarize_workloads(workloads)),
+    )
+
+    dataset = build_namespace_requests_vs_allocatable(bundle)
+
+    assert dataset is not None
+    assert dataset.x_labels == ("CPU",)
+    assert dataset.series[0].points == ()
+    assert dataset.note == "Capacidade parcial: allocatable ausente em alguns nós."
+    path = tmp_path / "capacity.png"
+    numeric.render_capacity_png(dataset, path)
+    texts = [element.text for element in _elements(path, "text")]
+    assert any("Indisponível /" in (text or "") for text in texts)
+
+    bundle.context.nodes = (unknown_node,)
+    assert build_namespace_requests_vs_allocatable(bundle) is None

@@ -18,12 +18,71 @@ from kubeoptix_core_ai.report.finding_groups import (
 from kubeoptix_core_ai.report.markdown import (
     MarkdownReportGenerator,
     _SourceRegistry,
+    _action_plan_table,
     _prioritized_findings_section,
 )
+from kubeoptix_core_ai.models.workload import Workload
+from kubeoptix_core_ai.report.i18n import translate_report
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from tests.conftest import EXAMPLE_NAMESPACE
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
+def test_action_plan_resolves_log_workload_and_missing_recommendation(locale: str) -> None:
+    source = DataSourceRef(
+        file_path="/tmp/dashboard.yaml", resource_kind="StatefulSet",
+        resource_name="dashboard", namespace="ns",
+    )
+    workload = Workload(
+        namespace="ns", name="dashboard", app_group="dashboard", kind="StatefulSet",
+        source=source,
+    )
+    finding = Finding(
+        id="RES-LOG-001", category="LOG", severity=Severity.HIGH,
+        confidence=Confidence.HIGH, namespace="ns", workload="dashboard",
+        analysis="Sinal em logs.", evidence=(EvidenceItem(description="logs"),),
+    )
+
+    plan = translate_report(_action_plan_table((finding,), {}, locale, (workload,)), locale)
+
+    assert "`StatefulSet/dashboard`" in plan
+    assert "| — |" not in plan
+    assert "Recursos: —" not in plan
+
+
+def test_action_plan_extracts_and_deduplicates_resources_per_occurrence() -> None:
+    findings = tuple(
+        Finding(
+            id=f"RES-LOG-{index:03d}", category="LOG", severity=Severity.HIGH,
+            confidence=Confidence.HIGH, namespace="ns", analysis="Log signal",
+            recommendation="Investigar logs.",
+            evidence=(EvidenceItem(description="referências", value=value),),
+        )
+        for index, value in enumerate((
+            "involved=StatefulSet/dashboard, StatefulSet/dashboard",
+            "involved=Deployment/api",
+        ), start=1)
+    )
+
+    plan = _action_plan_table(findings, {})
+
+    assert plan.count("`StatefulSet/dashboard`") == 1
+    assert plan.count("`Deployment/api`") == 1
+
+
+def test_action_plan_does_not_extract_resources_from_sensitive_evidence() -> None:
+    finding = Finding(
+        id="RES-LOG-001", category="LOG", severity=Severity.HIGH,
+        confidence=Confidence.HIGH, namespace="ns", analysis="Log signal",
+        evidence=(EvidenceItem(description="password", value="Secret/private-value"),),
+    )
+
+    plan = _action_plan_table((finding,), {})
+
+    assert "private-value" not in plan
+    assert "Não identificado na coleta" in plan
 
 
 @pytest.fixture

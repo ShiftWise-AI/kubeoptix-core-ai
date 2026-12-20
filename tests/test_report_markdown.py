@@ -44,6 +44,7 @@ from kubeoptix_core_ai.report.markdown import (
     write_assessment_package,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.visualization.datasets.numeric import build_namespace_requests_vs_allocatable
 from scripts.benchmark_report_structure import benchmark_report_structure
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -123,6 +124,52 @@ def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:
         "Os valores sugeridos reproduzem apenas requests e limits declarados nos "
         "manifests do assessment." in md
     )
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_partial_multicontainer_requests_are_consistent_in_report(
+    analysis_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    deployment_path = (
+        analysis_tree / EXAMPLE_NAMESPACE / "apps" / "backend-acesso-app"
+        / "deployments" / "backend-acesso-app.yaml"
+    )
+    deployment = yaml.safe_load(deployment_path.read_text(encoding="utf-8"))
+    deployment["spec"]["template"]["spec"]["containers"].append({
+        "name": "sidecar", "image": "example/sidecar",
+    })
+    deployment_path.write_text(yaml.safe_dump(deployment), encoding="utf-8")
+    node_path = tmp_path / "worknodes" / "osc3dv0117.yaml"
+    node = yaml.safe_load(node_path.read_text(encoding="utf-8"))
+    node["status"]["allocatable"]["cpu"] = "1000m"
+    node["status"]["allocatable"]["memory"] = "1Gi"
+    node_path.write_text(yaml.safe_dump(node), encoding="utf-8")
+    (analysis_tree / EXAMPLE_NAMESPACE / "resources" / "pods.metrics.k8s.io" / "m.yaml").unlink()
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    assert not bundle.context.has_runtime_metrics
+
+    cpu = next(f for f in bundle.analysis.findings if any(
+        e.description == "CPU request total do namespace (derivado)" for e in f.evidence
+    ))
+    memory = next(f for f in bundle.analysis.findings if any(
+        e.description == "Memory request total do namespace (derivado)" for e in f.evidence
+    ))
+    assert cpu.evidence[0].value == bundle.diagnostic.workloads.cpu_requests.display == "700m"
+    assert memory.evidence[0].value == bundle.diagnostic.workloads.memory_requests.display == "768Mi"
+    assert "parcialmente" in (bundle.diagnostic.workloads.cpu_requests.note or "")
+    dataset = build_namespace_requests_vs_allocatable(bundle)
+    assert dataset is not None
+    assert [point.value for point in dataset.series[0].points] == [700.0, 768.0]
+    path = write_assessment_report(bundle, tmp_path / locale, locale=locale)
+    report = path.read_text(encoding="utf-8")
+    section3 = re.split(r"^## 4\.", re.split(r"^## 3\.", report, maxsplit=1, flags=re.MULTILINE)[1], maxsplit=1, flags=re.MULTILINE)[0]
+    section5 = re.split(r"^## 6\.", re.split(r"^## 5\.", report, maxsplit=1, flags=re.MULTILINE)[1], maxsplit=1, flags=re.MULTILINE)[0]
+    section15 = re.split(r"^## 16\.", re.split(r"^## 15\.", report, maxsplit=1, flags=re.MULTILINE)[1], maxsplit=1, flags=re.MULTILINE)[0]
+    assert "[fig-capacity]" in section3
+    assert "700m" in section5 and "768Mi" in section5
+    assert "| — |" not in section15
+    assert not re.search(r"(?:Recursos|Resources|Risorse): —", section15)
 
 
 @pytest.mark.parametrize(

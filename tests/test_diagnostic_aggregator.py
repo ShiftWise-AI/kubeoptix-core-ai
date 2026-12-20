@@ -93,7 +93,10 @@ def test_summarize_workloads_backend_fixture() -> None:
 def test_summarize_workloads_distinguishes_missing_partial_zero_and_replicas() -> None:
     missing = _workload("missing", replicas=2, cpu_requests=(None,))
     explicit_zero = _workload("zero", replicas=3, cpu_requests=("0",), memory_requests=("0",))
-    partial = _workload("partial", replicas=2, cpu_requests=("100m", None))
+    partial = _workload(
+        "partial", replicas=2, cpu_requests=("100m", None),
+        memory_requests=("128Mi", None),
+    )
     unknown_replicas = _workload("unknown", replicas=None, cpu_requests=("100m",))
 
     missing_summary = summarize_workloads((missing,))
@@ -108,8 +111,9 @@ def test_summarize_workloads_distinguishes_missing_partial_zero_and_replicas() -
     assert zero_summary.memory_requests.total_normalized == 0.0
 
     partial_summary = summarize_workloads((partial,))
-    assert partial_summary.cpu_requests.available is False
-    assert partial_summary.cpu_requests.total_normalized is None
+    assert partial_summary.cpu_requests.available is True
+    assert partial_summary.cpu_requests.total_normalized == 200.0
+    assert partial_summary.memory_requests.total_normalized == 256 * 1024**2
     assert "valores parcialmente disponíveis" in (partial_summary.cpu_requests.note or "")
 
     replica_summary = summarize_workloads((unknown_replicas,))

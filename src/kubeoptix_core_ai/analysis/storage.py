@@ -124,6 +124,10 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                         "O workload pode não montar o volume ou a referência pode "
                         "apontar para outro namespace."
                     ),
+                    recommendation=(
+                        "Confirmar o PVC referenciado no namespace e corrigir a referência "
+                        "ou restaurar o PVC necessário."
+                    ),
                     limitation=(
                         "A existência do PVC fora do namespace ou em uma fonte não "
                         "coletada não pode ser determinada."
