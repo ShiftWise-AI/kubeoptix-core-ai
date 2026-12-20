@@ -17,6 +17,10 @@ _HTML_IMG_RE = re.compile(
     r'(<img\s[^>]*src=")([^"]+)("[^>]*>)',
     re.IGNORECASE,
 )
+_CODE_RE = re.compile(r"```[^\n]*\n[\s\S]*?```|`[^`\n]*`")
+_REFERENCE_IMAGE_RE = re.compile(
+    r"!\[(?:\\.|[^\]\\])*\]\[([A-Za-z0-9][A-Za-z0-9._-]*)\]"
+)
 
 
 class ImageReferenceCollector:
@@ -46,7 +50,13 @@ class ImageReferenceCollector:
         for key in self._images:
             if re.search(rf"(?im)^ {{0,3}}\[{re.escape(key)}\]:", content):
                 raise ValueError(f"Markdown reference already defined: {key!r}")
-        definitions = "\n".join(f"[{key}]: {uri}" for key, uri in self._images.items())
+        prose = _CODE_RE.sub("", content)
+        used = {match.group(1).lower() for match in _REFERENCE_IMAGE_RE.finditer(prose)}
+        definitions = "\n".join(
+            f"[{key}]: {uri}" for key, uri in self._images.items() if key in used
+        )
+        if not definitions:
+            return content
         return f"{content.rstrip()}\n\n{definitions}\n"
 
 
@@ -69,7 +79,9 @@ def _markdown_architecture_image(title: str, image_relpath: str) -> str:
     return f"![{alt}]({path}){{ width=100% }}"
 
 
-def embed_markdown_images(content: str, *, markdown_dir: Path | None) -> str:
+def embed_markdown_images(
+    content: str, *, markdown_dir: Path | None, reference_dir: Path | None = None,
+) -> str:
     """Collect inline and local PNG images as reference definitions at EOF."""
     collector = ImageReferenceCollector()
     existing = {
@@ -121,18 +133,16 @@ def embed_markdown_images(content: str, *, markdown_dir: Path | None) -> str:
 
     def replace_reference(match: re.Match[str]) -> str:
         alt, figure_id = match.group(1), match.group(2)
-        if markdown_dir is None:
+        if markdown_dir is None or figure_id.lower() in existing:
             return match.group(0)
         stem = figure_id.removeprefix("fig-").replace("-", "_")
-        candidates = list(markdown_dir.rglob(f"{stem}.png"))
-        if not candidates:
-            candidates = list(markdown_dir.rglob(f"{stem.replace('_', '-')}.png"))
-        if not candidates:
-            return match.group(0)
-        return replace(candidates[0].resolve().as_uri(), alt) if candidates[0].resolve().as_uri().startswith("http") else replace(
-            "./" + str(candidates[0].relative_to(markdown_dir)),
-            alt,
-        )
+        directory = reference_dir if reference_dir is not None else markdown_dir
+        for filename in (f"{stem}.png", f"{stem.replace('_', '-')}.png"):
+            candidate = directory / filename
+            if candidate.is_file():
+                relative = candidate.resolve().relative_to(markdown_dir.resolve())
+                return replace(str(relative), alt) or match.group(0)
+        return match.group(0)
 
     parts = re.split(r"(```[^\n]*\n[\s\S]*?```|`[^`\n]*`)", content)
     for index in range(0, len(parts), 2):

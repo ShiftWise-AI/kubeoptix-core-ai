@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -191,3 +193,33 @@ def test_assessment_service_run_multiple_namespaces(
     for item in result.reports:
         assert item.report_path.is_file()
         assert item.report_path.name == f"ml-{item.namespace}.zip"
+
+
+def test_batch_report_references_each_namespaces_own_images(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    for path in (analysis_tree / OTHER_NAMESPACE).rglob("*.yaml"):
+        content = path.read_text(encoding="utf-8")
+        path.write_text(
+            content.replace(EXAMPLE_NAMESPACE, OTHER_NAMESPACE).replace(
+                "backend-acesso-app", "backend-other-app",
+            ),
+            encoding="utf-8",
+        )
+    reports = tmp_path / "reports"
+    service = AssessmentService(assessment_dir=analysis_tree, reports_dir=reports)
+
+    service.run([EXAMPLE_NAMESPACE, OTHER_NAMESPACE], enable_ml=False)
+
+    images = []
+    for namespace in (EXAMPLE_NAMESPACE, OTHER_NAMESPACE):
+        markdown = (reports / f"ml-{namespace}.md").read_text(encoding="utf-8")
+        match = re.search(
+            r"(?m)^\[fig-workload-scorecard\]: data:image/png;base64,(\S+)$",
+            markdown,
+        )
+        assert match is not None
+        image = base64.b64decode(match.group(1))
+        assert image == (reports / f"ml-{namespace}_assets" / "workload_scorecard.png").read_bytes()
+        images.append(image)
+    assert images[0] != images[1]

@@ -15,7 +15,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
-from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -74,6 +73,7 @@ from kubeoptix_core_ai.report.finding_groups import (
     severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
+    CHARTS_AND_CAPTIONS,
     babel_language,
     certificate_message,
     format_locale_datetime,
@@ -85,6 +85,7 @@ from kubeoptix_core_ai.report.i18n import (
     validate_locale,
 )
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
+from kubeoptix_core_ai.visualization.builders import has_network_exposure
 from kubeoptix_core_ai.visualization.datasets.architecture import (
     architecture_entry_points,
     build_proposed_namespace_architecture_diagram,
@@ -2133,7 +2134,7 @@ def _ml_insights_section(
         "",
         f"*{labels['fleet_question'] if has_fleet else labels['local_question']}*",
         "",
-        f"![{labels['alt']}][fig-ml-insights]",
+        f"![{labels['alt']}][fig-ml-insights]" if workloads else "",
         "",
         f"**{labels['reading']} ({labels['scope']}: {len(workloads)} {labels['workloads_local']}):**",
     ]
@@ -3528,7 +3529,6 @@ def _secrets_table(refs: tuple[SecretReference, ...]) -> str:
     return intro + _md_table(("Secret (nome)", "Forma de uso", "Workload"), rows)
 
 
-@lru_cache(maxsize=len(QUANTUM_COLORS))
 def _quantum_status_token(status: str) -> str:
     return "🟢" if status in {"QUANTUM_SAFE", "VALID"} else "🟠"
 
@@ -4065,6 +4065,7 @@ class MarkdownReportGenerator:
         report = bundle.analysis
         ctx = bundle.context
         diag = bundle.diagnostic
+        chart_common = CHARTS_AND_CAPTIONS[self._locale]["common"]
         section_ids = finding_section_ids(report.findings)
         for finding in report.findings:
             if finding.severity == Severity.INFO and not finding.id.startswith("ML-"):
@@ -4255,7 +4256,7 @@ class MarkdownReportGenerator:
                 "fig-workload-scorecard",
                 _workload_scorecard_summary(bundle, self._locale),
                 self._locale,
-            ),
+            ) if ctx.workloads else chart_common["not_applicable_no_workloads"],
             "",
             render_section_visualizations(visualizations.by_section("namespace_overview")),
             "",
@@ -4301,7 +4302,8 @@ class MarkdownReportGenerator:
                         container.memory_limit,
                     )
                 )
-                else (
+                else chart_common["not_applicable_no_workloads"]
+                if not ctx.workloads else (
                     "> Nenhum workload declara `requests` ou `limits` de CPU/memória; "
                     "a configuração é 100% QoS BestEffort e o gráfico de sizing foi omitido."
                 )
@@ -4319,7 +4321,7 @@ class MarkdownReportGenerator:
                     self._locale,
                 )
                 if ctx.resource_quotas
-                else "Não há ResourceQuota no namespace; a saturação por quota não é avaliada."
+                else chart_common["not_applicable_no_quota"]
             ),
             "",
             "### Namespace e pools de nós",
@@ -4395,7 +4397,7 @@ class MarkdownReportGenerator:
                 "fig-network-exposure",
                 _network_exposure_summary(bundle, self._locale),
                 self._locale,
-            ),
+            ) if has_network_exposure(bundle) else "",
             "",
             "### Contexto de segurança dos workloads",
             "",
@@ -4648,8 +4650,8 @@ def write_assessment_report(
     generator = MarkdownReportGenerator(locale)
     content, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
     if inline_images:
-        content = embed_markdown_images(content, markdown_dir=output_dir)
-        appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
+        content = embed_markdown_images(content, markdown_dir=output_dir, reference_dir=assets_dir)
+        appendix = embed_markdown_images(appendix, markdown_dir=output_dir, reference_dir=assets_dir)
     path.write_bytes(content.encode(REPORT_FILE_ENCODING))
     appendix_path = output_dir / build_appendix_filename(bundle.analysis.namespace)
     appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
@@ -4678,8 +4680,8 @@ def write_assessment_package(
     generator = MarkdownReportGenerator(locale)
     content, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
     if inline_images:
-        content = embed_markdown_images(content, markdown_dir=output_dir)
-        appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
+        content = embed_markdown_images(content, markdown_dir=output_dir, reference_dir=assets_dir)
+        appendix = embed_markdown_images(appendix, markdown_dir=output_dir, reference_dir=assets_dir)
     report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
     appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
     package_path = output_dir / build_package_filename(bundle.analysis.namespace)
@@ -4722,8 +4724,8 @@ def write_assessment_pdf(
     assets_dir = output_dir / report_assets_prefix(bundle.analysis.namespace)
     generator = MarkdownReportGenerator(locale)
     markdown, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
-    markdown = embed_markdown_images(markdown, markdown_dir=output_dir)
-    appendix = embed_markdown_images(appendix, markdown_dir=output_dir)
+    markdown = embed_markdown_images(markdown, markdown_dir=output_dir, reference_dir=assets_dir)
+    appendix = embed_markdown_images(appendix, markdown_dir=output_dir, reference_dir=assets_dir)
     pdf_content = f"{markdown.rstrip()}\n\n{appendix.lstrip()}"
     pdf_content = pdf_content.replace("babel-lang: brazil\n", "")
     pdf_content = pdf_content.replace("lang: pt-BR\n", "lang: en-US\n")

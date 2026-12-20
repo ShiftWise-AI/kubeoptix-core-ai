@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,45 @@ def test_image_reference_collector_writes_definitions_at_eof() -> None:
     assert "data:image/png;base64," not in body
     assert definitions.startswith("data:image/png;base64,")
     assert result.count("[fig-arch]:") == 1
+
+
+def test_image_reference_collector_omits_unused_and_code_only_images() -> None:
+    collector = ImageReferenceCollector()
+    png = b"\x89PNG\r\n\x1a\nimage"
+    image = collector.add("fig-used", "Used", png)
+    collector.add("fig-unused", "Unused", png)
+    collector.add("fig-code", "Code", png)
+
+    result = collector.append_to(f"{image}\n\n`![Code][fig-code]`")
+
+    assert "[fig-used]: data:image/png;base64," in result
+    assert "[fig-unused]:" not in result
+    assert "[fig-code]:" not in result
+
+
+def test_reference_images_are_resolved_only_in_report_assets(tmp_path: Path) -> None:
+    first = tmp_path / "ml-first_assets"
+    second = tmp_path / "ml-second_assets"
+    first.mkdir()
+    second.mkdir()
+    (first / "workload_scorecard.png").write_bytes(b"\x89PNG\r\n\x1a\nfirst")
+    png = b"\x89PNG\r\n\x1a\nsecond"
+    (second / "workload_scorecard.png").write_bytes(png)
+
+    result = embed_markdown_images(
+        "![Scorecard][fig-workload-scorecard]",
+        markdown_dir=tmp_path,
+        reference_dir=second,
+    )
+
+    assert base64.b64encode(png).decode("ascii") in result
+    (second / "workload_scorecard.png").unlink()
+    missing = embed_markdown_images(
+        "![Scorecard][fig-workload-scorecard]",
+        markdown_dir=tmp_path,
+        reference_dir=second,
+    )
+    assert "data:image/png;base64," not in missing
 
 
 def test_image_reference_collector_rejects_conflicts_without_mutating() -> None:

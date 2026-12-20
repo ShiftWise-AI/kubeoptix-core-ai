@@ -32,8 +32,10 @@ from kubeoptix_core_ai.models.inventory import (
     DependencyEdge,
     DependencyStatus,
     EventSpec,
+    RouteSpec,
     SecretSpec,
     ServiceEndpointsSpec,
+    ServiceSpec,
 )
 from kubeoptix_core_ai.models.quota import ResourceQuotaSpec
 from kubeoptix_core_ai.models.security import LabelSelectorSpec, NetworkPolicySpec
@@ -42,6 +44,7 @@ from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec, VolumeSp
 from kubeoptix_core_ai.models.workload import HPACondition, HPASpec
 from kubeoptix_core_ai.report.finding_groups import finding_section_ids
 from kubeoptix_core_ai.report.i18n import (
+    CHARTS_AND_CAPTIONS,
     SUPPORTED_LOCALES,
     format_locale_number,
     translate_report,
@@ -89,6 +92,133 @@ def analysis_tree(tmp_path: Path) -> Path:
     nodes.mkdir()
     shutil.copy(FIXTURES / "node_osc3dv0117.yaml", nodes / "osc3dv0117.yaml")
     return base
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_empty_namespace_suppresses_inapplicable_figures(
+    analysis_tree: Path, tmp_path: Path, locale: str,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    ml_finding = bundle.analysis.findings[0].model_copy(update={
+        "id": "ML-TEST-001", "category": "MLANOM",
+    })
+    empty = bundle.context.bundle.model_copy(update={
+        "workloads": (), "services": (), "routes": (), "resource_quotas": (),
+        "events": (), "certificates": (),
+    })
+    bundle = replace(
+        bundle,
+        context=replace(bundle.context, bundle=empty),
+        analysis=bundle.analysis.model_copy(update={"findings": (ml_finding,)}),
+    )
+    output = tmp_path / locale
+    assets = output / f"ml-{EXAMPLE_NAMESPACE}_assets"
+    assets.mkdir(parents=True)
+    for stem in ("workload_scorecard", "workload_sizing", "quota_saturation",
+                 "network_exposure", "event_chain", "ml_insights", "certificate-dashboard"):
+        (assets / f"{stem}.png").write_bytes(b"\x89PNG\r\n\x1a\nstale")
+    markdown = write_assessment_report(bundle, output, locale=locale).read_text(encoding="utf-8")
+
+    for figure in (
+        "fig-workload-scorecard", "fig-workload-sizing", "fig-qos",
+        "fig-ml-insights", "fig-quota-saturation", "fig-network-exposure",
+        "fig-certificate-dashboard", "fig-event-chain",
+    ):
+        assert f"][{figure}]" not in markdown
+        assert f"[{figure}]: data:image/png;base64," not in markdown
+    common = CHARTS_AND_CAPTIONS[locale]["common"]
+    assert common["not_applicable_no_workloads"] in markdown
+    assert common["not_applicable_no_quota"] in markdown
+
+
+@pytest.mark.parametrize("kind", ("service", "route", "ingress"))
+def test_network_exposure_is_retained_without_workloads_when_entry_exists(
+    analysis_tree: Path, tmp_path: Path, kind: str,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    source = DataSourceRef(
+        file_path="entry.yaml", resource_kind=kind.title(), resource_name="entry",
+        namespace=EXAMPLE_NAMESPACE,
+    )
+    services = (ServiceSpec(name="entry", namespace=EXAMPLE_NAMESPACE, source=source),) if kind == "service" else ()
+    routes = (RouteSpec(name="entry", namespace=EXAMPLE_NAMESPACE, source=source),) if kind == "route" else ()
+    if kind == "ingress":
+        ingress_dir = analysis_tree / EXAMPLE_NAMESPACE / "resources" / "ingresses.networking.k8s.io"
+        ingress_dir.mkdir(parents=True)
+        (ingress_dir / "entry.yaml").write_text(yaml.safe_dump({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {"name": "entry", "namespace": EXAMPLE_NAMESPACE},
+            "spec": {},
+        }), encoding="utf-8")
+    bundle = replace(bundle, context=replace(
+        bundle.context,
+        bundle=bundle.context.bundle.model_copy(update={
+            "workloads": (), "services": services, "routes": routes,
+        }),
+    ))
+
+    markdown = write_assessment_report(bundle, tmp_path / "output").read_text(encoding="utf-8")
+
+    assert "][fig-network-exposure]" in markdown
+    assert "[fig-network-exposure]: data:image/png;base64," in markdown
+    assert "][fig-workload-scorecard]" not in markdown
+
+
+def test_batch_uses_current_namespace_assets_and_fresh_payload(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(workloads_base=analysis_tree, worknodes_path=tmp_path / "worknodes")
+    first = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    ml_finding = first.analysis.findings[0].model_copy(update={
+        "id": "ML-TEST-001", "category": "MLANOM",
+    })
+    first = replace(first, analysis=first.analysis.model_copy(update={
+        "findings": (*first.analysis.findings, ml_finding),
+    }))
+    workload = first.context.workloads[0].model_copy(update={
+        "name": "different-workload", "namespace": OTHER_NAMESPACE,
+    })
+    second = replace(
+        first,
+        context=replace(first.context, bundle=first.context.bundle.model_copy(update={
+            "namespace": OTHER_NAMESPACE, "workloads": (
+                workload, workload.model_copy(update={"name": "another-workload"}),
+            ),
+        })),
+        analysis=first.analysis.model_copy(update={
+            "namespace": OTHER_NAMESPACE, "findings": (ml_finding,),
+        }),
+    )
+    output = tmp_path / "batch"
+    first_path = write_assessment_report(first, output, locale="pt-BR")
+    second_path = write_assessment_report(second, output, locale="pt-BR")
+
+    for bundle, path in ((first, first_path), (second, second_path)):
+        text = path.read_text(encoding="utf-8")
+        for figure in ("findings_pareto", "workload_scorecard", "workload_sizing", "ml_insights"):
+            ref = figure.replace("_", "-")
+            match = re.search(rf"^\[fig-{ref}\]: data:image/png;base64,(\S+)$", text, re.MULTILINE)
+            assert match is not None
+            image = base64.b64decode(match.group(1))
+            assert image == (output / f"ml-{bundle.analysis.namespace}_assets" / f"{figure}.png").read_bytes()
+        body, _, footer = text.partition("\n[fig-")
+        referenced = set(re.findall(r"!\[[^\]]*\]\[(fig-[^]]+)\]", body))
+        defined = set(re.findall(r"(?m)^\[(fig-[^]]+)\]: data:image/png;base64,", "\n[fig-" + footer))
+        assert referenced == defined
+
+    for figure in ("findings_pareto", "workload_scorecard", "workload_sizing", "ml_insights"):
+        assert (output / f"ml-{EXAMPLE_NAMESPACE}_assets" / f"{figure}.png").read_bytes() != (
+            output / f"ml-{OTHER_NAMESPACE}_assets" / f"{figure}.png"
+        ).read_bytes()
+    previous = (output / f"ml-{OTHER_NAMESPACE}_assets" / "workload_scorecard.png").read_bytes()
+    write_assessment_report(second, output, locale="en-US")
+    current = (output / f"ml-{OTHER_NAMESPACE}_assets" / "workload_scorecard.png").read_bytes()
+    assert current != previous
+    encoded = base64.b64encode(current).decode("ascii")
+    assert f"[fig-workload-scorecard]: data:image/png;base64,{encoded}" in second_path.read_text(encoding="utf-8")
 
 
 def test_markdown_report_structure(analysis_tree: Path, tmp_path: Path) -> None:

@@ -180,12 +180,15 @@ class AssessmentService:
                 bundle,
                 assets_dir=assets_dir,
             )
-            content = embed_markdown_images(content, markdown_dir=self._reports_dir)
+            content = embed_markdown_images(
+                content, markdown_dir=self._reports_dir, reference_dir=assets_dir,
+            )
             report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
             appendix_path = self._reports_dir / build_appendix_filename(namespace)
             appendix = embed_markdown_images(
                 appendix,
                 markdown_dir=self._reports_dir,
+                reference_dir=assets_dir,
             )
             appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
             package_path = self._reports_dir / build_package_filename(namespace)
