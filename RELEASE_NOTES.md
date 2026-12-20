@@ -72,6 +72,11 @@
   Aggregated reports, workload tables, and request/limit charts now distinguish
   absent limits from explicitly declared zero limits and from partially
   available container limits. (#127)
+- Excluded internal collection directories, including `_cluster`,
+  `_collection-metadata`, and `worknodes`, from namespace discovery and
+  report generation. Unexpected root directories now preserve explicit
+  namespace validation errors instead of being processed as namespaces.
+  (#123)
 - Corrected namespace CPU and memory request percentages against allocatable
   pool capacity. Missing or partially available requests and unknown desired
   replicas are now reported as unavailable instead of 0.00%; explicit zero
