@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -18,6 +19,8 @@ from kubeoptix_core_ai.report import i18n
 from kubeoptix_core_ai.report.markdown import (
     _acceptance_criterion,
     _action_plan_table,
+    _ml_insights_section,
+    _ml_scope_labels,
     _recommendations_list,
     generate_markdown_slug,
 )
@@ -86,6 +89,77 @@ def test_markdown_slug_matches_pandoc_for_report_headings() -> None:
     assert generate_markdown_slug("  9.  Detalles técnicos  ") == "9-detalles-técnicos"
     assert generate_markdown_slug("Café — già / Niño (CPU_1)") == "café--già--niño-cpu_1"
 
+
+@pytest.mark.parametrize(
+    ("locale", "title", "scope", "prioritized"),
+    [
+        ("pt-BR", "Panorama estatístico e insights de ML", "Escopo estatístico", "Lista priorizada de findings"),
+        ("en-US", "Statistical overview and ML insights", "Statistical scope", "Prioritized findings"),
+        ("es-ES", "Panorama estadístico e insights de ML", "Alcance estadístico", "Lista priorizada de hallazgos"),
+        ("it-IT", "Panoramica statistica e insight ML", "Ambito statistico", "Elenco prioritizzato dei risultati"),
+    ],
+)
+def test_ml_insights_section_is_dynamic_pure_markdown_and_localized(
+    locale: str,
+    title: str,
+    scope: str,
+    prioritized: str,
+) -> None:
+    findings = (
+        Finding(
+            id="ML-MLANOM-001",
+            category="MLANOM",
+            severity=Severity.LOW,
+            confidence=Confidence.MEDIUM,
+            namespace="ns-a",
+            workload="StatefulSet/dashboard",
+            evidence=(
+                EvidenceItem(description="Isolation Forest", value="decision_function=-0.047, contamination=0.1"),
+                EvidenceItem(description="Features analisadas", value="cpu_request_m, replicas"),
+            ),
+            analysis="Anomaly",
+        ),
+        Finding(
+            id="ML-MLCLUST-001",
+            category="MLCLUST",
+            severity=Severity.INFO,
+            confidence=Confidence.MEDIUM,
+            namespace="ns-a",
+            evidence=(
+                EvidenceItem(description="K-Means", value="k=3, seed=42"),
+                EvidenceItem(description="Composição dos grupos", value="[api, web]; [worker]"),
+            ),
+            analysis="Clusters",
+        ),
+        Finding(
+            id="ML-MLSIM-001",
+            category="MLSIM",
+            severity=Severity.INFO,
+            confidence=Confidence.MEDIUM,
+            namespace="ns-a",
+            evidence=(
+                EvidenceItem(description="Par de workloads", value="core ↔ reporter"),
+                EvidenceItem(description="Similaridade de cosseno", value="1.000 (limiar 0.90)"),
+            ),
+            analysis="Similar",
+        ),
+    )
+    workloads = (
+        SimpleNamespace(metrics=()),
+        SimpleNamespace(metrics=()),
+        SimpleNamespace(metrics=()),
+    )
+    rendered = _ml_insights_section(findings, workloads, locale)
+
+    assert f"### 14.1. {title}" in rendered
+    assert scope in rendered
+    assert "PodMetrics" in rendered
+    assert "[`ML-MLANOM-001`](#ml-mlanom-001)" in rendered
+    assert "[`ML-MLCLUST-001`](#ml-mlclust-001)" in rendered
+    assert "[`ML-MLSIM-001`](#ml-mlsim-001)" in rendered
+    assert "-0,047" in rendered if locale in ("pt-BR", "es-ES", "it-IT") else "-0.047" in rendered
+    assert _ml_scope_labels(locale)["prioritized"] == prioritized
+    assert "<div" not in rendered
 
 @pytest.mark.parametrize(
     ("locale", "event", "port", "role", "no_edges", "analysis"),
