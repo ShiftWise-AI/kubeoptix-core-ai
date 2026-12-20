@@ -9,6 +9,12 @@
   manifest selection, and explicit `pods.metrics.k8s.io` absence remain
   equivalent to the reference collection. Removing consumed paths is now
   detectable. (#118)
+- Added an introductory reading guide, an evidence-based glossary, and a
+  localized disclaimer snapshot before the first numbered section of Markdown
+  reports. The guide distinguishes observed, derived, inferred, and missing
+  evidence, explains severity and confidence, and directs users to validate
+  findings and recommendations before action. Available in `pt-BR`, `en-US`,
+  `es-ES`, and `it-IT`. (#117)
 - Executive certificate dashboard summarizing certificate inventory, post-quantum
   algorithm classification, quantum-readiness status, and expiration windows.
   Dashboard labels are localized across the supported report locales.
@@ -62,6 +68,13 @@
 
 ### Fixed
 
+- Aligned Section 14 finding analysis with the specific rule subtype and
+  collected evidence for probes, NetworkPolicies, RBAC references, and Secret
+  references. Probe configuration and runtime failures, permissive
+  NetworkPolicies, and unresolved snapshot references now have distinct
+  narratives in `pt-BR`, `en-US`, `es-ES`, and `it-IT`. (#114)
+- Executive summaries now preserve findings across different severities even
+  when they share the same semantic analysis text. (#114)
 - Refined report PNG visualizations and consolidated chart renderers, including
   findings Pareto, workload maturity and sizing, quota saturation, network
   exposure, event chains, and ML insights. The ML figure now presents resource

@@ -10,7 +10,11 @@ import pytest
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Finding, Severity
 from kubeoptix_core_ai.models.source import DataSourceRef
-from kubeoptix_core_ai.report.finding_groups import group_identical_res_findings
+from kubeoptix_core_ai.report.finding_groups import (
+    finding_subtype,
+    group_identical_res_findings,
+    semantic_finding_template,
+)
 from kubeoptix_core_ai.report.markdown import (
     MarkdownReportGenerator,
     _SourceRegistry,
@@ -209,3 +213,87 @@ def test_warning_cards_keep_reasons_and_severities_separate() -> None:
     assert "`Pod/api-1`, `Pod/api-2`" in cards[0]
     assert "FailedMount" not in cards[0]
     assert "BackOff" not in cards[1]
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "category", "evidence_description", "evidence_value", "expected_subtype"),
+    [
+        ("PROBE-READINESS-CONFIGURATION", "PROBE", "Configuração da readinessProbe", "timeoutSeconds=15 | periodSeconds=10", "PROBE_INVALID_CONFIG"),
+        ("PROBE-LIVENESS-EVENT", "PROBE", "Evento de falha de probe", "reason=Unhealthy, message=Liveness probe failed: connection refused", "PROBE_RUNTIME_FAILURE"),
+        ("PROBE-STARTUP-MISSING", "PROBE", "startupProbe ausente", "", "STARTUP_MISSING"),
+        ("NETPOL-INGRESS-BROAD-ALLOW-001", "NETPOL", "Peers permitidos", "peers=*", "NETPOL_INGRESS_PERMISSIVE"),
+        ("NETPOL-EGRESS-BROAD-ALLOW-001", "NETPOL", "Destinos permitidos", "ipBlock=0.0.0.0/0", "NETPOL_EGRESS_PERMISSIVE"),
+        ("NETPOL-INGRESS-UNCOVERED-001", "NETPOL", "Cobertura de Ingress", "Nenhuma NetworkPolicy cobre o workload", "NETPOL_INGRESS_MISSING"),
+        ("RBAC-BINDING-UNRESOLVED-001", "RBAC", "Binding referenciado", "ClusterRole=system:image-puller não coletado", "RBAC_UNRESOLVED_REFERENCE"),
+        ("RBAC-CHAIN-UNRESOLVED-001", "RBAC", "Cadeia referenciada", "Role ausente no snapshot", "RBAC_UNRESOLVED_REFERENCE"),
+        ("SECRET-REFERENCE-UNRESOLVED", "SECRET", "Secret referenciado", "Secret=my-secret não foi encontrado no inventário", "SECRET_UNRESOLVED_REFERENCE"),
+    ],
+)
+def test_finding_subtype_matches_rule_and_evidence(
+    rule_id: str,
+    category: str,
+    evidence_description: str,
+    evidence_value: str,
+    expected_subtype: str,
+) -> None:
+    finding = Finding(
+        id=f"RES-{category}-001",
+        category=category,
+        rule_id=rule_id,
+        severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH,
+        namespace="ns",
+        workload="app",
+        analysis="Texto base do finding.",
+        evidence=(
+            EvidenceItem(
+                description=evidence_description,
+                value=evidence_value,
+            ),
+        ),
+    )
+
+    assert finding_subtype(finding) == expected_subtype
+
+
+def test_semantic_templates_do_not_claim_confirmed_risk_for_unresolved_objects() -> None:
+    rbac = Finding(
+        id="RES-RBAC-001",
+        category="RBAC",
+        rule_id="RBAC-BINDING-UNRESOLVED-001",
+        severity=Severity.LOW,
+        confidence=Confidence.LOW,
+        namespace="ns",
+        workload="app",
+        analysis="Nenhum objeto RBAC foi resolvido.",
+        evidence=(
+            EvidenceItem(
+                description="Objeto referenciado",
+                value="ClusterRole/system:image-puller ausente no snapshot",
+            ),
+        ),
+    )
+    secret = Finding(
+        id="RES-SECRET-008",
+        category="SECRET",
+        rule_id="SECRET-REFERENCE-UNRESOLVED",
+        severity=Severity.INFO,
+        confidence=Confidence.LOW,
+        namespace="ns",
+        workload="app",
+        analysis="O Secret referenciado não foi encontrado no inventário coletado.",
+        evidence=(
+            EvidenceItem(
+                description="Referência a Secret",
+                value="Secret=registry-credentials não foi coletado",
+            ),
+        ),
+    )
+
+    rbac_text = semantic_finding_template(rbac, "pt-BR")
+    secret_text = semantic_finding_template(secret, "pt-BR")
+
+    assert "não pode ser resolvido" in rbac_text
+    assert "concede acesso" not in rbac_text
+    assert "não pode ser resolvida" in secret_text
+    assert "exposição ou o uso inseguro" in secret_text
