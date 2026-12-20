@@ -584,14 +584,14 @@ def render_workload_sizing_png(
             card["bar_x"], 138, 12, 12, fill=card["request_color"],
         ))
         drawing.append(drawsvg.Text(
-            labels["legend_request"], 8, card["bar_x"] + 18, 149,
+            labels["legend_request"], 12, card["bar_x"] + 18, 149,
             fill="#334155", font_family="DejaVu Sans",
         ))
         drawing.append(drawsvg.Rectangle(
             card["legend_limit_x"], 138, 12, 12, fill=card["limit_color"],
         ))
         drawing.append(drawsvg.Text(
-            labels["legend_limit"], 8, card["legend_limit_x"] + 18, 149,
+            labels["legend_limit"], 12, card["legend_limit_x"] + 18, 149,
             fill="#334155", font_family="DejaVu Sans",
         ))
     for index, (name, resources) in enumerate(rows):
@@ -634,7 +634,7 @@ def render_workload_sizing_png(
 
             no_resources = request in (None, 0) and limit in (None, 0)
             if no_resources:
-                badge_y = row_center_y - 11
+                badge_y = row_center_y - 10
                 drawing.append(drawsvg.Rectangle(
                     bar_x, badge_y, 138, 22, rx=5,
                     fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
@@ -707,15 +707,15 @@ def render_quota_saturation_png(
     for legend_x, label_key, color, sample_type in legend_items:
         if sample_type == "line":
             drawing.append(drawsvg.Line(
-                legend_x + 6, 112, legend_x + 6, 128,
+                legend_x + 6, 116, legend_x + 6, 128,
                 stroke=color, stroke_width=1.8, stroke_dasharray="6,4",
             ))
         else:
             drawing.append(drawsvg.Rectangle(
-                legend_x, 114, 12, 12, rx=2, fill=color,
+                legend_x, 116, 12, 12, rx=2, fill=color,
             ))
         drawing.append(drawsvg.Text(
-            labels[label_key], 12, legend_x + 18, 125,
+            labels[label_key], 12, legend_x + 18, 122,
             fill="#334155", font_family="DejaVu Sans",
         ))
 
@@ -1721,7 +1721,7 @@ def render_ml_insights_png(
     subtitle = "Grupos K-Means e sinais estatísticos; hipóteses para investigação, não defeitos confirmados."
     subtitle_lines = wrap_text_lines(_t(subtitle, locale), 118, max_lines=2)
     upper_top = 104 + 20 * (len(subtitle_lines) - 1)
-    upper_x, panel_w, panel_pad = OUTER_PADDING, WIDTH - OUTER_PADDING * 2, 20
+    upper_x, panel_w, panel_pad = 40, 1320, 20
     cluster_gap = 16
     cluster_rows = [groups[index:index + 3] for index in range(0, len(groups), 3)]
     if len(cluster_rows) > 1 and len(cluster_rows[-1]) == 1:
@@ -1899,7 +1899,7 @@ def _draw_fleet_panel(
     from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, validate_locale
 
     chart_text = CHARTS_AND_CAPTIONS[validate_locale(locale)]["section14"]
-    panel_x, panel_w, panel_pad = OUTER_PADDING, WIDTH - OUTER_PADDING * 2, 20
+    panel_x, panel_w, panel_pad = 40, 1320, 20
     drawing.append(drawsvg.Rectangle(
         panel_x, top, panel_w, height, rx=10,
         fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.5,
@@ -1910,7 +1910,7 @@ def _draw_fleet_panel(
         fill=_THEME["text_primary"], font_family="DejaVu Sans", font_weight="bold",
     ))
     legend_y = top + 50
-    legend_x = panel_x + 24
+    legend_x = 64
     for kind, key in (
         ("band", "fleet_leg_band"), ("median", "fleet_leg_median"),
         ("outlier", "fleet_leg_outlier"), ("deviation", "fleet_leg_deviation"),
@@ -1969,10 +1969,10 @@ def _draw_fleet_panel(
             ))
         else:
             labels = [f"{key} {texts[key]}" for key in keys]
-            close_left = positions[1] - positions[0] < max(52, (len(labels[0]) + len(labels[1])) * 11 * _MONO_CHAR_W / 2)
-            close_right = positions[2] - positions[1] < max(52, (len(labels[1]) + len(labels[2])) * 11 * _MONO_CHAR_W / 2)
+            close_left = abs(positions[1] - positions[0]) < 52
+            close_right = abs(positions[2] - positions[1]) < 52
             for index_label, (label, x) in enumerate(zip(labels, positions, strict=True)):
-                below = index_label == 1 and (close_left or close_right)
+                below = index_label == 1 and close_left
                 anchor = "end" if index_label == 0 and close_left else (
                     "start" if index_label == 2 and close_right else "middle"
                 )
