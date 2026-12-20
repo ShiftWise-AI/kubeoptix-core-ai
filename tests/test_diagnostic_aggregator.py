@@ -20,6 +20,8 @@ def _workload(
     replicas: int | None,
     cpu_requests: tuple[str | None, ...],
     memory_requests: tuple[str | None, ...] = (),
+    cpu_limits: tuple[str | None, ...] = (),
+    memory_limits: tuple[str | None, ...] = (),
 ) -> Workload:
     source = DataSourceRef(
         file_path=f"/tmp/{name}.yaml",
@@ -39,10 +41,23 @@ def _workload(
                 parse_memory_quantity(memory, source=source, field_path="resources.requests.memory")
                 if memory is not None else None
             ),
+            cpu_limit=(
+                parse_cpu_quantity(cpu_limit, source=source, field_path="resources.limits.cpu")
+                if cpu_limit is not None else None
+            ),
+            memory_limit=(
+                parse_memory_quantity(memory_limit, source=source, field_path="resources.limits.memory")
+                if memory_limit is not None else None
+            ),
             source=source,
         )
-        for index, (cpu, memory) in enumerate(
-            zip(cpu_requests, memory_requests or (None,) * len(cpu_requests))
+        for index, (cpu, memory, cpu_limit, memory_limit) in enumerate(
+            zip(
+                cpu_requests,
+                memory_requests or (None,) * len(cpu_requests),
+                cpu_limits or (None,) * len(cpu_requests),
+                memory_limits or (None,) * len(cpu_requests),
+            )
         )
     )
     return Workload(
@@ -101,6 +116,67 @@ def test_summarize_workloads_distinguishes_missing_partial_zero_and_replicas() -
     assert replica_summary.cpu_requests.available is False
     assert replica_summary.cpu_requests.total_normalized is None
     assert "réplicas indisponíveis" in (replica_summary.cpu_requests.note or "")
+
+
+def test_summarize_workloads_distinguishes_missing_partial_and_zero_limits() -> None:
+    missing = _workload(
+        "missing",
+        replicas=2,
+        cpu_requests=("100m",),
+        memory_requests=("128Mi",),
+    )
+    partial = _workload(
+        "partial",
+        replicas=2,
+        cpu_requests=("100m", "100m"),
+        memory_requests=("128Mi", "128Mi"),
+        cpu_limits=("500m", None),
+        memory_limits=("256Mi", None),
+    )
+    explicit_zero = _workload(
+        "zero",
+        replicas=3,
+        cpu_requests=("100m",),
+        memory_requests=("128Mi",),
+        cpu_limits=("0",),
+        memory_limits=("0",),
+    )
+    explicit = _workload(
+        "explicit",
+        replicas=2,
+        cpu_requests=("100m",),
+        memory_requests=("128Mi",),
+        cpu_limits=("500m",),
+        memory_limits=("512Mi",),
+    )
+
+    missing_summary = summarize_workloads((missing,))
+    assert missing_summary.cpu_limits.available is False
+    assert missing_summary.cpu_limits.display == "indisponível"
+    assert missing_summary.memory_limits.available is False
+    assert missing_summary.memory_limits.display == "indisponível"
+
+    partial_summary = summarize_workloads((partial,))
+    assert partial_summary.cpu_limits.available is False
+    assert partial_summary.cpu_limits.total_normalized is None
+    assert "valores parcialmente disponíveis" in (partial_summary.cpu_limits.note or "")
+    assert partial_summary.memory_limits.available is False
+
+    zero_summary = summarize_workloads((explicit_zero,))
+    assert zero_summary.cpu_limits.available is True
+    assert zero_summary.cpu_limits.total_normalized == 0.0
+    assert zero_summary.cpu_limits.display == "0m"
+    assert zero_summary.memory_limits.available is True
+    assert zero_summary.memory_limits.total_normalized == 0.0
+    assert zero_summary.memory_limits.display == "0Mi"
+
+    explicit_summary = summarize_workloads((explicit,))
+    assert explicit_summary.cpu_limits.available is True
+    assert explicit_summary.cpu_limits.total_normalized == 1000.0
+    assert explicit_summary.cpu_limits.display == "1000m"
+    assert explicit_summary.memory_limits.available is True
+    assert explicit_summary.memory_limits.total_normalized == 1024**2 * 1024
+    assert explicit_summary.memory_limits.display == "1024Mi"
 
 
 def test_summarize_worknodes_single_node() -> None:

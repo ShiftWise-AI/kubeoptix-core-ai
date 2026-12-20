@@ -68,6 +68,10 @@
 
 ### Fixed
 
+- Fixed missing workload CPU and memory limits being presented as zero values.
+  Aggregated reports, workload tables, and request/limit charts now distinguish
+  absent limits from explicitly declared zero limits and from partially
+  available container limits. (#127)
 - Corrected namespace CPU and memory request percentages against allocatable
   pool capacity. Missing or partially available requests and unknown desired
   replicas are now reported as unavailable instead of 0.00%; explicit zero
