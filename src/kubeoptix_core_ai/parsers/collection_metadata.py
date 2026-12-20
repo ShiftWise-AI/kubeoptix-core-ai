@@ -44,6 +44,87 @@ class CollectionManifestError(ValueError):
     """Manifesto inválido ou incompatível com o contrato suportado."""
 
 
+def load_manifest_artifact_paths(
+    workloads_base: Path,
+    namespace: str,
+    *,
+    path_suffix: str,
+) -> tuple[Path, ...] | None:
+    """Resolve paths de artefatos do namespace no manifesto mais recente."""
+    root = workloads_base.resolve()
+    manifests = tuple(
+        path
+        for path in (root / "_collection-metadata").glob("run-*/manifest.json")
+        if path.is_file()
+        and not path.is_symlink()
+        and not path.parent.is_symlink()
+        and path.resolve().is_relative_to(root)
+    )
+    if not manifests:
+        return None
+
+    manifest_path = max(
+        manifests,
+        key=lambda path: (
+            _manifest_timestamp(path),
+            path.stat().st_mtime_ns,
+        ),
+    )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CollectionManifestError(
+            f"{manifest_path}: erro ao ler manifesto de coleta: {exc}"
+        ) from exc
+    if not isinstance(manifest, dict):
+        raise CollectionManifestError(
+            f"{manifest_path}: raiz do manifesto deve ser um objeto."
+        )
+
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, list):
+        return ()
+
+    resolved: list[Path] = []
+    seen: set[Path] = set()
+    for artifact in artifacts:
+        if not isinstance(artifact, dict):
+            continue
+        artifact_namespace = artifact.get("namespace")
+        if artifact_namespace not in (None, namespace):
+            continue
+        relative = artifact.get("path")
+        if not isinstance(relative, str):
+            continue
+        if path_suffix not in f"/{relative.strip('/')}":
+            continue
+        candidate = (root / relative).resolve()
+        if candidate.is_relative_to(root) and candidate not in seen and candidate.is_file():
+            seen.add(candidate)
+            resolved.append(candidate)
+    return tuple(sorted(resolved))
+
+
+def _manifest_timestamp(path: Path) -> float:
+    """Usa timestamps do manifesto como chave principal, com mtime como desempate."""
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return path.stat().st_mtime_ns / 1e9
+    if not isinstance(manifest, dict):
+        return path.stat().st_mtime_ns / 1e9
+    for field in ("collected_at", "collection_end"):
+        value = manifest.get(field)
+        if not isinstance(value, str):
+            continue
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return parsed.timestamp()
+        except ValueError:
+            continue
+    return path.stat().st_mtime_ns / 1e9
+
 def load_collection_metadata(
     workloads_base: Path,
     namespace: str,
@@ -69,7 +150,13 @@ def load_collection_metadata(
             ),
         )
 
-    manifest_path = max(manifests, key=lambda path: path.stat().st_mtime_ns)
+    manifest_path = max(
+        manifests,
+        key=lambda path: (
+            _manifest_timestamp(path),
+            path.stat().st_mtime_ns,
+        ),
+    )
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:

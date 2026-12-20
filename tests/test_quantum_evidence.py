@@ -11,13 +11,14 @@ from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.models.certificate import QuantumResistance
+from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 
 
-def snapshot(collected_at: str, *, algorithm: str = "rsaEncryption") -> dict:
+def snapshot(collected_at: str, *, algorithm: str = "rsaEncryption", schema_version: int = 2) -> dict:
     return {
-        "schema_version": 2, "namespace": "sample", "collected_at": collected_at,
+        "schema_version": schema_version, "namespace": "sample", "collected_at": collected_at,
         "tls_client": "OpenSSL 3.2.0",
         "certificate_evidence": {"status": "collected", "certificates": [{
             "namespace": "sample", "resource": "secrets/web", "key": "tls.crt",
@@ -83,6 +84,63 @@ def test_latest_snapshot_not_random_id_and_no_cross_run_mixing(tmp_path: Path) -
     assert cert.sans == ("DNS:web.test",)
     assert assess_certificate(cert, datetime(2026, 1, 1, tzinfo=timezone.utc)).quantum_resistance == QuantumResistance.QUANTUM_VULNERABLE
     assert not is_legacy_algorithm(cert)
+
+
+def test_schema_v4_accepts_verified_unverified_and_failed(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z", schema_version=4)
+    data["tls_probe_summary"] = {
+        "status": "incomplete",
+        "eligible": 3,
+        "attempted": 3,
+        "verified": 1,
+        "failed": 2,
+    }
+    data["routes"][0]["tls_observation"] = {
+        "status": "failed",
+        "verification_error": None,
+        "failure_reason": "connection refused",
+        "unverified_observation": {
+            "status": "unverified",
+            "protocol": "TLSv1.3",
+            "cipher": "TLS_AES_256_GCM_SHA384",
+        },
+    }
+    path = write_run(tmp_path, "run-v4", data)
+
+    evidence, certificates = parse_quantum_evidence(path, "sample")
+
+    assert evidence.schema_version == 4
+    assert evidence.tls_probe_summary is not None
+    assert evidence.tls_probe_summary.verified == 1
+    assert evidence.tls_probe_summary.failed == 2
+    assert evidence.routes[0].tls_observation.status == "failed"
+    assert evidence.routes[0].tls_observation.unverified_observation.status == "unverified"
+    assert len(certificates) == 1
+
+
+def test_quantum_snapshot_is_selected_from_latest_manifest_index(tmp_path: Path) -> None:
+    stale = write_run(tmp_path, "run-old", snapshot("2025-01-01T00:00:00Z"))
+    latest = write_run(tmp_path, "run-new", snapshot("2026-01-01T00:00:00Z"))
+    manifest_dir = tmp_path / "_collection-metadata" / "run-current"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.json").write_text(json.dumps({
+        "schema_version": 1,
+        "collected_at": "2026-01-01T00:00:00Z",
+        "collection_status": "collected",
+        "scope": {"namespaces": ["sample"], "expected_artifacts": []},
+        "sources": [],
+        "artifacts": [{
+            "namespace": "sample",
+            "path": latest.relative_to(tmp_path).as_posix(),
+            "collection_status": "collected",
+        }],
+    }), encoding="utf-8")
+
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+
+    assert bundle.quantum_evidence is not None
+    assert bundle.quantum_evidence.source_path == str(latest)
+    assert bundle.quantum_evidence.source_path != str(stale)
 
 
 def test_snapshot_excludes_known_platform_configmaps_only(tmp_path: Path) -> None:
