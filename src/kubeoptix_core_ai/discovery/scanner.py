@@ -11,10 +11,20 @@ from kubeoptix_core_ai.discovery.apps import (
     discover_apps_tree,
     merge_file_lists,
 )
+from kubeoptix_core_ai.config import is_valid_namespace_name
+from kubeoptix_core_ai.errors import ConfigurationError
 
 IGNORED_RESOURCE_PREFIXES = (
     "packagemanifests.packages.operators.coreos.com",
     "clusterserviceversions.operators.coreos.com",
+)
+
+INTERNAL_ASSESSMENT_DIRS = frozenset(
+    {
+        "worknodes",
+        "_cluster",
+        "_collection-metadata",
+    }
 )
 
 # Mapeamento apps/<app>/<subdir> → kind Kubernetes
@@ -537,11 +547,20 @@ def _collect_pod_log_files(namespace_root: Path) -> tuple[Path, ...]:
 
 
 def list_namespace_dirs(workloads_base: Path) -> list[Path]:
-    """Lista diretórios de namespace (exclui worknodes)."""
+    """Lista diretórios de namespace e exclui dados internos da coleta."""
     if not workloads_base.is_dir():
         return []
-    return sorted(
-        p
-        for p in workloads_base.iterdir()
-        if p.is_dir() and p.name != "worknodes"
-    )
+
+    namespace_dirs: list[Path] = []
+    for path in sorted(workloads_base.iterdir()):
+        if not path.is_dir():
+            continue
+        if path.name in INTERNAL_ASSESSMENT_DIRS:
+            continue
+        if not is_valid_namespace_name(path.name):
+            raise ConfigurationError(
+                f"Diretório inesperado na raiz de assessment não é um namespace válido: "
+                f"{path.name!r}"
+            )
+        namespace_dirs.append(path)
+    return namespace_dirs

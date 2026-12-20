@@ -23,6 +23,11 @@ ENV_ML_SEED = "KUBEOPTIX_ML_SEED"
 _VALID_NAMESPACE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 
 
+def is_valid_namespace_name(namespace: str) -> bool:
+    """Return whether a name satisfies the namespace validation contract."""
+    return bool(_VALID_NAMESPACE.fullmatch(namespace))
+
+
 def resolve_worknodes_path(metadata_dir: Path) -> Path:
     """Locate the worknodes directory relative to the metadata directory."""
     metadata_dir = metadata_dir.resolve()
@@ -80,7 +85,7 @@ class AnalyzerConfig:
 
     def namespace_path(self, namespace: str) -> Path:
         """Return the namespace directory within the workloads base."""
-        if not namespace or not _VALID_NAMESPACE.match(namespace):
+        if not is_valid_namespace_name(namespace):
             raise ConfigurationError(
                 f"Nome de namespace inválido: {namespace!r}. "
                 "Use apenas letras minúsculas, dígitos, hífens e pontos."
