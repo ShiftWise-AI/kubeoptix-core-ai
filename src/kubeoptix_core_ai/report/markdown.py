@@ -2463,6 +2463,12 @@ def _section_link(label: str, title: str) -> str:
     return f"[{label}](#{quote(generate_markdown_slug(title))})"
 
 
+def emit_markdown_figure(
+    alt_text: str, ref_id: str, caption_prefix: str, caption_body: str,
+) -> str:
+    return f"![{alt_text}][{ref_id}]\n\n_*{caption_prefix}:* {caption_body}_\n"
+
+
 def render_figure_block(question_i18n: str, figure_markdown: str, summary_i18n: str) -> str:
     """Render a pure-Markdown guide, figure and observed-data summary."""
     return f"*{question_i18n}*\n\n{figure_markdown}\n\n_{summary_i18n}_"

@@ -12,6 +12,7 @@ from decimal import Decimal
 import httpx
 
 from kubeoptix_core_ai.errors import ConfigurationError
+from kubeoptix_core_ai.report.i18n_charts_and_captions import CHARTS_AND_CAPTIONS as CHARTS_AND_CAPTIONS
 from kubeoptix_core_ai.report.i18n_report_messages import (
     CERTIFICATE_FINDING_MESSAGES,
     REPORT_INTRO_MESSAGES,

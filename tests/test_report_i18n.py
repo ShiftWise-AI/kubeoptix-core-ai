@@ -28,6 +28,46 @@ from kubeoptix_core_ai.visualization.builders import _localize_numeric
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
 
 
+def test_chart_catalog_has_all_keys_in_every_locale() -> None:
+    catalog = i18n.CHARTS_AND_CAPTIONS
+    assert set(catalog) == set(i18n.SUPPORTED_LOCALES)
+    expected_keys = {
+        "common": {
+            "caption_prefix", "not_applicable_no_workloads", "not_applicable_no_quota",
+        },
+        "section5_svg": {
+            "sizing_title", "sizing_subtitle", "cpu_panel_title", "mem_panel_title",
+            "legend_request", "legend_limit", "no_req_lim_badge", "quota_title",
+            "quota_subtitle", "quota_leg_normal", "quota_leg_warn", "quota_leg_crit",
+            "quota_leg_threshold",
+        },
+        "section14": {
+            "sub_ml_title", "sub_ml_intro", "sub_findings_title", "ml_svg_title",
+            "ml_svg_subtitle", "kmeans_title", "kmeans_leg_group",
+            "kmeans_leg_singleton", "kmeans_features_note", "fleet_title",
+            "fleet_leg_band", "fleet_leg_median", "fleet_leg_outlier",
+            "fleet_leg_deviation",
+        },
+        "figures": {
+            "fig_findings_pareto", "fig_workload_scorecard", "fig_capacity",
+            "fig_qos", "fig_workload_sizing", "fig_quota_saturation",
+            "fig_network_exposure", "fig_certificate_dashboard", "fig_event_chain",
+            "fig_arch", "fig_proposed_ns", "fig_ml_insights",
+        },
+    }
+    for messages in catalog.values():
+        assert set(messages) == set(expected_keys)
+        assert set(messages["common"]) == expected_keys["common"]
+        assert set(messages["section5_svg"]) == expected_keys["section5_svg"]
+        assert set(messages["section14"]) == expected_keys["section14"]
+        assert set(messages["figures"]) == expected_keys["figures"]
+        for section in (messages["common"], messages["section5_svg"], messages["section14"]):
+            assert all(section.values())
+        for figure in messages["figures"].values():
+            assert set(figure) == {"alt", "caption"}
+            assert all(figure.values())
+
+
 @pytest.mark.parametrize(
     ("locale", "number", "percent", "severity", "ready"),
     [

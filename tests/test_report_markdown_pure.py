@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
-from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator, write_assessment_report
+from kubeoptix_core_ai.report.markdown import (
+    MarkdownReportGenerator,
+    emit_markdown_figure,
+    write_assessment_report,
+)
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 
 TRAINING_INVENTORY = Path(
@@ -51,6 +55,22 @@ def assert_pure_markdown(content: str) -> None:
     assert not html_tags, (
         f"Relatório contém tags HTML inesperadas na prosa: {html_tags[:5]}"
     )
+
+
+@pytest.mark.parametrize(
+    ("prefix", "body"),
+    [
+        ("Legenda", "Descrição da figura."),
+        ("Caption", "Figure description."),
+        ("Leyenda", "Descripción de la figura."),
+        ("Didascalia", "Descrizione della figura."),
+    ],
+)
+def test_emit_markdown_figure(prefix: str, body: str) -> None:
+    content = emit_markdown_figure("Alt", "fig-test", prefix, body)
+
+    assert content == f"![Alt][fig-test]\n\n_*{prefix}:* {body}_\n"
+    assert_pure_markdown(content)
 
 
 @pytest.fixture
