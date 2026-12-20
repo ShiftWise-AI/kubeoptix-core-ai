@@ -42,6 +42,7 @@ from kubeoptix_core_ai.parsers.certificate import (
 from kubeoptix_core_ai.parsers.collection_metadata import (
     CollectionManifestError,
     load_collection_metadata,
+    load_manifest_artifact_paths,
 )
 from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
@@ -323,7 +324,7 @@ class WorkloadLoader:
             logger,
         )
         quantum_evidence, snapshot_certificates, quantum_error = _load_quantum_evidence(
-            paths, parse_errors, processed_files,
+            paths, parse_errors, processed_files, self._config.workloads_base,
         )
         if quantum_evidence is not None:
             certificates = tuple(
@@ -953,10 +954,24 @@ def _load_quantum_evidence(
     paths,
     parse_errors: list[str],
     processed_files: list[str],
+    workloads_base: Path,
 ) -> tuple[QuantumEvidence | None, tuple[CertificateSpec, ...], str | None]:
     candidates: list[tuple[QuantumEvidence, tuple[CertificateSpec, ...]]] = []
     invalid = False
-    for path in paths.quantum_evidence_files:
+    manifest_paths = load_manifest_artifact_paths(
+        workloads_base,
+        paths.namespace,
+        path_suffix="/resources/quantum-metadata/",
+    )
+    snapshot_paths = (
+        paths.quantum_evidence_files
+        if manifest_paths is None
+        else tuple(
+            path for path in manifest_paths
+            if path.name == "evidence.json"
+        )
+    )
+    for path in snapshot_paths:
         try:
             candidates.append(parse_quantum_evidence(path, paths.namespace))
             processed_files.append(str(path))

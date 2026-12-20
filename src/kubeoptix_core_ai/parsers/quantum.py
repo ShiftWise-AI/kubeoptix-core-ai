@@ -59,7 +59,7 @@ class Certificates(BaseModel):
 def parse_quantum_evidence(path: Path, namespace: str) -> tuple[QuantumEvidence, tuple[CertificateSpec, ...]]:
     try:
         payload: Any = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict) or payload.get("schema_version") not in (2, 3):
+        if not isinstance(payload, dict) or payload.get("schema_version") not in (2, 3, 4):
             raise ValueError("unsupported schema or invalid document")
         if payload.get("namespace") != namespace:
             raise ValueError("namespace mismatch")

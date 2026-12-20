@@ -68,6 +68,11 @@
 
 ### Fixed
 
+- Validated the Harvester assessment contract and aligned Core AI ingestion
+  with quantum metadata schema v4. TLS observations now preserve `verified`,
+  `unverified`, and `failed` states, and quantum evidence snapshots are selected
+  through the latest collection manifest's artifact index instead of unrelated
+  run directories or file timestamps. (#121)
 - Aligned Section 14 finding analysis with the specific rule subtype and
   collected evidence for probes, NetworkPolicies, RBAC references, and Secret
   references. Probe configuration and runtime failures, permissive
