@@ -8,7 +8,6 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from functools import lru_cache
 from pathlib import Path
 from textwrap import wrap
 from typing import TYPE_CHECKING, Any
@@ -540,7 +539,8 @@ def render_workload_sizing_png(
     rows = [(workload.name, _workload_resources(workload)) for workload in workloads]
     if not rows:
         rows = [("Sem workloads", {"cpu": (None, None), "memory": (None, None)})]
-    height = 150 + len(rows) * 46 + 60
+    card_y = 145
+    height = max(card_y + 240 + 40, card_y + 118 + len(rows) * 46 + 60)
     drawing = _canvas("Dimensionamento de CPU e Memória por Workload (Request vs. Limit)", height, locale)
 
     cards = (
@@ -553,7 +553,6 @@ def render_workload_sizing_png(
         fill=_THEME["text_secondary"], font_family="DejaVu Sans",
     ))
 
-    card_y = 145
     card_height = max(height - card_y - 40, 240)
     name_width = 165
     text_width = 130
@@ -860,7 +859,6 @@ def _workload_policy_is_restricted(
     return not any(_policy_rule_is_open(rule) for rule in rules)
 
 
-@lru_cache(maxsize=8)
 def _network_text_font(font_size: int, bold: bool) -> ImageFont.FreeTypeFont:
     filename = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     return ImageFont.truetype(filename, font_size)

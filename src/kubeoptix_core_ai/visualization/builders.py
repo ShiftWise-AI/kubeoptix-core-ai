@@ -7,6 +7,7 @@ from pathlib import Path
 from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.datasets import communication, composition, numeric, workload
+from kubeoptix_core_ai.visualization.datasets.architecture import architecture_entry_points
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
 from kubeoptix_core_ai.visualization.interpretation import interpret_visualization
 from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
@@ -248,6 +249,11 @@ def _unavailable(
     )
 
 
+def has_network_exposure(bundle: AssessmentBundle) -> bool:
+    ctx = bundle.context
+    return bool(ctx.workloads or ctx.services or ctx.routes or architecture_entry_points(bundle))
+
+
 def build_all_visualizations(
     bundle: AssessmentBundle,
     renderer: PngRenderer | None = None,
@@ -260,15 +266,17 @@ def build_all_visualizations(
 
     if renderer is not None:
         renderer.render_findings_pareto(locale, bundle=bundle)
-        renderer.render_workload_scorecard(locale, bundle=bundle)
+        if bundle.context.workloads:
+            renderer.render_workload_scorecard(locale, bundle=bundle)
         if has_declared_workload_resources(bundle):
             renderer.render_workload_sizing(locale, bundle=bundle)
         if bundle.context.resource_quotas:
             renderer.render_quota_saturation(locale, bundle=bundle)
-        renderer.render_network_exposure(locale, bundle=bundle)
+        if has_network_exposure(bundle):
+            renderer.render_network_exposure(locale, bundle=bundle)
         if warning_reason_counts(bundle):
             renderer.render_event_chain(locale, bundle=bundle)
-        if any(finding.id.startswith("ML-") for finding in bundle.analysis.findings):
+        if bundle.context.workloads and any(finding.id.startswith("ML-") for finding in bundle.analysis.findings):
             renderer.render_ml_insights(locale, bundle=bundle)
 
     # §4 — visão geral

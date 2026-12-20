@@ -98,6 +98,19 @@ def test_workload_sizing_memory_request_and_limit_use_distinct_bar_colors(tmp_pa
     assert heights["#5EEAD4"] == pytest.approx(heights["#0F766E"] * 1.4)
 
 
+@pytest.mark.parametrize("row_count", (1, 4, 10))
+def test_workload_sizing_raster_contains_workload_rows(tmp_path: Path, row_count: int) -> None:
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    remaining = tuple(_workload(f"other-{index}") for index in range(row_count - 1))
+    report_charts.render_workload_sizing_png(_bundle(workloads=(_workload("first"), *remaining)), first)
+    report_charts.render_workload_sizing_png(_bundle(workloads=(_workload("second"), *remaining)), second)
+
+    with Image.open(first) as image:
+        assert image.height > 263 + (row_count - 1) * 46 + 24
+    assert first.read_bytes() != second.read_bytes()
+
+
 def test_report_charts_svg_geometry_has_safe_text_positions(tmp_path: Path) -> None:
     renderer = PngRenderer(tmp_path)
     for method_name in (

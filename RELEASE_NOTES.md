@@ -68,6 +68,11 @@
 
 ### Fixed
 
+- Isolated report image references by namespace and locale during batch
+  generation, suppressed inapplicable charts with localized notes, and limited
+  embedded PNG definitions to referenced figures. Workload sizing charts now
+  retain their data rows within the PNG canvas. Existing output names can still
+  collide for namespace pairs such as `x` and `ml-x`. (#137)
 - Added pure-Markdown guide questions and calculated summaries for the findings,
   architecture, workload scorecard and sizing, quota saturation, network
   exposure, and event-chain figures. Summaries use observed report data and are
