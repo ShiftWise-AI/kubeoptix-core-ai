@@ -46,10 +46,15 @@ REPORT_INTRO_MESSAGES: dict[str, tuple[str, str, str]] = {
 }
 
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
-    "O namespace `{namespace}` foi analisado com **{workloads}** e **{nodes}** no dump coletado. Total de findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).": (
-        "The namespace `{namespace}` was analyzed with **{workloads}** and **{nodes}** in the collected dump. Total findings: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
-        "El namespace `{namespace}` se analizó con **{workloads}** y **{nodes}** en el volcado recopilado. Total de hallazgos: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
-        "Il namespace `{namespace}` è stato analizzato con **{workloads}** e **{nodes}** nel dump raccolto. Totale dei risultati: **{findings}** ({critical} CRITICAL, {high} HIGH, {medium} MEDIUM).",
+    "_Legenda de probes: R = readiness, L = liveness, S = startup; 🟢 configurada, 🟠 ausente._": (
+        "_Probe legend: R = readiness, L = liveness, S = startup; 🟢 configured, 🟠 missing._",
+        "_Leyenda de probes: R = readiness, L = liveness, S = startup; 🟢 configurada, 🟠 ausente._",
+        "_Legenda delle probe: R = readiness, L = liveness, S = startup; 🟢 configurata, 🟠 assente._",
+    ),
+    "O namespace `{namespace}` foi analisado com **{workloads}** e **{nodes}** no dump coletado. Total de findings: **{findings}** ({critical}, {high}, {medium}).": (
+        "The namespace `{namespace}` was analyzed with **{workloads}** and **{nodes}** in the collected dump. Total findings: **{findings}** ({critical}, {high}, {medium}).",
+        "El namespace `{namespace}` se analizó con **{workloads}** y **{nodes}** en el volcado recopilado. Total de hallazgos: **{findings}** ({critical}, {high}, {medium}).",
+        "Il namespace `{namespace}` è stato analizzato con **{workloads}** e **{nodes}** nel dump raccolto. Totale dei risultati: **{findings}** ({critical}, {high}, {medium}).",
     ),
     "nó worker": ("worker node", "nodo worker", "nodo worker"),
     "nós worker": ("worker nodes", "nodos worker", "nodi worker"),
@@ -1680,6 +1685,9 @@ REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
 )
 
 CERTIFICATE_FINDING_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Digital certificate": ("Certificado digital", "Certificado digital", "Certificato digitale"),
+    "was classified as": ("foi classificado com risco", "se clasificó con riesgo", "è stato classificato con rischio"),
+    "quantum resistance": ("resistência quântica", "resistencia cuántica", "resistenza quantistica"),
     "Validate end-to-end TLS compatibility, including clients, servers and the trust chain.": ("Validar a compatibilidade TLS fim a fim, incluindo clientes, servidores e a cadeia de confiança.", "Validar la compatibilidad TLS de extremo a extremo, incluidos los clientes, los servidores y la cadena de confianza.", "Verificare la compatibilità TLS end-to-end, inclusi i client, i server e la catena di fiducia."),
     "The certificate is expired.": ("O certificado está expirado.", "El certificado ha caducado.", "Il certificato è scaduto."),
     "The certificate is not yet valid.": ("O certificado ainda não é válido.", "El certificado aún no es válido.", "Il certificato non è ancora valido."),

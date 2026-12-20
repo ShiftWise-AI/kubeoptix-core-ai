@@ -199,6 +199,86 @@ def test_translation_does_not_replace_singular_terms_inside_plurals() -> None:
     assert "Riferimentos" not in translated
 
 
+@pytest.mark.parametrize(
+    ("locale", "label"),
+    [
+        ("pt-BR", "workloads sem label de aplicação"),
+        ("en-US", "unlabeled workloads"),
+        ("es-ES", "cargas sin etiqueta de aplicación"),
+        ("it-IT", "workload senza etichetta applicazione"),
+    ],
+)
+def test_no_app_token_is_replaced_in_final_presentation(locale: str, label: str) -> None:
+    text = "O workload `__no_app__` depende de serviços internos."
+    assert "__no_app__" not in i18n.translate_report(text, locale)
+    assert label in i18n.translate_report(text, locale)
+
+
+@pytest.mark.parametrize(
+    ("locale", "localized"),
+    [
+        ("pt-BR", "CRÍTICO"),
+        ("es-ES", "CRÍTICO"),
+        ("it-IT", "CRITICO"),
+        ("en-US", "CRITICAL"),
+    ],
+)
+def test_severity_labels_have_no_duplicated_constants(locale: str, localized: str) -> None:
+    text = "0 CRITICAL, 15 HIGH, 45 MEDIUM"
+    result = i18n.translate_report(text, locale)
+    assert "CRITICAL" not in result if locale != "en-US" else "CRITICAL" in result
+    assert localized in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "suffix"),
+    [
+        ("pt-BR", "ocorrências"),
+        ("en-US", "occurrences"),
+        ("es-ES", "ocurrencias"),
+        ("it-IT", "occorrenze"),
+    ],
+)
+def test_grouped_occurrence_suffix_is_idempotent(locale: str, suffix: str) -> None:
+    text = f"Containers sem livenessProbe ({8} {suffix}) ({8} {suffix})"
+    result = i18n.translate_report(text, locale)
+    assert f"(8 {suffix}) (8 {suffix})" not in result
+    assert f"(8 {suffix})" in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "O certificado digital `tls-mldsa44` foi classificado com risco CRÍTICO"),
+        ("es-ES", "El certificado digital `tls-mldsa44` se clasificó con riesgo CRÍTICO"),
+        ("it-IT", "Il certificato digitale `tls-mldsa44` è stato classificato con rischio CRITICO"),
+        ("en-US", "Digital certificate"),
+    ],
+)
+def test_certificate_summary_is_localized(locale: str, expected: str) -> None:
+    text = (
+        "Digital certificate `tls-mldsa44` was classified as CRITICAL risk, "
+        "with quantum resistance WEAK."
+    )
+    result = i18n.translate_report(text, locale)
+    if locale == "en-US":
+        assert "Digital certificate" in result
+    else:
+        assert expected in result
+
+
+def test_pluralized_report_fragments_and_probe_legend_are_correct() -> None:
+    assert "1 indício estatístico" in i18n.translate_report("1 indício(s) estatístico(s)", "pt-BR")
+    assert "2 pods no nó" in i18n.translate_report("2 pod(s) no nó", "pt-BR")
+    assert "1 unidade" in i18n.translate_report("1 unidade(s)", "pt-BR")
+    assert "1 coletada" in i18n.translate_report("1 coletadas", "pt-BR")
+    assert "1 indisponível" in i18n.translate_report("1 indisponíveis", "pt-BR")
+    assert "_Legenda de probes" in i18n.translate_report(
+        "_Legenda de probes: R = readiness, L = liveness, S = startup; 🟢 configurada, 🟠 ausente._",
+        "pt-BR",
+    )
+
+
 def test_visualization_dataset_is_localized_before_rendering() -> None:
     dataset = ChartDataset(
         title="Distribuição de QoS",
@@ -355,7 +435,8 @@ def test_certificate_findings_are_localized_without_changing_classifications(
     result = i18n.translate_report(text, locale)
     assert expected in result
     assert "`secret-a`" in result
-    assert "HIGH" in result and "QUANTUM_VULNERABLE" in result
+    assert "QUANTUM_VULNERABLE" in result
+    assert "HIGH" not in result
     assert "42" in result
     assert "The certificate" not in result
 

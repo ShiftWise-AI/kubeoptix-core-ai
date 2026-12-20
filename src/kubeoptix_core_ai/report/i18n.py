@@ -1216,4 +1216,48 @@ def translate_report(content: str, locale: str) -> str:
     elif locale == "it-IT":
         content = re.sub(r"\b([^\s`]+)\(s\)", r"\1", content)
 
+    no_app_labels = {
+        "pt-BR": "workloads sem label de aplicação",
+        "en-US": "unlabeled workloads",
+        "es-ES": "cargas sin etiqueta de aplicación",
+        "it-IT": "workload senza etichetta applicazione",
+    }
+    content = content.replace("__no_app__", no_app_labels[locale]).replace("_no_app_", no_app_labels[locale])
+
+    for english, key in (
+        ("CRITICAL", "critical"),
+        ("HIGH", "high"),
+        ("MEDIUM", "medium"),
+        ("LOW", "low"),
+    ):
+        if locale != "en-US":
+            label = SEMANTIC_TOKENS[key][1][locale]
+            content = re.sub(rf"\b{english}\b", label, content)
+
+    if locale == "pt-BR":
+        content = re.sub(r"\b(\d+) pod\b", lambda m: f"{m.group(1)} {'pod' if m.group(1) == '1' else 'pods'}", content)
+        content = re.sub(r"\b(\d+) pod\(s\)\b", lambda m: f"{m.group(1)} {'pod' if m.group(1) == '1' else 'pods'}", content)
+        content = re.sub(r"\b(\d+) unidade\(s\)\b", lambda m: f"{m.group(1)} {'unidade' if m.group(1) == '1' else 'unidades'}", content)
+        content = re.sub(r"\b(\d+) indício\(s\) estatístico\(s\)\b", lambda m: f"{m.group(1)} {'indício estatístico' if m.group(1) == '1' else 'indícios estatísticos'}", content)
+        content = re.sub(r"\b1 coletadas\b", "1 coletada", content)
+        content = re.sub(r"\b1 indisponíveis\b", "1 indisponível", content)
+    elif locale == "es-ES":
+        content = re.sub(r"\b(\d+) pod\(s\)\b", lambda m: f"{m.group(1)} {'pod' if m.group(1) == '1' else 'pods'}", content)
+        content = re.sub(r"\b(\d+) unidad\(es\)\b", lambda m: f"{m.group(1)} {'unidad' if m.group(1) == '1' else 'unidades'}", content)
+        content = re.sub(r"\b1 recopiladas\b", "1 recopilada", content)
+        content = re.sub(r"\b1 no disponibles\b", "1 no disponible", content)
+    elif locale == "it-IT":
+        content = re.sub(r"\b(\d+) pod\(s\)\b", lambda m: f"{m.group(1)} {'pod' if m.group(1) == '1' else 'pod'}", content)
+        content = re.sub(r"\b(\d+) unità\b", lambda m: f"{m.group(1)} unità", content)
+        content = re.sub(r"\b1 raccolte\b", "1 raccolta", content)
+        content = re.sub(r"\b1 non disponibili\b", "1 non disponibile", content)
+
+    # Remove accidental count suffix duplication in every supported language.
+    suffixes = r"(ocorrências|occurrences|ocurrencias|occorrenze)"
+    content = re.sub(
+        rf"\((\d+) {suffixes}\)\s*\(\d+ {suffixes}\)",
+        lambda m: f"({m.group(1)} {m.group(2)})",
+        content,
+    )
+
     return content
