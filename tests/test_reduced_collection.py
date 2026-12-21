@@ -45,7 +45,7 @@ def _write_manifest(root: Path, run_id: str, *, latest: bool = False) -> Path:
         "timezone": "UTC",
         "freshness": {
             "observed_at": "2026-12-18T11:59:00Z",
-            "expires_at": "2026-12-21T11:59:00Z",
+            "expires_at": "2099-12-31T23:59:59Z",
         },
         "collection_status": "incomplete",
         "scope": {
