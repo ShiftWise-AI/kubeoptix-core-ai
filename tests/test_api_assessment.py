@@ -145,10 +145,7 @@ def test_assessment_service_run_single_namespace(
         names = archive.namelist()
         assert f"ml-{EXAMPLE_NAMESPACE}.md" in names
         assert f"ml-{EXAMPLE_NAMESPACE}_appendix.md" in names
-        assert any(
-            name.startswith(f"ml-{EXAMPLE_NAMESPACE}_assets/")
-            for name in names
-        )
+        assert all(not name.startswith(f"ml-{EXAMPLE_NAMESPACE}_assets/") for name in names)
 
 
 def test_assessment_service_run_reports_progress_until_markdown_exists(

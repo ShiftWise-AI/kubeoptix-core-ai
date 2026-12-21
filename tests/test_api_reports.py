@@ -191,7 +191,7 @@ def test_download_reports_prefers_namespace_packages(
         "/reports/ml-example-ns-prd.zip/download",
     ],
 )
-def test_download_one_report_includes_edited_appendix_and_assets(
+def test_download_one_report_includes_only_edited_report_and_appendix(
     reports_client: TestClient,
     endpoint: str,
 ) -> None:
@@ -215,11 +215,9 @@ def test_download_one_report_includes_edited_appendix_and_assets(
         assert package.namelist() == [
             "ml-example-ns-prd.md",
             "ml-example-ns-prd_appendix.md",
-            "ml-example-ns-prd_assets/chart.png",
         ]
         assert package.read("ml-example-ns-prd.md") == b"# edited report\n"
         assert package.read("ml-example-ns-prd_appendix.md") == b"# edited appendix\n"
-        assert package.read("ml-example-ns-prd_assets/chart.png") == b"png"
 
 
 def test_download_one_report_returns_404_when_report_is_missing(
@@ -250,10 +248,10 @@ def test_download_reports_includes_standalone_appendix(
     with zipfile.ZipFile(BytesIO(response.content)) as archive:
         assert archive.namelist() == ["ml-example-ns-prd.zip"]
         with zipfile.ZipFile(BytesIO(archive.read("ml-example-ns-prd.zip"))) as package:
-            assert package.namelist() == [
+            assert set(package.namelist()) == {
                 "ml-example-ns-prd.md",
                 "ml-example-ns-prd_appendix.md",
-            ]
+            }
             assert package.read("ml-example-ns-prd_appendix.md") == "# Apêndices\n".encode("utf-8")
 
 

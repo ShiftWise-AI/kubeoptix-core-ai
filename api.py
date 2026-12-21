@@ -873,39 +873,6 @@ def _associated_appendices(reports_dir: Path, report_path: Path) -> list[Path]:
     )
 
 
-def _associated_assets(reports_dir: Path, report_path: Path) -> list[Path]:
-    stem = _report_namespace_stem(report_path)
-    candidates = {
-        reports_dir / report_assets_prefix(stem),
-        reports_dir / f"{stem}_assets",
-    }
-    directories = sorted(path for path in candidates if path.exists())
-    assets: list[Path] = []
-    for directory in directories:
-        if not directory.is_dir():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "code": "INVALID_ASSET_PATH",
-                    "message": f"Caminho de assets inválido: {directory.name}",
-                },
-            )
-        if directory.is_symlink():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "code": "INACCESSIBLE_ASSET",
-                    "message": f"Diretório de assets inacessível: {directory.name}",
-                },
-            )
-        assets.extend(
-            path
-            for path in sorted(directory.rglob("*"))
-            if path.is_file()
-        )
-    return assets
-
-
 def _build_report_package(reports_dir: Path, report_path: Path) -> tuple[str, bytes]:
     if not report_path.is_file():
         raise HTTPException(
@@ -931,16 +898,6 @@ def _build_report_package(reports_dir: Path, report_path: Path) -> tuple[str, by
             zipped.write(report_path, arcname=report_path.name)
             for appendix in _associated_appendices(reports_dir, report_path):
                 zipped.write(appendix, arcname=appendix.name)
-            for asset in _associated_assets(reports_dir, report_path):
-                if asset.is_symlink():
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail={
-                            "code": "INACCESSIBLE_ASSET",
-                            "message": f"Asset inacessível: {asset.name}",
-                        },
-                    )
-                zipped.write(asset, arcname=asset.relative_to(reports_dir).as_posix())
         package.seek(0)
         content = package.read()
     finally:

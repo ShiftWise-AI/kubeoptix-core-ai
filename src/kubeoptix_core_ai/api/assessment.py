@@ -199,10 +199,6 @@ class AssessmentService:
             ) as archive:
                 archive.write(report_path, arcname=report_path.name)
                 archive.write(appendix_path, arcname=appendix_path.name)
-                if assets_dir.is_dir():
-                    for asset in sorted(assets_dir.rglob("*")):
-                        if asset.is_file() and not asset.is_symlink():
-                            archive.write(asset, arcname=asset.relative_to(self._reports_dir).as_posix())
             if progress is not None:
                 progress.namespace_report_written(str(package_path))
 
