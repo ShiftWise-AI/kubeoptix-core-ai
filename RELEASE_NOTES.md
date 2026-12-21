@@ -82,6 +82,9 @@
 
 ### Fixed
 
+- Downloaded report ZIP archives now exclude standalone PNG assets and
+  preserve Markdown report and appendix files without redundant image copies.
+  (#151)
 - Refined workload sizing and quota chart legends and geometry, corrected ML
   panel alignment and percentile-label collision handling, and localized the
   Section 14 heading and validation callout across all supported locales. (#142)

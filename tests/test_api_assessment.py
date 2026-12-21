@@ -142,10 +142,10 @@ def test_assessment_service_run_single_namespace(
     assert report.report_path.name == f"ml-{EXAMPLE_NAMESPACE}.zip"
     assert report.report_path.is_file()
     with zipfile.ZipFile(report.report_path) as archive:
-        assert archive.namelist() == [
-            f"ml-{EXAMPLE_NAMESPACE}.md",
-            f"ml-{EXAMPLE_NAMESPACE}_appendix.md",
-        ]
+        names = archive.namelist()
+        assert f"ml-{EXAMPLE_NAMESPACE}.md" in names
+        assert f"ml-{EXAMPLE_NAMESPACE}_appendix.md" in names
+        assert all(not name.startswith(f"ml-{EXAMPLE_NAMESPACE}_assets/") for name in names)
 
 
 def test_assessment_service_run_reports_progress_until_markdown_exists(

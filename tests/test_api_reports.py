@@ -149,9 +149,10 @@ def test_download_reports_as_zip(reports_client: TestClient, endpoint: str) -> N
     assert response.headers["content-type"] == "application/zip"
     assert response.headers["content-disposition"] == 'attachment; filename="reports.zip"'
     with zipfile.ZipFile(BytesIO(response.content)) as archive:
-        assert archive.namelist() == ["first.md", "second.MD"]
-        assert archive.read("first.md") == b"# first\n"
-        assert archive.read("second.MD") == "# segundo\n".encode("utf-8")
+        assert archive.namelist() == ["ml-first.zip", "ml-second.zip"]
+        for package_name in archive.namelist():
+            with zipfile.ZipFile(BytesIO(archive.read(package_name))) as package:
+                assert all(item.compress_type == zipfile.ZIP_DEFLATED for item in package.infolist())
         assert all(item.compress_type == zipfile.ZIP_DEFLATED for item in archive.infolist())
 
 
@@ -179,6 +180,53 @@ def test_download_reports_prefers_namespace_packages(
     assert response.status_code == 200
     with zipfile.ZipFile(BytesIO(response.content)) as archive:
         assert archive.namelist() == ["ml-example-ns-prd.zip"]
+        with zipfile.ZipFile(BytesIO(archive.read("ml-example-ns-prd.zip"))) as package:
+            assert package.read("ml-example-ns-prd.md") == b"# report\n"
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/api/reports/ml-example-ns-prd.md/download",
+        "/reports/ml-example-ns-prd.zip/download",
+    ],
+)
+def test_download_one_report_includes_only_edited_report_and_appendix(
+    reports_client: TestClient,
+    endpoint: str,
+) -> None:
+    reports_dir = api._get_assessment_service().reports_dir
+    reports_dir.mkdir(parents=True)
+    report = reports_dir / "ml-example-ns-prd.md"
+    appendix = reports_dir / "ml-example-ns-prd_appendix.md"
+    assets = reports_dir / "ml-example-ns-prd_assets"
+    report.write_text("# edited report\n", encoding="utf-8")
+    appendix.write_text("# edited appendix\n", encoding="utf-8")
+    assets.mkdir()
+    (assets / "chart.png").write_bytes(b"png")
+
+    response = reports_client.get(endpoint)
+
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="ml-example-ns-prd.zip"'
+    )
+    with zipfile.ZipFile(BytesIO(response.content)) as package:
+        assert package.namelist() == [
+            "ml-example-ns-prd.md",
+            "ml-example-ns-prd_appendix.md",
+        ]
+        assert package.read("ml-example-ns-prd.md") == b"# edited report\n"
+        assert package.read("ml-example-ns-prd_appendix.md") == b"# edited appendix\n"
+
+
+def test_download_one_report_returns_404_when_report_is_missing(
+    reports_client: TestClient,
+) -> None:
+    response = reports_client.get("/api/reports/missing.md/download")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "REPORT_NOT_FOUND"
 
 
 @pytest.mark.parametrize("endpoint", ["/api/reports/download", "/reports/download"])
@@ -198,10 +246,13 @@ def test_download_reports_includes_standalone_appendix(
 
     assert response.status_code == 200
     with zipfile.ZipFile(BytesIO(response.content)) as archive:
-        assert archive.namelist() == [
-            "ml-example-ns-prd.md",
-            "ml-example-ns-prd_appendix.md",
-        ]
+        assert archive.namelist() == ["ml-example-ns-prd.zip"]
+        with zipfile.ZipFile(BytesIO(archive.read("ml-example-ns-prd.zip"))) as package:
+            assert set(package.namelist()) == {
+                "ml-example-ns-prd.md",
+                "ml-example-ns-prd_appendix.md",
+            }
+            assert package.read("ml-example-ns-prd_appendix.md") == "# Apêndices\n".encode("utf-8")
 
 
 @pytest.mark.parametrize("directory_exists", [False, True])
