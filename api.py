@@ -842,6 +842,114 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
     )
 
 
+def _report_namespace_stem(report_path: Path) -> str:
+    return report_path.stem.removesuffix("_appendix")
+
+
+def _associated_appendices(reports_dir: Path, report_path: Path) -> list[Path]:
+    stem = _report_namespace_stem(report_path)
+    candidates = {
+        reports_dir / build_appendix_filename(stem),
+        reports_dir / f"{stem}_appendix.md",
+    }
+    candidates.update(
+        path
+        for path in reports_dir.glob(f"{stem}*_appendix*.md")
+        if path.is_file()
+    )
+    for appendix in candidates:
+        if appendix.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "INACCESSIBLE_APPENDIX",
+                    "message": f"Apêndice inacessível: {appendix.name}",
+                },
+            )
+    return sorted(
+        path
+        for path in candidates
+        if path.is_file() and not path.is_symlink()
+    )
+
+
+def _associated_assets(reports_dir: Path, report_path: Path) -> list[Path]:
+    stem = _report_namespace_stem(report_path)
+    candidates = {
+        reports_dir / report_assets_prefix(stem),
+        reports_dir / f"{stem}_assets",
+    }
+    directories = sorted(path for path in candidates if path.exists())
+    assets: list[Path] = []
+    for directory in directories:
+        if not directory.is_dir():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "INVALID_ASSET_PATH",
+                    "message": f"Caminho de assets inválido: {directory.name}",
+                },
+            )
+        if directory.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "INACCESSIBLE_ASSET",
+                    "message": f"Diretório de assets inacessível: {directory.name}",
+                },
+            )
+        assets.extend(
+            path
+            for path in sorted(directory.rglob("*"))
+            if path.is_file()
+        )
+    return assets
+
+
+def _build_report_package(reports_dir: Path, report_path: Path) -> tuple[str, bytes]:
+    if not report_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "REPORT_NOT_FOUND",
+                "message": "Relatório não encontrado.",
+                "report": report_path.name,
+            },
+        )
+    if report_path.is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INACCESSIBLE_REPORT",
+                "message": f"Relatório inacessível: {report_path.name}",
+            },
+        )
+
+    package = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        with zipfile.ZipFile(package, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
+            zipped.write(report_path, arcname=report_path.name)
+            for appendix in _associated_appendices(reports_dir, report_path):
+                zipped.write(appendix, arcname=appendix.name)
+            for asset in _associated_assets(reports_dir, report_path):
+                if asset.is_symlink():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail={
+                            "code": "INACCESSIBLE_ASSET",
+                            "message": f"Asset inacessível: {asset.name}",
+                        },
+                    )
+                zipped.write(asset, arcname=asset.relative_to(reports_dir).as_posix())
+        package.seek(0)
+        content = package.read()
+    finally:
+        package.close()
+
+    stem = _report_namespace_stem(report_path)
+    return build_package_filename(stem), content
+
+
 def _run_report_execution(
     execution_id: str,
     namespaces: list[str],
@@ -1069,11 +1177,6 @@ def download_reports() -> StreamingResponse:
                 detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
             )
 
-        packages = sorted(
-            path
-            for path in reports_dir.iterdir()
-            if path.suffix.lower() == ".zip" and not path.is_symlink() and path.is_file()
-        )
         reports = sorted(
             path
             for path in reports_dir.iterdir()
@@ -1082,7 +1185,7 @@ def download_reports() -> StreamingResponse:
             and not path.is_symlink()
             and path.is_file()
         )
-        if not packages and not reports:
+        if not reports:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"code": "NO_REPORTS", "message": "Nenhum relatório Markdown encontrado."},
@@ -1091,17 +1194,9 @@ def download_reports() -> StreamingResponse:
         archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
         try:
             with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
-                for package in packages:
-                    zipped.write(package, arcname=package.name)
                 for report in reports:
-                    if not any(
-                        package.stem == report.stem
-                        for package in packages
-                    ):
-                        zipped.write(report, arcname=report.name)
-                        appendix = reports_dir / build_appendix_filename(report.stem)
-                        if appendix.is_file() and not appendix.is_symlink():
-                            zipped.write(appendix, arcname=appendix.name)
+                    package_name, package_content = _build_report_package(reports_dir, report)
+                    zipped.writestr(package_name, package_content)
             archive.seek(0)
         except Exception:
             archive.close()
@@ -1113,6 +1208,51 @@ def download_reports() -> StreamingResponse:
             headers={"Content-Disposition": 'attachment; filename="reports.zip"'},
             background=BackgroundTask(archive.close),
         )
+
+
+def _download_report_package(filename: str) -> StreamingResponse:
+    with _get_execution_store().archive_guard() as active:
+        if active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "REPORTS_IN_PROGRESS",
+                    "message": "Há geração de relatório em andamento.",
+                },
+            )
+
+        validated = _validate_report_filename(filename)
+        reports_dir = _get_assessment_service().reports_dir
+        report_path = reports_dir / validated
+        if report_path.suffix.lower() == ".zip":
+            report_path = reports_dir / f"{report_path.stem}.md"
+        package_name, package_content = _build_report_package(reports_dir, report_path)
+
+        archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+        archive.write(package_content)
+        archive.seek(0)
+        return StreamingResponse(
+            archive,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{package_name}"'},
+            background=BackgroundTask(archive.close),
+        )
+
+
+@app.get(
+    "/api/reports/{filename}/download",
+    summary="Baixar um relatório completo em ZIP",
+)
+@app.get(
+    "/reports/{filename}/download",
+    include_in_schema=False,
+)
+@app.get(
+    "/api/reports/download/{filename}",
+    include_in_schema=False,
+)
+def download_report(filename: str) -> StreamingResponse:
+    return _download_report_package(filename)
 
 
 @app.get(
