@@ -61,6 +61,8 @@ _CERTIFICATE_MESSAGES: dict[str, tuple[str, str, str]] = {
     "Quantum vulnerable": ("Vulneráveis a ataques quânticos", "Vulnerables a ataques cuánticos", "Vulnerabili agli attacchi quantistici"),
     "Quantum readiness distribution": ("Distribuição da prontidão quântica", "Distribución de preparación cuántica", "Distribuzione della preparazione quantistica"),
     "Quantum safe": ("Resistente a ataques quânticos", "Resistente a ataques cuánticos", "Resistente agli attacchi quantistici"),
+    "Quantum-Safe": ("Resistente a ataques quânticos", "Resistente a ataques cuánticos", "Resistente agli attacchi quantistici"),
+    "Quantum-Vulnerable": ("Vulnerável a ataques quânticos", "Vulnerable a ataques cuánticos", "Vulnerabile agli attacchi quantistici"),
     "Hybrid": ("Híbrido", "Híbrido", "Ibrido"),
     "Legacy": ("Legado", "Heredado", "Obsoleto"),
     "Certificate expiration": ("Vencimento de certificados", "Vencimiento de certificados", "Scadenza dei certificati"),
@@ -1039,31 +1041,6 @@ def _replace_catalog_entry(content: str, source: str, target: str) -> str:
 def translate_report(content: str, locale: str) -> str:
     """Translate user-facing report fragments while preserving technical values."""
     locale = validate_locale(locale)
-    for pattern, replacement in _PATTERN_TRANSLATIONS[locale]:
-        content = _sub_report_text(pattern, replacement, content)
-    if locale != "pt-BR":
-        index = ("en-US", "es-ES", "it-IT").index(locale)
-        for pattern, replacements in REPORT_PATTERNS:
-            content = _sub_report_text(pattern, replacements[index], content)
-        pool_descriptions = (
-            r"`selector=all collected nodes, nodes=\1`",
-            r"`selector=todos los nodos recopilados, nodos=\1`",
-            r"`selector=tutti i nodi raccolti, nodi=\1`",
-        )
-        content = _sub_report_text(
-            r"`selector=todos os nós coletados, nós=(\d+)`",
-            pool_descriptions[index],
-            content,
-        )
-        content = _sub_report_text(
-            r"`(selector=[^`\n]+), nós=(\d+)`",
-            (
-                r"`\1, nodes=\2`",
-                r"`\1, nodos=\2`",
-                r"`\1, nodi=\2`",
-            )[index],
-            content,
-        )
     if locale != "en-US":
         certificate_index = ("pt-BR", "es-ES", "it-IT").index(locale)
         certificate_patterns = (
@@ -1086,6 +1063,56 @@ def translate_report(content: str, locale: str) -> str:
         )
         for pattern, replacements in certificate_patterns:
             content = _sub_report_text(pattern, replacements[certificate_index], content)
+
+    for pattern, replacement in _PATTERN_TRANSLATIONS[locale]:
+        content = _sub_report_text(pattern, replacement, content)
+    if locale == "pt-BR":
+        content = _sub_report_text(
+            r"K-Means \(k=(\d+)\) agrupou os 1 workloads do namespace em perfis numéricos: ([^\n]+)",
+            r"K-Means (k=\1) agrupou 1 workload do namespace em perfis numéricos: \2",
+            content,
+        )
+    if locale != "pt-BR":
+        index = ("en-US", "es-ES", "it-IT").index(locale)
+        for pattern, replacements in REPORT_PATTERNS:
+            content = _sub_report_text(pattern, replacements[index], content)
+        single_workload_patterns = (
+            (
+                r"K-Means \(k=(\d+)\) grouped the 1 namespace workloads into numerical profiles: ([^\n]+)",
+                r"K-Means (k=\1) grouped 1 namespace workload into numerical profiles: \2",
+            ),
+            (
+                r"K-Means \(k=(\d+)\) agrupó los 1 workloads del namespace en perfiles numéricos: ([^\n]+)",
+                r"K-Means (k=\1) agrupó 1 workload del namespace en perfiles numéricos: \2",
+            ),
+            (
+                r"K-Means \(k=(\d+)\) ha raggruppato i 1 workload del namespace in profili numerici: ([^\n]+)",
+                r"K-Means (k=\1) ha raggruppato 1 workload del namespace in profili numerici: \2",
+            ),
+        )
+        single_workload_pattern, single_workload_replacement = single_workload_patterns[index]
+        content = _sub_report_text(
+            single_workload_pattern, single_workload_replacement, content,
+        )
+        pool_descriptions = (
+            r"`selector=all collected nodes, nodes=\1`",
+            r"`selector=todos los nodos recopilados, nodos=\1`",
+            r"`selector=tutti i nodi raccolti, nodi=\1`",
+        )
+        content = _sub_report_text(
+            r"`selector=todos os nós coletados, nós=(\d+)`",
+            pool_descriptions[index],
+            content,
+        )
+        content = _sub_report_text(
+            r"`(selector=[^`\n]+), nós=(\d+)`",
+            (
+                r"`\1, nodes=\2`",
+                r"`\1, nodos=\2`",
+                r"`\1, nodi=\2`",
+            )[index],
+            content,
+        )
     translations = dict(_TRANSLATIONS[locale])
     if locale != "pt-BR":
         translations.update({source: targets[index] for source, targets in REPORT_MESSAGES.items()})

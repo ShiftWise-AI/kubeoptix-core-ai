@@ -341,6 +341,16 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Ingress Policy: Restringida",
         "Ingress Policy: Limitata",
     ),
+    "Ingress: Permissivo": (
+        "Ingress: Permissive",
+        "Ingress: Permisivo",
+        "Ingress: Permissivo",
+    ),
+    "Ingress: Sem Policy": (
+        "Ingress: No Policy",
+        "Ingress: Sin política",
+        "Ingress: Nessuna policy",
+    ),
     "Ingress Policy: Aberto/Sem Policy": (
         "Ingress Policy: Open/No Policy",
         "Ingress Policy: Abierta/Sin política",
@@ -1038,6 +1048,11 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Observabilidad y eventos",
         "Osservabilità ed eventi",
     ),
+    "1. **Observabilidade (logs)**: {findings} {finding_label} em logs coletados — nível DEBUG dominante ou arquivos vazios.": (
+        "1. **Observability (logs)**: {findings} {finding_label} in collected logs — DEBUG is dominant or files are empty.",
+        "1. **Observabilidad (logs)**: {findings} {finding_label} en los logs recopilados — predomina el nivel DEBUG o hay archivos vacíos.",
+        "1. **Osservabilità (log)**: {findings} {finding_label} nei log raccolti — prevale il livello DEBUG o ci sono file vuoti.",
+    ),
     "Operadores e ciclo de vida": (
         "Operators and lifecycle",
         "Operadores y ciclo de vida",
@@ -1516,6 +1531,11 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Requests relative to allocatable pool capacity (0% to 100%)",
         "Requests respecto a la capacidad asignable del pool (0% a 100%)",
         "Request rispetto alla capacità allocabile del pool (da 0% a 100%)",
+    ),
+    "Soma parcial de requests dos workloads contínuos ativos com réplicas conhecidas; Jobs e CronJobs sem réplicas fixas foram excluídos.": (
+        "Partial sum of requests for active continuous workloads with known replica counts; Jobs and CronJobs without fixed replicas were excluded.",
+        "Suma parcial de requests de workloads continuos activos con réplicas conocidas; se excluyeron los Jobs y CronJobs sin réplicas fijas.",
+        "Somma parziale delle request dei workload continui attivi con repliche note; sono stati esclusi Job e CronJob senza repliche fisse.",
     ),
     "Capacidade total do pool": ("Total pool capacity", "Capacidad total del pool", "Capacità totale del pool"),
     "Os requests agregados do namespace cabem no pool de scheduling relevante?": ("Do aggregate namespace requests fit within the relevant scheduling pool?", "¿Caben los requests agregados del namespace en el pool de planificación relevante?", "Le request aggregate del namespace rientrano nel pool di scheduling pertinente?"),

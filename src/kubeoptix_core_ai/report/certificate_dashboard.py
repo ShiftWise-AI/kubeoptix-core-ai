@@ -122,8 +122,8 @@ def render_certificate_dashboard(
     drawing.append(drawsvg.Text(t("Quantum readiness"), x=64, y=264, font_size=21, fill="#0F172A", font_weight="bold"))
     drawing.append(drawsvg.Text(t("Algorithm classification"), x=64, y=288, font_size=14, fill="#64748B"))
     categories = (
-        ("QUANTUM_SAFE", "Quantum-Safe", "#10B981"),
-        ("QUANTUM_VULNERABLE", "Quantum-Vulnerable", "#F97316"),
+        ("QUANTUM_SAFE", t("Quantum-Safe"), "#10B981"),
+        ("QUANTUM_VULNERABLE", t("Quantum-Vulnerable"), "#F97316"),
         ("QUANTUM_HYBRID", t("Hybrid"), "#2563EB"),
         ("QUANTUM_LEGACY", t("Legacy"), "#A16207"),
         ("QUANTUM_UNKNOWN", t("Unknown"), "#94A3B8"),

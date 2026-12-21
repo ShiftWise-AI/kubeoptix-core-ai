@@ -1967,8 +1967,13 @@ def _ml_scope_labels(locale: str) -> dict[str, str]:
             "workloads_local": "workloads locais",
             "fleet": "Percentis de frota",
             "fleet_scope": "escopo da comparação",
+            "in_namespace": "em",
             "workloads": "workloads",
             "namespaces": "namespaces",
+            "workload_singular": "workload",
+            "workload_plural": "workloads",
+            "namespace_singular": "namespace",
+            "namespace_plural": "namespaces",
             "role": "papel",
             "excluding": "excluindo o próprio namespace",
             "anomaly": "Detecção de anomalia",
@@ -1997,8 +2002,13 @@ def _ml_scope_labels(locale: str) -> dict[str, str]:
             "workloads_local": "local workloads",
             "fleet": "Fleet percentiles",
             "fleet_scope": "comparison scope",
+            "in_namespace": "in",
             "workloads": "workloads",
             "namespaces": "namespaces",
+            "workload_singular": "workload",
+            "workload_plural": "workloads",
+            "namespace_singular": "namespace",
+            "namespace_plural": "namespaces",
             "role": "role",
             "excluding": "excluding the namespace itself",
             "anomaly": "Anomaly detection",
@@ -2027,8 +2037,13 @@ def _ml_scope_labels(locale: str) -> dict[str, str]:
             "workloads_local": "workloads locales",
             "fleet": "Percentiles de flota",
             "fleet_scope": "alcance de la comparación",
+            "in_namespace": "en",
             "workloads": "workloads",
             "namespaces": "namespaces",
+            "workload_singular": "workload",
+            "workload_plural": "workloads",
+            "namespace_singular": "namespace",
+            "namespace_plural": "namespaces",
             "role": "rol",
             "excluding": "excluyendo el propio namespace",
             "anomaly": "Detección de anomalías",
@@ -2057,8 +2072,13 @@ def _ml_scope_labels(locale: str) -> dict[str, str]:
             "workloads_local": "workload locali",
             "fleet": "Percentili della fleet",
             "fleet_scope": "ambito del confronto",
+            "in_namespace": "in",
             "workloads": "workload",
             "namespaces": "namespace",
+            "workload_singular": "workload",
+            "workload_plural": "workload",
+            "namespace_singular": "namespace",
+            "namespace_plural": "namespace",
             "role": "ruolo",
             "excluding": "escludendo il namespace stesso",
             "anomaly": "Rilevamento anomalie",
@@ -2117,6 +2137,9 @@ def _ml_insights_section(
 
     labels = _ml_scope_labels(locale)
     chart_text = CHARTS_AND_CAPTIONS[locale]
+    from kubeoptix_core_ai.visualization.png.report_charts import _fleet_markers
+
+    has_fleet_panel = bool(_fleet_markers(ml_findings, warn_invalid=False))
     has_fleet = any(
         finding.category == "MLFLEET"
         or (
@@ -2128,16 +2151,18 @@ def _ml_insights_section(
         )
         for finding in ml_findings
     )
+    figure_key = "fig_ml_insights" if has_fleet_panel else "fig_ml_insights_local_only"
+    figure = chart_text["figures"][figure_key]
     blocks = [
         f"### {chart_text['section14']['sub_ml_title']}",
         "",
         chart_text["section14"]["sub_ml_intro"],
         "",
         emit_markdown_figure(
-            chart_text["figures"]["fig_ml_insights"]["alt"],
+            figure["alt"],
             "fig-ml-insights",
             chart_text["common"]["caption_prefix"],
-            chart_text["figures"]["fig_ml_insights"]["caption"],
+            figure["caption"],
         ) if workloads else "",
         "",
         f"*{labels['fleet_question'] if has_fleet else labels['local_question']}*",
@@ -2216,12 +2241,14 @@ def _ml_insights_section(
                 + (f"; {threshold_text}" if threshold_text else "")
             )
         links = _ml_finding_links(fleet_findings, "MLFLEET")
+        workload_unit = labels["workload_singular" if fleet_n == 1 else "workload_plural"]
+        namespace_unit = labels["namespace_singular" if fleet_ns == 1 else "namespace_plural"]
         scope_text = (
             f"{len(workloads)} {labels['workloads_local']} "
             f"({labels['fleet_scope']}: "
-            f"{fleet_n} {labels['workloads']}"
+            f"{fleet_n} {workload_unit}"
             + (
-                f" em {fleet_ns} {labels['namespaces']}"
+                f" {labels['in_namespace']} {fleet_ns} {namespace_unit}"
                 if fleet_ns
                 else ""
             )
@@ -2939,9 +2966,21 @@ def _executive_narrative(
 
     log_findings = [f for f in report.findings if f.category == "LOG"]
     if log_findings:
+        finding_words = {
+            "pt-BR": ("achado", "achados"),
+            "en-US": ("finding", "findings"),
+            "es-ES": ("hallazgo", "hallazgos"),
+            "it-IT": ("rilievo", "rilievi"),
+        }[locale]
         themes.append(
-            f"1. **Observabilidade (logs)**: {len(log_findings)} achados em logs "
-            "coletados — nível DEBUG dominante ou arquivos vazios."
+            translate_report(
+                "1. **Observabilidade (logs)**: {findings} {finding_label} em logs "
+                "coletados — nível DEBUG dominante ou arquivos vazios.",
+                locale,
+            ).format(
+                findings=len(log_findings),
+                finding_label=finding_words[0 if len(log_findings) == 1 else 1],
+            )
         )
 
     oper_findings = [
@@ -4181,6 +4220,9 @@ class MarkdownReportGenerator:
             report.collection_metadata,
             has_runtime_metrics=ctx.has_runtime_metrics,
         )
+        sub_findings_title = CHARTS_AND_CAPTIONS[self._locale]["section14"]["sub_findings_title"]
+        if not ctx.workloads:
+            sub_findings_title = sub_findings_title.removeprefix("14.2 ")
 
         sections: list[str] = [
             _build_report_frontmatter(ns, self._locale),
@@ -4286,7 +4328,7 @@ class MarkdownReportGenerator:
             "### Workloads",
             "",
             compute_table,
-            _probe_legend(self._locale),
+            _probe_legend(self._locale) if ctx.workloads else "",
             "### Dependências declaradas",
             "",
             dependency_table,
@@ -4484,7 +4526,7 @@ class MarkdownReportGenerator:
             "",
             _ml_insights_section(report.findings, ctx.workloads, self._locale),
             "",
-            f"### {CHARTS_AND_CAPTIONS[self._locale]['section14']['sub_findings_title']}",
+            f"### {sub_findings_title}",
             "",
             "> " + translate_report(
                 "Validação sugerida: confirme os achados com evidências atuais de runtime, métricas históricas e responsáveis pelos workloads.",

@@ -35,6 +35,10 @@ def test_chart_catalog_has_all_keys_in_every_locale() -> None:
         "common": {
             "caption_prefix", "not_applicable_no_workloads", "not_applicable_no_quota",
         },
+        "severity_legend": {"critical", "high", "medium", "low", "info"},
+        "event_chain_svg": {
+            "subtitle", "critical_badge", "warning_badge", "info_badge",
+        },
         "section5_svg": {
             "sizing_title", "sizing_subtitle", "cpu_panel_title", "mem_panel_title",
             "legend_request", "legend_limit", "no_req_lim_badge", "quota_title",
@@ -44,7 +48,7 @@ def test_chart_catalog_has_all_keys_in_every_locale() -> None:
         "section14": {
             "s14_title", "sub_ml_title", "sub_ml_intro", "sub_findings_title", "ml_svg_title",
             "ml_svg_subtitle", "kmeans_title", "kmeans_leg_group",
-            "kmeans_leg_singleton", "kmeans_features_note", "fleet_title",
+            "kmeans_leg_singleton", "kmeans_leg_outside", "kmeans_features_note", "fleet_title",
             "fleet_leg_band", "fleet_leg_median", "fleet_leg_outlier",
             "fleet_leg_deviation",
         },
@@ -53,15 +57,21 @@ def test_chart_catalog_has_all_keys_in_every_locale() -> None:
             "fig_qos", "fig_workload_sizing", "fig_quota_saturation",
             "fig_network_exposure", "fig_certificate_dashboard", "fig_event_chain",
             "fig_arch", "fig_proposed_ns", "fig_ml_insights",
+            "fig_ml_insights_local_only",
         },
     }
     for messages in catalog.values():
         assert set(messages) == set(expected_keys)
         assert set(messages["common"]) == expected_keys["common"]
+        assert set(messages["severity_legend"]) == expected_keys["severity_legend"]
+        assert set(messages["event_chain_svg"]) == expected_keys["event_chain_svg"]
         assert set(messages["section5_svg"]) == expected_keys["section5_svg"]
         assert set(messages["section14"]) == expected_keys["section14"]
         assert set(messages["figures"]) == expected_keys["figures"]
-        for section in (messages["common"], messages["section5_svg"], messages["section14"]):
+        for section in (
+            messages["common"], messages["severity_legend"], messages["event_chain_svg"],
+            messages["section5_svg"], messages["section14"],
+        ):
             assert all(section.values())
         for figure in messages["figures"].values():
             assert set(figure) == {"alt", "caption"}
@@ -192,7 +202,7 @@ def test_ml_insights_section_is_dynamic_pure_markdown_and_localized(
     rendered = _ml_insights_section(findings, workloads, locale)
 
     chart_text = i18n.CHARTS_AND_CAPTIONS[locale]
-    figure = chart_text["figures"]["fig_ml_insights"]
+    figure = chart_text["figures"]["fig_ml_insights_local_only"]
     assert rendered.startswith(f"### {chart_text['section14']['sub_ml_title']}\n")
     assert chart_text["section14"]["sub_ml_intro"] in rendered
     assert f"![{figure['alt']}][fig-ml-insights]" in rendered
@@ -384,6 +394,69 @@ def test_certificate_summary_is_localized(locale: str, expected: str) -> None:
         assert "Digital certificate" in result
     else:
         assert expected in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "K-Means (k=3) agrupou 1 workload do namespace"),
+        ("en-US", "K-Means (k=3) grouped 1 namespace workload"),
+        ("es-ES", "K-Means (k=3) agrupó 1 workload del namespace"),
+        ("it-IT", "K-Means (k=3) ha raggruppato 1 workload del namespace"),
+    ],
+)
+def test_single_workload_kmeans_summary_uses_singular_form(locale: str, expected: str) -> None:
+    text = "K-Means (k=3) agrupou os 1 workloads do namespace em perfis numéricos: cluster 0: 1."
+    translated = i18n.translate_report(text, locale)
+    assert translated.startswith(expected)
+    assert "1 workloads" not in translated
+
+
+@pytest.mark.parametrize("locale", i18n.SUPPORTED_LOCALES)
+def test_informational_certificate_summary_does_not_mix_languages(locale: str) -> None:
+    text = (
+        "Digital certificate `secret-a` was classified as LOW risk, "
+        "with quantum resistance QUANTUM_SAFE."
+    )
+    translated = i18n.translate_report(text, locale)
+
+    if locale != "en-US":
+        assert "risk, with" not in translated
+        assert "BAIXO risk" not in translated
+        assert "BAJO risk" not in translated
+        assert "BASSO risk" not in translated
+
+
+@pytest.mark.parametrize(
+    ("locale", "scope"),
+    [
+        ("pt-BR", "53 workloads em 15 namespaces"),
+        ("en-US", "53 workloads in 15 namespaces"),
+        ("es-ES", "53 workloads en 15 namespaces"),
+        ("it-IT", "53 workload in 15 namespace"),
+    ],
+)
+def test_fleet_scope_uses_localized_count_connector(locale: str, scope: str) -> None:
+    finding = Finding(
+        id="ML-MLFLEET-001",
+        category="MLFLEET",
+        severity=Severity.INFO,
+        confidence=Confidence.MEDIUM,
+        namespace="ns",
+        workload="api",
+        evidence=(
+            EvidenceItem(description="Baseline", value="53 workloads / 15 namespaces, papel=service"),
+            EvidenceItem(
+                description="Feature: cpu_request_m",
+                value="valor=900m, P10=100m, P50=300m, P90=700m",
+            ),
+        ),
+        analysis="Fleet comparison",
+    )
+
+    rendered = _ml_insights_section((finding,), (SimpleNamespace(metrics=()),), locale)
+
+    assert scope in rendered
 
 
 def test_pluralized_report_fragments_and_probe_legend_are_correct() -> None:

@@ -456,8 +456,8 @@ def test_certificate_dashboard_layout_preserves_all_classifications(tmp_path: Pa
         for rect in rectangles if rect.get("fill") == "#F8FAFC"
     ] == [("40", "95", "418", "110"), ("491", "95", "418", "110"), ("942", "95", "418", "110")]
     texts = ["".join(node.itertext()) for node in svg.findall(".//{http://www.w3.org/2000/svg}text")]
-    assert "Quantum-Safe: 2 (25%)" in texts
-    assert "Quantum-Vulnerable: 2 (25%)" in texts
+    assert "Resistente a ataques quânticos: 2 (25%)" in texts
+    assert "Vulnerável a ataques quânticos: 2 (25%)" in texts
     assert "Híbrido: 1 (12.5%)" in texts
     assert "Legado: 1 (12.5%)" in texts
     assert "Desconhecido: 2 (25%)" in texts
@@ -471,8 +471,18 @@ def test_certificate_dashboard_layout_preserves_all_classifications(tmp_path: Pa
     assert expired_value.get("fill") == "#DC2626"
 
 
-@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
-def test_certificate_dashboard_empty_data_and_locales(tmp_path: Path, locale: str) -> None:
+@pytest.mark.parametrize(
+    ("locale", "safe_label", "vulnerable_label"),
+    [
+        ("pt-BR", "Resistente a ataques quânticos", "Vulnerável a ataques quânticos"),
+        ("en-US", "Quantum-Safe", "Quantum-Vulnerable"),
+        ("es-ES", "Resistente a ataques cuánticos", "Vulnerable a ataques cuánticos"),
+        ("it-IT", "Resistente agli attacchi quantistici", "Vulnerabile agli attacchi quantistici"),
+    ],
+)
+def test_certificate_dashboard_empty_data_and_locales(
+    tmp_path: Path, locale: str, safe_label: str, vulnerable_label: str,
+) -> None:
     dashboard = build_certificate_dashboard((), datetime(2026, 1, 1, tzinfo=timezone.utc))
     path = tmp_path / f"{locale}.png"
     render_certificate_dashboard(dashboard, path, locale)
@@ -480,8 +490,8 @@ def test_certificate_dashboard_empty_data_and_locales(tmp_path: Path, locale: st
     texts = svg.findall(".//{http://www.w3.org/2000/svg}text")
     expired_value = next(node for node in texts if node.get("x") == "962" and "".join(node.itertext()) == "0")
     assert expired_value.get("fill") == "#10B981"
-    assert any("Quantum-Safe: 0 (0%)" in "".join(node.itertext()) for node in texts)
-    assert any("Quantum-Vulnerable: 0 (0%)" in "".join(node.itertext()) for node in texts)
+    assert any(f"{safe_label}: 0 (0%)" in "".join(node.itertext()) for node in texts)
+    assert any(f"{vulnerable_label}: 0 (0%)" in "".join(node.itertext()) for node in texts)
     if locale == "en-US":
         assert any("Executive dashboard · Certificate classification" in "".join(node.itertext()) for node in texts)
 

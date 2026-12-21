@@ -61,6 +61,35 @@ def _mem_provenance(workload: Workload, attr: str) -> tuple:
     return _cpu_provenance(workload, attr)
 
 
+def _known_continuous_requests(
+    workloads: tuple[Workload, ...],
+    attr: str,
+) -> tuple[float | None, bool]:
+    total = 0.0
+    known_workloads = 0
+    partial = False
+    for workload in workloads:
+        if workload.kind in {"Job", "CronJob"}:
+            partial = True
+            continue
+        if workload.replicas_desired is None or not workload.containers:
+            partial = True
+            continue
+        quantities = tuple(
+            quantity
+            for container in workload.containers
+            if (quantity := getattr(container, attr)) is not None
+        )
+        if len(quantities) != len(workload.containers):
+            partial = True
+        if not quantities:
+            continue
+        per_pod = sum(quantity.normalized_value for quantity in quantities)
+        total += per_pod * workload.replicas_desired
+        known_workloads += 1
+    return (total if known_workloads else None), partial
+
+
 def build_cpu_request_chart(bundle: AssessmentBundle) -> ChartDataset | None:
     workloads = bundle.context.workloads
     points: list[ChartPoint] = []
@@ -309,6 +338,13 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
 
     cpu_req = wl_diag.cpu_requests.total_normalized
     mem_req = wl_diag.memory_requests.total_normalized
+    partial_requests = False
+    if cpu_req is None:
+        cpu_req, cpu_partial = _known_continuous_requests(workloads, "cpu_request")
+        partial_requests |= cpu_partial and cpu_req is not None
+    if mem_req is None:
+        mem_req, memory_partial = _known_continuous_requests(workloads, "memory_request")
+        partial_requests |= memory_partial and mem_req is not None
 
     labels: list[str] = []
     request_vals: list[float | None] = []
@@ -351,6 +387,20 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
     )
 
     y_label = "CPU (m) / Memória (MiB)"
+    notes = []
+    if partial_requests:
+        notes.append(
+            "Soma parcial de requests dos workloads contínuos ativos com réplicas conhecidas; "
+            "Jobs e CronJobs sem réplicas fixas foram excluídos."
+        )
+    if unmatched_pool:
+        notes.append("Pool compatível não identificado; capacidade dos nós coletados.")
+    elif (
+        (pool_cpu is not None and len(cpu_nodes) != len(pool_nodes))
+        or (pool_mem is not None and len(mem_nodes) != len(pool_nodes))
+    ):
+        notes.append("Capacidade parcial: allocatable ausente em alguns nós.")
+
     return ChartDataset(
         title="Requests do namespace × capacidade allocatable do pool",
         question="Os requests agregados do namespace cabem no pool de scheduling relevante?",
@@ -361,12 +411,5 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
             ChartSeries(name="Request namespace", points=request_points, series_type="bar"),
             ChartSeries(name="Allocatable pool", points=capacity_points, series_type="bar"),
         ),
-        note=(
-            "Pool compatível não identificado; capacidade dos nós coletados."
-            if unmatched_pool
-            else "Capacidade parcial: allocatable ausente em alguns nós."
-            if (pool_cpu is not None and len(cpu_nodes) != len(pool_nodes))
-            or (pool_mem is not None and len(mem_nodes) != len(pool_nodes))
-            else None
-        ),
+        note=" ".join(notes) or None,
     )

@@ -29,6 +29,10 @@ from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
 from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, SUPPORTED_LOCALES
+from kubeoptix_core_ai.report.certificate_dashboard import (
+    CertificateDashboard,
+    render_certificate_dashboard,
+)
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME
 from kubeoptix_core_ai.visualization.models import (
     ChartDataset,
@@ -110,13 +114,15 @@ def test_workload_sizing_raster_contains_workload_rows(tmp_path: Path, row_count
     assert first.read_bytes() != second.read_bytes()
 
 
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges(
-    tmp_path: Path,
+    tmp_path: Path, locale: str,
 ) -> None:
     workload_name = "application-workload-name-too-long"
+    labels = CHARTS_AND_CAPTIONS[locale]["section5_svg"]
     path = tmp_path / "workload_sizing.png"
     report_charts.render_workload_sizing_png(
-        _bundle(workloads=(_workload(workload_name),)), path, locale="pt-BR",
+        _bundle(workloads=(_workload(workload_name),)), path, locale=locale,
     )
     root = ET.parse(path.with_suffix(".svg")).getroot()
     texts = root.findall(".//{http://www.w3.org/2000/svg}text")
@@ -126,16 +132,27 @@ def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges
 
     assert root.get("width") == "1400"
     assert float(root.get("height", "0")) == 278
-    assert texts_by_value["Dimensionamento de CPU e Memória por Workload"][0].get("x") == "40"
-    assert texts_by_value["CPU (millicores)"][0].get("x") == "236"
-    assert texts_by_value["Memória (MiB)"][0].get("x") == "748"
-    assert {element.get("x") for element in texts_by_value["Request (garantido)"]} == {"254", "766"}
-    assert {element.get("x") for element in texts_by_value["Limit (teto)"]} == {"364", "876"}
+    assert texts_by_value[labels["sizing_title"]][0].get("x") == "40"
+    assert texts_by_value[labels["cpu_panel_title"]][0].get("x") == "236"
+    assert texts_by_value[labels["mem_panel_title"]][0].get("x") == "748"
+    request_x = {236, 748}
+    limit_x = {
+        bar_x + max(175, int(len(labels["legend_request"]) * 7.6) + 32)
+        for bar_x in (236, 748)
+    }
+    assert {element.get("x") for element in texts_by_value[labels["legend_request"]]} == {
+        str(x + 18) for x in request_x
+    }
+    assert {element.get("x") for element in texts_by_value[labels["legend_limit"]]} == {
+        str(x + 18) for x in limit_x
+    }
     swatches = [
         element for element in root.findall(".//{http://www.w3.org/2000/svg}rect")
         if element.get("width") == "12" and element.get("height") == "12"
     ]
-    assert {element.get("x") for element in swatches} == {"236", "346", "748", "858"}
+    assert {element.get("x") for element in swatches} == {
+        *(str(x) for x in request_x), *(str(x) for x in limit_x),
+    }
     workload_label = texts_by_value["application-workload-n…"][0]
     assert workload_label.attrib["x"] == "222"
     assert workload_label.attrib["text-anchor"] == "end"
@@ -145,13 +162,16 @@ def test_workload_sizing_uses_section5_geometry_and_localized_best_effort_badges
         element for element in root.findall(".//{http://www.w3.org/2000/svg}rect")
         if element.get("fill") == "#FEF3C7"
     ]
+    badge_w = max(184, int(len(labels["no_req_lim_badge"]) * 7.2) + 22)
     assert {(element.get("x"), element.get("width"), element.get("height")) for element in badges} == {
-        ("236", "138", "22"), ("748", "138", "22"),
+        ("236", str(badge_w), "22"), ("748", str(badge_w), "22"),
     }
     badge_labels = [
-        element for element in texts if "".join(element.itertext()) == "Sem req/lim (BestEffort)"
+        element for element in texts if "".join(element.itertext()) == labels["no_req_lim_badge"]
     ]
-    assert {element.get("x") for element in badge_labels} == {"305", "817"}
+    assert {element.get("x") for element in badge_labels} == {
+        str(x + badge_w / 2) for x in (236, 748)
+    }
     assert {element.get("y") for element in badge_labels} == {"196.85"}
     guide_lines = [
         element for element in root.findall(".//{http://www.w3.org/2000/svg}path")
@@ -822,11 +842,17 @@ def test_findings_pareto_keeps_top_nine_and_merges_tail(tmp_path: Path, locale: 
     assert sum(rows[-1][1].values()) == 3
     path = tmp_path / "pareto.png"
     report_charts.render_findings_pareto_png(_bundle(findings=findings), path, locale=locale)
+    legend_labels = CHARTS_AND_CAPTIONS[locale]["severity_legend"]
+    rendered_labels = {element.text for element in _elements(path, "text")}
+    assert set(legend_labels.values()) <= rendered_labels
     with Image.open(path) as image:
         assert image.width == 1400 and image.height <= report_charts.PARETO_MAX_HEIGHT
 
 
-def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) -> None:
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_event_chain_groups_by_reason_and_cause_with_full_names(
+    tmp_path: Path, locale: str,
+) -> None:
     long_name = "postgresql-statefulset-with-a-very-long-descriptive-name-primary"
     events = [
         EventSpec(
@@ -840,10 +866,74 @@ def test_event_chain_groups_by_reason_and_cause_with_full_names(tmp_path: Path) 
     rows = report_charts.event_chain_rows(bundle)
     assert rows == [("FailedMount", "Falha de anexação ou montagem de volume", 4, [f"StatefulSet/{long_name}"])]
     path = tmp_path / "events.png"
-    report_charts.render_event_chain_png(bundle, path)
+    report_charts.render_event_chain_png(bundle, path, locale=locale)
     lines = [text.text or "" for text in _elements(path, "text") if text.get("font-family") == "DejaVu Sans Mono"]
     assert "".join(lines).count(long_name) == 1 and "…" not in "".join(lines)
     assert max(len(line) for line in lines) * 13 * 0.61 < (1400 - 64 - 88) / 3 - 28
+    labels = CHARTS_AND_CAPTIONS[locale]["event_chain_svg"]
+    text_elements = _elements(path, "text")
+    texts = {element.text for element in text_elements}
+    assert labels["subtitle"] in texts
+    assert labels["critical_badge"] in texts
+    assert labels["warning_badge"] in texts
+    kind_text = next(element for element in text_elements if element.text == "STATEFULSET")
+    kind_badge = next(
+        rect for rect in _elements(path, "rect")
+        if rect.get("fill") == "#475569" and rect.get("x") == "1075"
+    )
+    expected_kind_width = max(92, int(len("STATEFULSET") * 8.2) + 20)
+    assert kind_badge.get("width") == str(expected_kind_width)
+    assert float(kind_text.get("x", "0")) + expected_kind_width / 2 <= 955 + 390
+
+
+@pytest.mark.parametrize(
+    ("locale", "permissive", "no_policy"),
+    [
+        ("pt-BR", "Ingress: Permissivo", "Ingress: Sem Policy"),
+        ("en-US", "Ingress: Permissive", "Ingress: No Policy"),
+        ("es-ES", "Ingress: Permisivo", "Ingress: Sin política"),
+        ("it-IT", "Ingress: Permissivo", "Ingress: Nessuna policy"),
+    ],
+)
+def test_network_exposure_distinguishes_permissive_and_missing_ingress_policy(
+    tmp_path: Path, locale: str, permissive: str, no_policy: str,
+) -> None:
+    selected = _workload("selected").model_copy(update={
+        "pod_template_labels": {"app": "selected"},
+    })
+    uncovered = _workload("uncovered").model_copy(update={
+        "pod_template_labels": {"app": "uncovered"},
+    })
+    policy = NetworkPolicySpec(
+        name="allow-all", namespace="ns",
+        pod_selector=LabelSelectorSpec(match_labels={"app": "selected"}),
+        policy_types=("Ingress",),
+        ingress=(NetworkPolicyRuleSpec(),),
+        source=DataSourceRef(
+            file_path="/tmp/allow-all.yaml",
+            resource_kind="NetworkPolicy",
+            resource_name="allow-all",
+        ),
+    )
+    bundle = SimpleNamespace(context=SimpleNamespace(
+        namespace="ns", routes=(), services=(), workloads=(selected, uncovered),
+        network_policies=(policy,),
+    ))
+    path = tmp_path / f"network-{locale}.png"
+    report_charts.render_network_exposure_png(bundle, path, locale=locale)
+
+    texts = {element.text for element in _elements(path, "text")}
+    assert permissive in texts and no_policy in texts
+    rectangles = _elements(path, "rect")
+    for label, expected_fill in ((permissive, "#FEF3C7"), (no_policy, "#FFEDD5")):
+        text = next(item for item in _elements(path, "text") if item.text == label)
+        badge = next(
+            rect for rect in rectangles
+            if rect.get("fill") == expected_fill
+            and float(rect.get("x", "0")) <= float(text.get("x", "0"))
+            and float(rect.get("y", "0")) < float(text.get("y", "0"))
+        )
+        assert badge.get("fill") == expected_fill
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
@@ -1047,6 +1137,17 @@ def test_ml_insights_omits_fleet_panel_without_fleet_findings(tmp_path: Path) ->
 
     texts = [text.text or "" for text in _elements(path, "text")]
     assert not any("Posicionamento na Frota" in text for text in texts)
+    labels = CHARTS_AND_CAPTIONS["pt-BR"]["section14"]
+    assert labels["kmeans_leg_outside"] in texts
+    rectangles = _elements(path, "rect")
+    assert any(
+        rect.get("fill") == "#EFF6FF" and rect.get("stroke") == "none"
+        for rect in rectangles
+    )
+    assert any(
+        rect.get("fill") == "#EFF6FF" and rect.get("rx") == "12"
+        for rect in rectangles
+    )
     assert len([
         rect for rect in _elements(path, "rect")
         if rect.get("rx") == "10" and rect.get("stroke") == "#E2E8F0"
@@ -1110,6 +1211,48 @@ def test_capacity_dataset_includes_partial_multicontainer_requests() -> None:
     assert [point.value for point in dataset.series[0].points] == [200.0, 256.0]
 
 
+def test_capacity_chart_uses_known_continuous_requests_when_batch_replicas_are_unknown(
+    tmp_path: Path,
+) -> None:
+    source = DataSourceRef(file_path="/tmp/node.yaml", resource_kind="Node", resource_name="node")
+    node = WorkNode(
+        name="node", source=source,
+        cpu_allocatable=parse_cpu_quantity("1000m", source=source, field_path="status.allocatable.cpu"),
+        memory_allocatable=parse_memory_quantity("1Gi", source=source, field_path="status.allocatable.memory"),
+    )
+    continuous = _workload("api").model_copy(update={"replicas_desired": 2})
+    continuous_container = continuous.containers[0].model_copy(update={
+        "cpu_request": parse_cpu_quantity(
+            "100m", source=continuous.source, field_path="resources.requests.cpu",
+        ),
+    })
+    sidecar = continuous.containers[0].model_copy(update={"name": "sidecar", "cpu_request": None})
+    continuous = continuous.model_copy(update={"containers": (continuous_container, sidecar)})
+    batch = _workload("nightly", "Job").model_copy(update={"replicas_desired": None})
+    batch_container = batch.containers[0].model_copy(update={
+        "cpu_request": parse_cpu_quantity(
+            "500m", source=batch.source, field_path="resources.requests.cpu",
+        ),
+    })
+    batch = batch.model_copy(update={"containers": (batch_container,)})
+    workloads = (continuous, batch)
+    bundle = SimpleNamespace(
+        context=SimpleNamespace(workloads=workloads, nodes=(node,)),
+        diagnostic=SimpleNamespace(workloads=summarize_workloads(workloads)),
+    )
+
+    dataset = build_namespace_requests_vs_allocatable(bundle)
+
+    assert dataset is not None
+    assert dataset.series[0].points[0].value == 200
+    assert dataset.note is not None and "Soma parcial" in dataset.note
+    path = tmp_path / "partial-capacity.png"
+    numeric.render_capacity_png(dataset, path)
+    text = {element.text for element in _elements(path, "text")}
+    assert "200m / 1.000m (20,00%)" in text
+    assert any("Soma parcial de requests" in (item or "") for item in text)
+
+
 def test_capacity_chart_preserves_unknown_requests_and_partial_nodes(tmp_path: Path) -> None:
     source = DataSourceRef(file_path="/tmp/node.yaml", resource_kind="Node", resource_name="node")
     node = WorkNode(
@@ -1137,3 +1280,39 @@ def test_capacity_chart_preserves_unknown_requests_and_partial_nodes(tmp_path: P
 
     bundle.context.nodes = (unknown_node,)
     assert build_namespace_requests_vs_allocatable(bundle) is None
+
+
+@pytest.mark.parametrize(
+    ("locale", "safe_label", "vulnerable_label"),
+    [
+        ("pt-BR", "Resistente a ataques quânticos", "Vulnerável a ataques quânticos"),
+        ("en-US", "Quantum-Safe", "Quantum-Vulnerable"),
+        ("es-ES", "Resistente a ataques cuánticos", "Vulnerable a ataques cuánticos"),
+        ("it-IT", "Resistente agli attacchi quantistici", "Vulnerabile agli attacchi quantistici"),
+    ],
+)
+def test_certificate_dashboard_legend_is_localized(
+    tmp_path: Path, locale: str, safe_label: str, vulnerable_label: str,
+) -> None:
+    quantum = {
+        "QUANTUM_SAFE": 1,
+        "QUANTUM_HYBRID": 0,
+        "QUANTUM_VULNERABLE": 1,
+        "QUANTUM_LEGACY": 0,
+        "QUANTUM_UNKNOWN": 0,
+    }
+    expiration = {
+        "Expired": 0, "0–7 days": 0, "8–30 days": 0, "31–60 days": 0,
+        "61–90 days": 0, "More than 90 days": 2, "Unknown": 0,
+    }
+    data = CertificateDashboard(
+        total=2, quantum=quantum, expiration=expiration, namespaces=(),
+        algorithms={key: () for key in quantum},
+    )
+    path = tmp_path / f"certificate-{locale}.png"
+
+    render_certificate_dashboard(data, path, locale)
+
+    texts = {element.text or "" for element in _elements(path, "text")}
+    assert any(text.startswith(f"{safe_label}:") for text in texts)
+    assert any(text.startswith(f"{vulnerable_label}:") for text in texts)
