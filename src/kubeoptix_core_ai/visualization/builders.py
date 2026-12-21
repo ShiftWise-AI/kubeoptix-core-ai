@@ -281,19 +281,20 @@ def build_all_visualizations(
 
     # §4 — visão geral
     ns_chart = numeric.build_namespace_requests_vs_allocatable(bundle)
-    if ns_chart:
-        specs.append(_spec_from_numeric("ns_requests_allocatable", "namespace_overview", ns_chart, renderer, locale))
-    else:
-        specs.append(
-            _unavailable(
-                "ns_requests_allocatable",
-                "Requests do namespace × capacidade allocatable",
-                "Os requests agregados cabem no pool de scheduling?",
-                "namespace_overview",
-                "Dados de request do namespace ou capacidade allocatable do pool indisponíveis.",
-                locale=locale,
+    if bundle.context.workloads:
+        if ns_chart:
+            specs.append(_spec_from_numeric("ns_requests_allocatable", "namespace_overview", ns_chart, renderer, locale))
+        else:
+            specs.append(
+                _unavailable(
+                    "ns_requests_allocatable",
+                    "Requests do namespace × capacidade allocatable",
+                    "Os requests agregados cabem no pool de scheduling?",
+                    "namespace_overview",
+                    "Dados de request do namespace ou capacidade allocatable do pool indisponíveis.",
+                    locale=locale,
+                )
             )
-        )
 
     qos_chart = composition.build_qos_distribution(bundle)
     if qos_chart:

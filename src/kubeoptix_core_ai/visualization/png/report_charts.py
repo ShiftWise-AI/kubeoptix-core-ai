@@ -146,6 +146,9 @@ def render_findings_pareto_png(
     *,
     locale: str = "pt-BR",
 ) -> None:
+    from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, validate_locale
+
+    severity_labels = CHARTS_AND_CAPTIONS[validate_locale(locale)]["severity_legend"]
     rows = pareto_rows(_bundle_findings(bundle), locale)
     if not rows:
         rows = [(category, Counter()) for category in ("NETPOL", "PROBE", "SECRET", "RBAC", "SCC", "CERT")]
@@ -159,7 +162,7 @@ def render_findings_pareto_png(
         x = legend_x + index * 86
         drawing.append(drawsvg.Rectangle(x, legend_y - 13, 14, 14, rx=3, fill=_SEVERITY_COLORS[severity]))
         drawing.append(drawsvg.Text(
-            severity.value.title(), 12, x + 20, legend_y,
+            severity_labels[severity.name.lower()], 12, x + 20, legend_y,
             fill=_THEME["text_secondary"], font_family="DejaVu Sans",
         ))
     bar_x, bar_max_w = 212, 1080
@@ -563,15 +566,19 @@ def render_workload_sizing_png(
         {
             "x": 40, "title": labels["cpu_panel_title"], "resource": "cpu",
             "bar_x": 236, "bar_width": 340, "request_color": "#2563EB",
-            "limit_color": "#93C5FD", "legend_limit_x": 346,
+            "limit_color": "#93C5FD",
         },
         {
             "x": 720, "title": labels["mem_panel_title"], "resource": "memory",
             "bar_x": 748, "bar_width": 490, "request_color": "#0D9488",
-            "limit_color": "#99F6E4", "legend_limit_x": 858,
+            "limit_color": "#99F6E4",
         },
     )
     for card in cards:
+        bar_x = card["bar_x"]
+        limit_x = bar_x + max(
+            175, int(len(labels["legend_request"]) * 7.6) + 32,
+        )
         drawing.append(drawsvg.Rectangle(
             card["x"], 92, 640, height - 112, rx=12,
             fill="#FFFFFF", stroke="#E2E8F0", stroke_width=1.2,
@@ -584,14 +591,14 @@ def render_workload_sizing_png(
             card["bar_x"], 138, 12, 12, fill=card["request_color"],
         ))
         drawing.append(drawsvg.Text(
-            labels["legend_request"], 12, card["bar_x"] + 18, 149,
+            labels["legend_request"], 12, bar_x + 18, 149,
             fill="#334155", font_family="DejaVu Sans",
         ))
         drawing.append(drawsvg.Rectangle(
-            card["legend_limit_x"], 138, 12, 12, fill=card["limit_color"],
+            limit_x, 138, 12, 12, fill=card["limit_color"],
         ))
         drawing.append(drawsvg.Text(
-            labels["legend_limit"], 12, card["legend_limit_x"] + 18, 149,
+            labels["legend_limit"], 12, limit_x + 18, 149,
             fill="#334155", font_family="DejaVu Sans",
         ))
     for index, (name, resources) in enumerate(rows):
@@ -635,12 +642,14 @@ def render_workload_sizing_png(
             no_resources = request in (None, 0) and limit in (None, 0)
             if no_resources:
                 badge_y = row_center_y - 10
+                badge_text = labels["no_req_lim_badge"]
+                badge_w = max(184, int(len(badge_text) * 7.2) + 22)
                 drawing.append(drawsvg.Rectangle(
-                    bar_x, badge_y, 138, 22, rx=5,
+                    bar_x, badge_y, badge_w, 22, rx=5,
                     fill="#FEF3C7", stroke="#F59E0B", stroke_width=1,
                 ))
                 drawing.append(drawsvg.Text(
-                    labels["no_req_lim_badge"], 11, bar_x + 69,
+                    badge_text, 11, bar_x + badge_w / 2,
                     centered_text_y(badge_y, 22, 11),
                     fill="#92400E", font_family="DejaVu Sans", font_weight="bold",
                     text_anchor="middle",
@@ -828,11 +837,11 @@ def _policy_rule_is_open(rule: NetworkPolicyRuleSpec) -> bool:
     return not rule.peers or any(_policy_allows_all_peers(peer) for peer in rule.peers)
 
 
-def _workload_policy_is_restricted(
+def _workload_policy_status(
     workload: Workload,
     policies: tuple[NetworkPolicySpec, ...],
     direction: str,
-) -> bool:
+) -> str:
     labels = _network_policy_labels(workload)
     selected = tuple(
         policy
@@ -842,13 +851,15 @@ def _workload_policy_is_restricted(
         and _network_policy_selector_matches(policy.pod_selector, labels)
     )
     if not selected:
-        return False
+        return "none"
     rules = (
         rule
         for policy in selected
         for rule in (policy.ingress if direction == "Ingress" else policy.egress)
     )
-    return not any(_policy_rule_is_open(rule) for rule in rules)
+    if any(_policy_rule_is_open(rule) for rule in rules):
+        return "permissive"
+    return "restricted"
 
 
 def _network_text_font(font_size: int, bold: bool) -> ImageFont.FreeTypeFont:
@@ -1192,40 +1203,41 @@ def render_network_exposure_png(
                 13, workload_x + workload_w - 14, y + 22,
                 fill="#0F172A", font_family="DejaVu Sans", text_anchor="end",
             ))
-            ingress_restricted = _workload_policy_is_restricted(
+            ingress_status = _workload_policy_status(
                 workload, policies, "Ingress",
             )
-            egress_restricted = _workload_policy_is_restricted(
+            egress_status = _workload_policy_status(
                 workload, policies, "Egress",
-            )
-            ingress_label = _t(
-                "Ingress Policy: Restrito" if ingress_restricted
-                else "Ingress Policy: Aberto/Sem Policy",
-                locale,
-            )
+            ) == "restricted"
+            ingress_label = _t({
+                "restricted": "Ingress Policy: Restrito",
+                "permissive": "Ingress: Permissivo",
+                "none": "Ingress: Sem Policy",
+            }[ingress_status], locale)
             egress_label = _t(
-                "Egress Policy: Restrito" if egress_restricted
+                "Egress Policy: Restrito" if egress_status
                 else "Egress Policy: Desprotegido",
                 locale,
             )
-            ingress_fill, ingress_color = (
-                ("#DCFCE7", "#15803D") if ingress_restricted
-                else ("#FFEDD5", "#C2410C")
-            )
+            ingress_fill, ingress_color = {
+                "restricted": ("#DCFCE7", "#15803D"),
+                "permissive": ("#FEF3C7", "#B45309"),
+                "none": ("#FFEDD5", "#C2410C"),
+            }[ingress_status]
             egress_fill, egress_color = (
-                ("#DCFCE7", "#15803D") if egress_restricted
+                ("#DCFCE7", "#15803D") if egress_status
                 else ("#FFEDD5", "#C2410C")
             )
             ingress_width = _draw_network_badge(
                 drawing, ingress_label, workload_x + 14, y + 34,
                 fill=ingress_fill, color=ingress_color,
-                icon=CircleCheck if ingress_restricted else TriangleAlert,
+                icon=CircleCheck if ingress_status == "restricted" else TriangleAlert,
             )
             _draw_network_badge(
                 drawing, egress_label,
                 workload_x + 14 + ingress_width + 8, y + 34,
                 fill=egress_fill, color=egress_color,
-                icon=CircleCheck if egress_restricted else TriangleAlert,
+                icon=CircleCheck if egress_status else TriangleAlert,
             )
     else:
         drawing.append(drawsvg.Text(
@@ -1413,6 +1425,9 @@ def render_event_chain_png(
     *,
     locale: str = "pt-BR",
 ) -> None:
+    from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, validate_locale
+
+    labels = CHARTS_AND_CAPTIONS[validate_locale(locale)]["event_chain_svg"]
     rows = event_chain_rows(bundle)
     cols = ((55, 340), (495, 360), (955, 390))
     headers = (
@@ -1431,13 +1446,14 @@ def render_event_chain_png(
         text_anchor="middle", fill=_THEME["text_primary"],
         font_family="DejaVu Sans", font_weight="bold",
     ))
-    subtitle_w = 470
+    subtitle = labels["subtitle"]
+    subtitle_w = max(470, int(len(subtitle) * 6.5) + 40)
     drawing.append(drawsvg.Rectangle(
         WIDTH / 2 - subtitle_w / 2, 82, subtitle_w, 34, rx=17,
         fill="#FFFFFF", stroke="#CBD5E1", stroke_width=1.2,
     ))
     drawing.append(drawsvg.Text(
-        "FLUXO CAUSAL DE DIAGNOSTICO - KUBERNETES HPA & METRICS",
+        subtitle,
         12, WIDTH / 2, centered_text_y(82, 34, 12),
         text_anchor="middle", fill="#475569", font_family="DejaVu Sans",
     ))
@@ -1484,7 +1500,10 @@ def render_event_chain_png(
             fill="#DC2626" if severity == "CRITICAL" else "#F59E0B",
         ))
         drawing.append(drawsvg.Text(
-            severity, 11, x + 18 + badge_w / 2, y + 35,
+            labels[{
+                "CRITICAL": "critical_badge",
+                "WARNING": "warning_badge",
+            }.get(severity, "info_badge")], 11, x + 18 + badge_w / 2, y + 35,
             text_anchor="middle", fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
         ))
         drawing.append(drawsvg.Rectangle(
@@ -1517,7 +1536,7 @@ def render_event_chain_png(
             ))
         tags = (
             f"[ API: {api_tag} ]",
-            f"[ Status: {severity.title()} ]",
+            f"[ Status: {labels['critical_badge'] if severity == 'CRITICAL' else labels['warning_badge']} ]",
             f"[ Subsistema: {subsystem.lower()} ]",
         )
         for index, tag in enumerate(tags if reason else tags[:1]):
@@ -1538,7 +1557,7 @@ def render_event_chain_png(
         ))
         drawing.append(drawsvg.Rectangle(x + 18, y + 18, 74, 24, rx=6, fill="#DC2626"))
         drawing.append(drawsvg.Text(
-            "WARNING", 10, x + 55, y + 35, text_anchor="middle",
+            labels["warning_badge"], 10, x + 55, y + 35, text_anchor="middle",
             fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
         ))
         count_text = f"[ x{count} ]"
@@ -1596,13 +1615,13 @@ def render_event_chain_png(
             fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
         ))
         kind_badge = kind.upper() if reason else "N/A"
-        if len(kind_badge) > 12:
-            kind_badge = ellipsize(kind_badge, 12)
+        kind_badge_w = max(92, int(len(kind_badge) * 8.2) + 20)
         drawing.append(drawsvg.Rectangle(
-            x + 118, y + 18, 74, 24, rx=6, fill="#475569",
+            x + 18 + 92 + 10, y + 18, kind_badge_w, 24, rx=6, fill="#475569",
         ))
         drawing.append(drawsvg.Text(
-            kind_badge, 10, x + 155, y + 35, text_anchor="middle",
+            kind_badge, 10, x + 18 + 92 + 10 + kind_badge_w / 2, y + 35,
+            text_anchor="middle",
             fill="#FFFFFF", font_family="DejaVu Sans", font_weight="bold",
         ))
         name_lines = wrap_text_lines(resource_name, 48, max_lines=2)
@@ -1659,6 +1678,8 @@ def _ml_clusters(findings: tuple[Any, ...]) -> list[list[str]]:
 
 def _fleet_markers(
     findings: tuple[Any, ...],
+    *,
+    warn_invalid: bool = True,
 ) -> list[tuple[str, str, dict[str, float], dict[str, str]]]:
     pattern = re.compile(r"(?:^|,\s*)(valor|P10|P50|P90)=(-?\d+(?:\.\d+)?)([A-Za-z]*)(?=\s*(?:,|$))")
     markers = []
@@ -1678,7 +1699,8 @@ def _fleet_markers(
                 or not all(map(math.isfinite, values.values()))
                 or not values["P10"] <= values["P50"] <= values["P90"]
             ):
-                logger.warning("Evidência MLFLEET inválida para %s (%s)", finding.workload, feature)
+                if warn_invalid:
+                    logger.warning("Evidência MLFLEET inválida para %s (%s)", finding.workload, feature)
                 continue
             markers.append((
                 finding.workload or "", feature, values,
@@ -1733,12 +1755,15 @@ def render_ml_insights_png(
         )
         for index in range(len(groups))
     ]
-    legend_items = [
-        (chart_text["kmeans_leg_group"].format(n=index) + f" ({len(names)})",
-         cluster_colors[index - 1], "#94A3B8")
-        for index, names in enumerate(groups, 1) if len(names) > 1
-    ]
-    legend_items.append((chart_text["kmeans_leg_singleton"], "#F1F5F9", "#64748B"))
+    if groups:
+        legend_items = [
+            (chart_text["kmeans_leg_group"].format(n=index) + f" ({len(names)})",
+             cluster_colors[index - 1], "#94A3B8")
+            for index, names in enumerate(groups, 1) if len(names) > 1
+        ]
+        legend_items.append((chart_text["kmeans_leg_singleton"], "#F1F5F9", "#64748B"))
+    else:
+        legend_items = [(chart_text["kmeans_leg_outside"], "#EFF6FF", "none")]
     legend_rows: list[list[tuple[str, str, str]]] = [[]]
     legend_width = 0.0
     for item in legend_items:

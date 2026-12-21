@@ -12,6 +12,8 @@ class FigureText(TypedDict):
 
 class ChartsAndCaptions(TypedDict):
     common: dict[str, str]
+    severity_legend: dict[str, str]
+    event_chain_svg: dict[str, str]
     section5_svg: dict[str, str]
     section14: dict[str, str]
     figures: dict[str, FigureText]
@@ -22,6 +24,12 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                      'foi identificado neste namespace._',
                       'not_applicable_no_quota': '_Não há ResourceQuota declarada no namespace; o gráfico de '
                                                  'saturação por quota não se aplica._'},
+           'severity_legend': {'critical': 'Crítico', 'high': 'Alto', 'medium': 'Médio',
+                               'low': 'Baixo', 'info': 'Informativo'},
+           'event_chain_svg': {
+               'subtitle': 'FLUXO CAUSAL DE DIAGNÓSTICO — EVENTOS E SINAIS DO NAMESPACE',
+               'critical_badge': 'CRÍTICO', 'warning_badge': 'AVISO', 'info_badge': 'INFO',
+           },
            'section5_svg': {'sizing_title': 'Dimensionamento de CPU e Memória por Workload',
                             'sizing_subtitle': 'Comparação entre recursos solicitados (Request) e limites '
                                                'máximos (Limit) declarados nos manifests',
@@ -52,6 +60,7 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                          'kmeans_title': 'K-Means — Agrupamento por Perfil de Recursos',
                          'kmeans_leg_group': 'Grupo {n} (perfil compartilhado)',
                          'kmeans_leg_singleton': 'Perfil isolado (1 workload)',
+                         'kmeans_leg_outside': 'Workloads fora dos clusters',
                          'kmeans_features_note': 'Variáveis avaliadas: CPU request/limit, memória '
                                                  'request/limit, contagem de réplicas e cobertura de probes.',
                          'fleet_title': 'Percentis da Frota — Posição vs. P10 / P50 / P90',
@@ -147,12 +156,23 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                       'faixa azul clara representa o intervalo típico '
                                                       'P10–P90, o traço azul escuro marca a mediana (P50) e '
                                                       'o marcador laranja destaca desvios estatísticos para '
-                                                      'revisão de right-sizing.'}}},
+                                                      'revisão de right-sizing.'},
+                       'fig_ml_insights_local_only': {
+                           'alt': 'Insights de Machine Learning local sem percentis da frota',
+                           'caption': 'O painel K-Means agrupa workloads com perfis de dimensionamento '
+                                      'semelhantes; itens isolados indicam configurações únicas no namespace.',
+                       }}},
  'en-US': {'common': {'caption_prefix': 'Caption',
                       'not_applicable_no_workloads': '_Visualization omitted: no compute workloads were '
                                                      'identified in this namespace._',
                       'not_applicable_no_quota': '_No ResourceQuota is declared in this namespace; the quota '
                                                  'saturation chart is not applicable._'},
+           'severity_legend': {'critical': 'Critical', 'high': 'High', 'medium': 'Medium',
+                               'low': 'Low', 'info': 'Info'},
+           'event_chain_svg': {
+               'subtitle': 'CAUSAL DIAGNOSTIC FLOW — NAMESPACE EVENTS AND SIGNALS',
+               'critical_badge': 'CRITICAL', 'warning_badge': 'WARNING', 'info_badge': 'INFO',
+           },
            'section5_svg': {'sizing_title': 'CPU and Memory Sizing by Workload',
                             'sizing_subtitle': 'Comparison between requested resources (Request) and maximum '
                                                'limits (Limit) declared in manifests',
@@ -182,6 +202,7 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                          'kmeans_title': 'K-Means — Resource Profile Clustering',
                          'kmeans_leg_group': 'Cluster {n} (shared profile)',
                          'kmeans_leg_singleton': 'Isolated profile (1 workload)',
+                         'kmeans_leg_outside': 'Workloads outside clusters',
                          'kmeans_features_note': 'Evaluated features: CPU request/limit, memory '
                                                  'request/limit, replica count, and probe coverage.',
                          'fleet_title': 'Fleet Percentiles — Position vs. P10 / P50 / P90',
@@ -274,12 +295,23 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                       'the light-blue band spans the typical P10–P90 range, '
                                                       'the dark-blue tick marks the median (P50), and the '
                                                       'orange marker highlights statistical outliers for '
-                                                      'right-sizing review.'}}},
+                                                      'right-sizing review.'},
+                       'fig_ml_insights_local_only': {
+                           'alt': 'Local Machine Learning insights without fleet percentiles',
+                           'caption': 'The K-Means panel groups workloads with similar sizing profiles; '
+                                      'singletons indicate unique configurations in the namespace.',
+                       }}},
  'es-ES': {'common': {'caption_prefix': 'Leyenda',
                       'not_applicable_no_workloads': '_Visualización omitida: no se identificaron workloads '
                                                      'computacionales en este namespace._',
                       'not_applicable_no_quota': '_No hay ResourceQuota declarada en el namespace; el '
                                                  'gráfico de saturación por cuota no aplica._'},
+           'severity_legend': {'critical': 'Crítico', 'high': 'Alto', 'medium': 'Medio',
+                               'low': 'Bajo', 'info': 'Informativo'},
+           'event_chain_svg': {
+               'subtitle': 'FLUJO CAUSAL DE DIAGNÓSTICO — EVENTOS Y SEÑALES DEL NAMESPACE',
+               'critical_badge': 'CRÍTICO', 'warning_badge': 'ADVERTENCIA', 'info_badge': 'INFO',
+           },
            'section5_svg': {'sizing_title': 'Dimensionamiento de CPU y Memoria por Workload',
                             'sizing_subtitle': 'Comparación entre recursos solicitados (Request) y límites '
                                                'máximos (Limit) declarados en los manifiestos',
@@ -310,6 +342,7 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                          'kmeans_title': 'K-Means — Agrupamiento por Perfil de Recursos',
                          'kmeans_leg_group': 'Grupo {n} (perfil compartido)',
                          'kmeans_leg_singleton': 'Perfil aislado (1 workload)',
+                         'kmeans_leg_outside': 'Workloads fuera de los clústeres',
                          'kmeans_features_note': 'Variables evaluadas: CPU request/limit, memoria '
                                                  'request/limit, número de réplicas y cobertura de probes.',
                          'fleet_title': 'Percentiles de la Flota — Posición vs. P10 / P50 / P90',
@@ -409,13 +442,25 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                       'Flota), la franja azul clara representa el rango '
                                                       'típico P10–P90, la marca azul oscura indica la '
                                                       'mediana (P50) y el marcador naranja destaca valores '
-                                                      'atípicos para revisión de right-sizing.'}}},
+                                                      'atípicos para revisión de right-sizing.'},
+                       'fig_ml_insights_local_only': {
+                           'alt': 'Insights de Machine Learning local sin percentiles de la flota',
+                           'caption': 'El panel K-Means agrupa workloads con perfiles de dimensionamiento '
+                                      'similares; los elementos aislados indican configuraciones únicas '
+                                      'en el namespace.',
+                       }}},
  'it-IT': {'common': {'caption_prefix': 'Didascalia',
                       'not_applicable_no_workloads': '_Visualizzazione omessa: nessun workload '
                                                      'computazionale è stato identificato in questo '
                                                      'namespace._',
                       'not_applicable_no_quota': '_Nessuna ResourceQuota dichiarata nel namespace; il '
                                                  'grafico di saturazione della quota non è applicabile._'},
+           'severity_legend': {'critical': 'Critico', 'high': 'Alto', 'medium': 'Medio',
+                               'low': 'Basso', 'info': 'Informativo'},
+           'event_chain_svg': {
+               'subtitle': 'FLUSSO CAUSALE DIAGNOSTICO — EVENTI E SEGNALI DEL NAMESPACE',
+               'critical_badge': 'CRITICO', 'warning_badge': 'AVVISO', 'info_badge': 'INFO',
+           },
            'section5_svg': {'sizing_title': 'Dimensionamento di CPU e Memoria per Workload',
                             'sizing_subtitle': 'Confronto tra risorse richieste (Request) e limiti massimi '
                                                '(Limit) dichiarati nei manifest',
@@ -446,6 +491,7 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                          'kmeans_title': 'K-Means — Raggruppamento per Profilo di Risorse',
                          'kmeans_leg_group': 'Gruppo {n} (profilo condiviso)',
                          'kmeans_leg_singleton': 'Profilo isolato (1 workload)',
+                         'kmeans_leg_outside': 'Workload fuori dai cluster',
                          'kmeans_features_note': 'Variabili valutate: CPU request/limit, memoria '
                                                  'request/limit, numero di repliche e copertura delle probe.',
                          'fleet_title': 'Percentili della Flotta — Posizione vs. P10 / P50 / P90',
@@ -548,4 +594,10 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                       "fascia azzurra rappresenta l'intervallo tipico "
                                                       'P10–P90, il tratto blu scuro segna la mediana (P50) e '
                                                       "l'indicatore arancione evidenzia gli outlier "
-                                                      "statistici per l'analisi di right-sizing."}}}}
+                                                      "statistici per l'analisi di right-sizing."},
+                       'fig_ml_insights_local_only': {
+                           'alt': 'Insight di Machine Learning locale senza percentili della flotta',
+                           'caption': 'Il pannello K-Means raggruppa i workload con profili di '
+                                      'dimensionamento simili; gli elementi isolati indicano '
+                                      'configurazioni uniche nel namespace.',
+                       }}}}

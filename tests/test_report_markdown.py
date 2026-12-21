@@ -109,7 +109,7 @@ def test_section14_subsections_and_caption(
     }))
     markdown = MarkdownReportGenerator(locale).generate(bundle)
     labels = CHARTS_AND_CAPTIONS[locale]
-    figure = labels["figures"]["fig_ml_insights"]
+    figure = labels["figures"]["fig_ml_insights_local_only"]
     positions = [
         markdown.index(f"### {labels['section14']['sub_ml_title']}"),
         markdown.index(labels["section14"]["sub_ml_intro"]),
@@ -143,13 +143,13 @@ def test_empty_namespace_suppresses_inapplicable_figures(
     output = tmp_path / locale
     assets = output / f"ml-{EXAMPLE_NAMESPACE}_assets"
     assets.mkdir(parents=True)
-    for stem in ("workload_scorecard", "workload_sizing", "quota_saturation",
+    for stem in ("workload_scorecard", "workload_sizing", "ns_requests_allocatable", "quota_saturation",
                  "network_exposure", "event_chain", "ml_insights", "certificate-dashboard"):
         (assets / f"{stem}.png").write_bytes(b"\x89PNG\r\n\x1a\nstale")
     markdown = write_assessment_report(bundle, output, locale=locale).read_text(encoding="utf-8")
 
     for figure in (
-        "fig-workload-scorecard", "fig-workload-sizing", "fig-qos",
+        "fig-workload-scorecard", "fig-workload-sizing", "fig-capacity", "fig-qos",
         "fig-ml-insights", "fig-quota-saturation", "fig-network-exposure",
         "fig-certificate-dashboard", "fig-event-chain",
     ):
@@ -158,6 +158,8 @@ def test_empty_namespace_suppresses_inapplicable_figures(
     common = CHARTS_AND_CAPTIONS[locale]["common"]
     assert common["not_applicable_no_workloads"] in markdown
     assert common["not_applicable_no_quota"] in markdown
+    assert "Legenda de probes" not in markdown
+    assert not re.search(r"^### 14\.2\b", markdown, re.MULTILINE)
 
 
 def test_report_figure_captions_and_reference_definitions(
