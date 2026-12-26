@@ -2417,6 +2417,198 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "El modelo se entrenó con los demás namespaces del volcado. Un valor atípico estadístico no implica un defecto operativo.",
         "Il modello è stato addestrato sugli altri namespace del dump. Un outlier statistico non implica un difetto operativo.",
     ),
+    "Escopo permitido": ("Allowed scope", "Alcance permitido", "Ambito consentito"),
+    "Scope permitido": ("Allowed scope", "Alcance permitido", "Ambito consentito"),
+    "Condição ScalingActive:": (
+        "ScalingActive condition:",
+        "Condición ScalingActive:",
+        "Condizione ScalingActive:",
+    ),
+    "QoS class observada ou derivada": (
+        "Observed or derived QoS class",
+        "Clase QoS observada o derivada",
+        "Classe QoS osservata o derivata",
+    ),
+    "Relação CPU limit/request baixa": (
+        "Low CPU limit/request ratio",
+        "Relación baja entre limit y request de CPU",
+        "Rapporto basso tra limit e request CPU",
+    ),
+    "Relation CPU limit/request baixa": (
+        "Low CPU limit/request ratio",
+        "Relación baja entre limit y request de CPU",
+        "Rapporto basso tra limit e request CPU",
+    ),
+    "Relação memória limit/request baixa": (
+        "Low memory limit/request ratio",
+        "Relación baja entre limit y request de memoria",
+        "Rapporto basso tra limit e request di memoria",
+    ),
+    "Relation memory limit/request baixa": (
+        "Low memory limit/request ratio",
+        "Relación baja entre limit y request de memoria",
+        "Rapporto basso tra limit e request di memoria",
+    ),
+    "Pouca margem entre request e limit para picos de CPU.": (
+        "Limited headroom between request and limit for CPU spikes.",
+        "Poco margen entre request y limit ante picos de CPU.",
+        "Margine ridotto tra request e limit in caso di picchi CPU.",
+    ),
+    "Avaliar se o limit oferece folga suficiente para bursts.": (
+        "Evaluate whether the limit provides enough headroom for bursts.",
+        "Evaluar si el limit ofrece margen suficiente para los bursts.",
+        "Valutare se il limit offre margine sufficiente per i burst.",
+    ),
+    "Picos próximos ao limit têm pouca margem antes de atingir o teto de memória declarado.": (
+        "Peaks near the limit leave little headroom before reaching the declared memory ceiling.",
+        "Los picos cercanos al limit dejan poco margen antes de alcanzar el límite de memoria declarado.",
+        "I picchi vicini al limit lasciano poco margine prima di raggiungere il tetto di memoria dichiarato.",
+    ),
+    "Revisar limit de memória considerando picos esperados.": (
+        "Review the memory limit against expected peaks.",
+        "Revisar el limit de memoria teniendo en cuenta los picos esperados.",
+        "Rivedere il limit di memoria considerando i picchi previsti.",
+    ),
+    "Relação estática de configuração; não comprova falha em runtime nem ocorrência de picos.": (
+        "Static configuration ratio; it does not establish runtime failure or peak occurrences.",
+        "Relación estática de configuración; no demuestra fallos en runtime ni la existencia de picos.",
+        "Rapporto statico di configurazione; non dimostra guasti runtime né il verificarsi di picchi.",
+    ),
+    "Relation estática de configuração; não comprova falha em runtime nem ocorrência de picos.": (
+        "Static configuration ratio; it does not establish runtime failure or peak occurrences.",
+        "Relación estática de configuración; no demuestra fallos en runtime ni la existencia de picos.",
+        "Rapporto statico di configurazione; non dimostra guasti runtime né il verificarsi di picchi.",
+    ),
+    "Workloads com restrições de node scheduling": (
+        "Workloads with node scheduling constraints",
+        "Workloads con restricciones de planificación de nodos",
+        "Workload con vincoli di scheduling dei nodi",
+    ),
+    "Workloads sem restrições de node scheduling": (
+        "Workloads without node scheduling constraints",
+        "Workloads sin restricciones de planificación de nodos",
+        "Workload senza vincoli di scheduling dei nodi",
+    ),
+    "Há workloads com e sem restrições de node scheduling no mesmo namespace, o que pode levar a agendamento em pools de nós diferentes.": (
+        "The same namespace contains workloads with and without node scheduling constraints, which may lead to placement on different node pools.",
+        "El mismo namespace contiene workloads con y sin restricciones de planificación de nodos, lo que puede provocar su asignación a distintos pools de nodos.",
+        "Lo stesso namespace contiene workload con e senza vincoli di scheduling dei nodi, con possibile assegnazione a pool di nodi diversi.",
+    ),
+    "Réplicas sem restrições podem ser alocadas em nós de outros papéis (ex.: infra/router), conforme evidência de placement.": (
+        "Unconstrained replicas may be scheduled on nodes with other roles (e.g., infra/router), as indicated by placement evidence.",
+        "Las réplicas sin restricciones pueden asignarse a nodos de otros roles (p. ej., infra/router), según la evidencia de placement.",
+        "Le repliche senza vincoli possono essere assegnate a nodi con altri ruoli (ad es. infra/router), secondo le evidenze di placement.",
+    ),
+    "Replicas sem restrições podem ser alocadas em nodes de outros papéis (ex.: infra/router), conforme evidência de placement.": (
+        "Unconstrained replicas may be scheduled on nodes with other roles (e.g., infra/router), as indicated by placement evidence.",
+        "Las réplicas sin restricciones pueden asignarse a nodos de otros roles (p. ej., infra/router), según la evidencia de placement.",
+        "Le repliche senza vincoli possono essere assegnate a nodi con altri ruoli (ad es. infra/router), secondo le evidenze di placement.",
+    ),
+    "O workload define tolerations além das padrão do Kubernetes.": (
+        "The workload defines tolerations beyond the Kubernetes defaults.",
+        "El workload define tolerations adicionales a las predeterminadas de Kubernetes.",
+        "Il workload definisce tolerations oltre a quelle predefinite di Kubernetes.",
+    ),
+    "Pode ser agendado em nós com taints correspondentes.": (
+        "It may be scheduled on nodes with matching taints.",
+        "Puede programarse en nodos con taints correspondientes.",
+        "Può essere pianificato su nodi con taint corrispondenti.",
+    ),
+    "Concentração de pods no mesmo nó": (
+        "Pod concentration on the same node",
+        "Concentración de pods en el mismo nodo",
+        "Concentrazione di pod sullo stesso nodo",
+    ),
+    "Placements observados": (
+        "Observed placements",
+        "Ubicaciones observadas",
+        "Posizionamenti osservati",
+    ),
+    "Worker nodes considerados": (
+        "Worker nodes considered",
+        "Nodos worker considerados",
+        "Worker node considerati",
+    ),
+    "A distribuição entre falhas de nó é fisicamente limitada pela existência de um único worker.": (
+        "Distribution across node failures is physically limited by having only one worker.",
+        "La distribución ante fallos de nodo está físicamente limitada por la existencia de un único worker.",
+        "La distribuzione in caso di guasti dei nodi è fisicamente limitata dalla presenza di un solo worker.",
+    ),
+    "A distribution across node failures é fisicamente limitada pela existência de um único worker.": (
+        "Distribution across node failures is physically limited by having only one worker.",
+        "La distribución ante fallos de nodo está físicamente limitada por la existencia de un único worker.",
+        "La distribuzione in caso di guasti dei nodi è fisicamente limitata dalla presenza di un solo worker.",
+    ),
+    "Reduz resiliência a falha de nó único.": (
+        "Reduces resilience to a single-node failure.",
+        "Reduce la resiliencia ante el fallo de un único nodo.",
+        "Riduce la resilienza ai guasti di un singolo nodo.",
+    ),
+    "As regras declaradas não criam um segundo domínio de falha; seriam necessários mais worker nodes.": (
+        "The declared rules do not create a second failure domain; additional worker nodes would be required.",
+        "Las reglas declaradas no crean un segundo dominio de fallo; se necesitarían más worker nodes.",
+        "Le regole dichiarate non creano un secondo dominio di guasto; sarebbero necessari altri worker node.",
+    ),
+    "O Service pode encaminhar tráfego a pods ainda não prontos.": (
+        "The Service may route traffic to pods that are not yet ready.",
+        "El Service puede enviar tráfico a pods que aún no están listos.",
+        "Il Service può indirizzare traffico a pod non ancora pronti.",
+    ),
+    "PVC RWO referenciado por múltiplos workloads": (
+        "RWO PVC referenced by multiple workloads",
+        "PVC RWO referenciado por varios workloads",
+        "PVC RWO referenziato da più workload",
+    ),
+    "Se os pods forem agendados em nós diferentes, anexação e escrita podem ser bloqueadas pelo driver ou pelo tipo de volume.": (
+        "If pods are scheduled on different nodes, attachment and writes may be blocked by the driver or volume type.",
+        "Si los pods se programan en nodos distintos, el controlador o el tipo de volumen pueden bloquear la conexión y la escritura.",
+        "Se i pod vengono pianificati su nodi diversi, il driver o il tipo di volume possono bloccare il collegamento e la scrittura.",
+    ),
+    "Validar a topologia do provisionador; use ReadWriteMany somente quando o backend suportar acesso concorrente.": (
+        "Validate the provisioner's topology; use ReadWriteMany only when the backend supports concurrent access.",
+        "Validar la topología del aprovisionador; usar ReadWriteMany solo si el backend admite acceso simultáneo.",
+        "Verificare la topologia del provisioner; usare ReadWriteMany solo se il backend supporta l'accesso concorrente.",
+    ),
+    "Referência declarada não prova concorrência simultânea.": (
+        "A declared reference does not prove simultaneous access.",
+        "Una referencia declarada no demuestra acceso simultáneo.",
+        "Un riferimento dichiarato non dimostra un accesso simultaneo.",
+    ),
+    "memória unavailable": (
+        "memory unavailable",
+        "memoria no disponible",
+        "memoria non disponibile",
+    ),
+    "Réplicas desejadas do workload": (
+        "Desired workload replicas",
+        "Réplicas deseadas del workload",
+        "Repliche desiderate del workload",
+    ),
+    "Replicas desejadas do workload": (
+        "Desired workload replicas",
+        "Réplicas deseadas del workload",
+        "Repliche desiderate del workload",
+    ),
+    "CPU request total por pod": (
+        "Total CPU request per pod",
+        "Request total de CPU por pod",
+        "Request CPU totale per pod",
+    ),
+    "CPU request total por pod (millicores)": (
+        "Total CPU request per pod (millicores)",
+        "Request total de CPU por pod (millicores)",
+        "Request CPU totale per pod (millicores)",
+    ),
+    "Memory request total por pod": (
+        "Total memory request per pod",
+        "Request total de memoria por pod",
+        "Request di memoria totale per pod",
+    ),
+    "Memória request total por pod (MiB)": (
+        "Total memory request per pod (MiB)",
+        "Request total de memoria por pod (MiB)",
+        "Request di memoria totale per pod (MiB)",
+    ),
 }
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
@@ -2968,6 +3160,46 @@ REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
     (
         r"Replicas desejadas: (`[^`]+`)",
         (r"Desired replicas: \1", r"Réplicas deseadas: \1", r"Repliche desiderate: \1"),
+    ),
+    (
+        r"(Ingress|Egress) regra (\d+)",
+        (r"\1 rule \2", r"\1 regla \2", r"\1 regola \2"),
+    ),
+    (
+        r"O HPA (`[^`]+`) reporta a condição (`[^`]+`)\.",
+        (r"HPA \1 reports condition \2.", r"El HPA \1 informa la condición \2.", r"L'HPA \1 riporta la condizione \2."),
+    ),
+    (
+        r"O workload (`[^`]+`) é Guaranteed: request == limit para CPU e memória em todos os containers\.",
+        (
+            r"Workload \1 is Guaranteed: request == limit for CPU and memory in every container.",
+            r"El workload \1 es Guaranteed: request == limit para CPU y memoria en todos los contenedores.",
+            r"Il workload \1 è Guaranteed: request == limit per CPU e memoria in tutti i container.",
+        ),
+    ),
+    (
+        r"`([^`]+)` possui (\d+) pods? no (?:nó|node) (`[^`]+`)\.",
+        (
+            r"`\1` has \2 pods on node \3.",
+            r"`\1` tiene \2 pods en el nodo \3.",
+            r"`\1` ha \2 pod sul nodo \3.",
+        ),
+    ),
+    (
+        r"O PVC ReadWriteOnce `([^`]+)` é referenciado por múltiplos workloads: ([^\n]+)\.",
+        (
+            r"ReadWriteOnce PVC `\1` is referenced by multiple workloads: \2.",
+            r"El PVC ReadWriteOnce `\1` está referenciado por varios workloads: \2.",
+            r"Il PVC ReadWriteOnce `\1` è referenziato da più workload: \2.",
+        ),
+    ),
+    (
+        r"Percentis calculados em (\d+) workloads de outros namespaces do mesmo dump\. Outlier estatístico ≠ defeito\.",
+        (
+            r"Percentiles calculated from \1 workloads in other namespaces in the same dump. A statistical outlier does not imply a defect.",
+            r"Percentiles calculados a partir de \1 workloads de otros namespaces del mismo volcado. Un valor atípico estadístico no implica un defecto.",
+            r"Percentili calcolati su \1 workload di altri namespace dello stesso dump. Un outlier statistico non implica un difetto.",
+        ),
     ),
     (
         r"(\d+) nó\(s\)",
