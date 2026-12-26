@@ -1059,6 +1059,7 @@ def _workloads_tables(workloads: tuple[Workload, ...]) -> tuple[str, str]:
 def _placement_table(
     workloads: tuple[Workload, ...],
     nodes: tuple[WorkNode, ...],
+    locale: str = "pt-BR",
 ) -> str:
     node_map = _node_by_name(nodes)
     rows: list[tuple[str, ...]] = []
@@ -1081,12 +1082,18 @@ def _placement_table(
             "(arquivos de Pod ausentes ou sem `status.hostIP`/`spec.nodeName`).\n"
         )
     return _md_table(
-        ("Pod", "Workload", "Nó", "Papel do nó", "QoS (pod)"),
+        (
+            "Pod",
+            "Workload",
+            translate_report("Nó", locale),
+            translate_report("Papel do nó", locale),
+            translate_report("QoS (pod)", locale),
+        ),
         rows,
     )
 
 
-def _runtime_metrics_table(workloads: tuple[Workload, ...]) -> str:
+def _runtime_metrics_table(workloads: tuple[Workload, ...], locale: str) -> str:
     """Tabela de *usage* (PodMetrics) — nunca confundir com request/limit."""
     rows: list[tuple[str, ...]] = []
     for wl in workloads:
@@ -1104,16 +1111,27 @@ def _runtime_metrics_table(workloads: tuple[Workload, ...]) -> str:
                     )
                 )
     if not rows:
-        return (
-            "Métricas de runtime (CPU/memory **usage**) não disponíveis nos "
-            "dados coletados.\n"
+        return translate_report(
+            "Métricas de runtime (CPU/memory **usage**) não disponíveis nos dados coletados.\n",
+            locale,
         )
     intro = (
-        "> Valores abaixo são **uso real medido** (fonte: `pods.metrics.k8s.io`), "
-        "snapshot pontual — **não** são requests nem limits configurados.\n\n"
+        "> "
+        + translate_report(
+            "Valores abaixo são **uso real medido** (fonte: `pods.metrics.k8s.io`), snapshot pontual — **não** são requests nem limits configurados.\n",
+            locale,
+        )
+        + "\n"
     )
     return intro + _md_table(
-        ("Pod", "Workload", "Container", "CPU usage", "Mem usage", "Timestamp"),
+        (
+            "Pod",
+            "Workload",
+            translate_report("Container", locale),
+            translate_report("CPU usage", locale),
+            translate_report("Mem usage", locale),
+            translate_report("Timestamp", locale),
+        ),
         rows,
         (":---", ":---", ":---", "---:", "---:", ":---"),
     )
@@ -1912,7 +1930,9 @@ def _action_plan_table(
                     )
             resources.update(item_resources)
         resources_cell = ", ".join(sorted(resources)) if resources else "Não identificado na coleta"
-        finding_cell = f"{finding_ids}; Recursos: {resources_cell}"
+        finding_cell = (
+            f"{finding_ids}; {translate_report('Recursos', locale)}: {resources_cell}"
+        )
         effort_values = {effort(item) for item in members}
         effort_cell = "Alto" if "Alto" in effort_values else "Médio" if "Médio" in effort_values else "Baixo"
         effort_labels = {
@@ -2373,8 +2393,10 @@ def _prioritized_findings_section(
     workload_kinds = {workload.name: workload.kind for workload in workloads}
     groups = sorted(group_identical_res_findings(findings), key=severity_sort_key)
     blocks = [
-        "> **Validação sugerida:** reexecutar a coleta e confirmar o estado após "
-        "aplicar cada recomendação.",
+        "> " + translate_report(
+            "**Validação sugerida:** reexecutar a coleta e confirmar o estado após aplicar cada recomendação.",
+            locale,
+        ),
         "",
     ]
     informative: list[tuple[str, ...]] = []
@@ -2910,10 +2932,19 @@ def _executive_narrative(
         pct = cpu_usage / cpu_req * 100
         if pct < 10:
             themes.append(
-                f"1. **Superprovisionamento de CPU**: uso real agregado (~"
-                f"{format_cpu_millicores(cpu_usage)}) representa ~{pct:.1f}% do "
-                f"request total ({wl_diag.cpu_requests.display}) — folga significativa "
-                "para redução de CPU request após validação histórica."
+                "1. **"
+                + translate_report("Superprovisionamento de CPU", locale)
+                + "**: "
+                + translate_report("uso real agregado", locale)
+                + f" (~{format_cpu_millicores(cpu_usage)}) "
+                + translate_report("representa ~", locale)
+                + f"{pct:.1f}% "
+                + translate_report("do request total", locale)
+                + f" ({wl_diag.cpu_requests.display}) — "
+                + translate_report(
+                    "folga significativa para redução de CPU request após validação histórica.",
+                    locale,
+                )
             )
 
     mem_high = [
@@ -2922,9 +2953,12 @@ def _executive_narrative(
     ]
     if mem_high:
         themes.append(
-            f"1. **Subprovisionamento de memória**: {len(mem_high)} pods com uso "
-            "de memória acima do request configurado no snapshot — risco elevado de "
-            "eviction em pressão de memória (classe Burstable)."
+            f"1. **{translate_report('Subprovisionamento de memória', locale)}**: "
+            f"{len(mem_high)} "
+            + translate_report(
+                "pod(s) com uso de memória acima do request configurado no snapshot — risco elevado de eviction em pressão de memória (classe Burstable).",
+                locale,
+            )
         )
     elif mem_usage is not None and mem_req and mem_usage > mem_req:
         themes.append(
@@ -2939,9 +2973,12 @@ def _executive_narrative(
     ]
     if readiness_missing:
         themes.append(
-            f"1. **Probes ausentes**: {len(readiness_missing)} findings de containers sem readinessProbe "
-            "(critério: rule_id PROBE-READINESS-MISSING; total alinhado à Seção 14) — "
-            "Services podem encaminhar tráfego a pods não prontos."
+            f"1. **{translate_report('Probes ausentes', locale)}**: "
+            f"{len(readiness_missing)} "
+            + translate_report(
+                "container(s) sem readinessProbe — Services podem encaminhar tráfego a pods não prontos.",
+                locale,
+            )
         )
 
     sched_medium = [
@@ -2951,9 +2988,13 @@ def _executive_narrative(
     ]
     if sched_medium:
         themes.append(
-            "1. **Scheduling e resiliência**: concentração de réplicas ou placement "
-            "fora do pool esperado — avaliar nodeSelector, podAntiAffinity e "
-            "topologySpreadConstraints."
+            "1. **"
+            + translate_report("Scheduling e resiliência", locale)
+            + "**: "
+            + translate_report(
+                "concentração de réplicas ou placement fora do pool esperado — avaliar nodeSelector, podAntiAffinity e topologySpreadConstraints.",
+                locale,
+            )
         )
 
     route_findings = [f for f in report.findings if f.category == "ROUTE"]
@@ -3025,7 +3066,7 @@ def _executive_narrative(
     return lines
 
 
-def _derive_conclusion_priorities(findings: tuple[Finding, ...]) -> str:
+def _derive_conclusion_priorities(findings: tuple[Finding, ...], locale: str) -> str:
     """Monta prioridades a partir dos findings do namespace — sem texto fixo."""
     topics: list[str] = []
 
@@ -3033,50 +3074,56 @@ def _derive_conclusion_priorities(findings: tuple[Finding, ...]) -> str:
         f.category == "MEM" and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("ajuste de memory request")
+        topics.append(translate_report("ajuste de memory request", locale))
     if any(
         f.category == "PROBE" and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("probes de saúde")
+        topics.append(translate_report("probes de saúde", locale))
     if any(
         f.category in ("SCHED", "REPLICA", "WNODE")
         and f.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("distribuição de réplicas e scheduling")
+        topics.append(translate_report("distribuição de réplicas e scheduling", locale))
     if any(
         f.category == "ROUTE"
         and f.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("hardening de Routes/TLS")
+        topics.append(translate_report("hardening de Routes/TLS", locale))
     if any(
         f.category == "OPER"
         and f.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("atualização de Operators (OLM)")
+        topics.append(translate_report("atualização de Operators (OLM)", locale))
     if any(
         f.category == "EVENT"
         and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
-        topics.append("tratamento dos Events Warning correlacionados")
+        topics.append(translate_report("tratamento dos Events Warning correlacionados", locale))
     if any(f.category == "CPU" for f in findings) and not any(
         f.category == "MEM" and f.severity in (Severity.HIGH, Severity.CRITICAL)
         for f in findings
     ):
         topics.append(
-            "revisão de CPU request ou definição inicial de requests/limits"
+            translate_report(
+                "revisão de CPU request ou definição inicial de requests/limits",
+                locale,
+            )
         )
 
     if topics:
-        return "Priorizar " + ", ".join(topics) + ". "
-    return "Revisar findings detalhados nas seções analíticas para próximos passos. "
+        return translate_report("Priorizar", locale) + " " + ", ".join(topics) + ". "
+    return translate_report(
+        "Revisar findings detalhados nas seções analíticas para próximos passos.",
+        locale,
+    ) + " "
 
 
-def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle) -> str:
+def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle, locale: str) -> str:
     high = len(report.by_severity(Severity.HIGH))
     critical = len(report.by_severity(Severity.CRITICAL))
     mem_high = sum(
@@ -3092,34 +3139,56 @@ def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle) -> str:
     )
 
     parts = [
-        f"O namespace `{report.namespace}` apresenta **{report.workloads_analyzed} "
-        f"workloads** analisados. ",
+        translate_report(
+            f"O namespace `{report.namespace}` apresenta "
+            f"**{report.workloads_analyzed} workloads** analisados.",
+            locale,
+        ) + " ",
     ]
 
     if cpu_findings and mem_high and has_runtime_metrics:
         parts.append(
-            "O snapshot indica CPU com reserva provavelmente acima do necessário "
-            "em um ou mais workloads, enquanto memória pode estar abaixo do uso "
-            "real observado. "
+            translate_report(
+                "O snapshot indica CPU com reserva provavelmente acima do necessário em um ou mais workloads, enquanto memória pode estar abaixo do uso real observado.",
+                locale,
+            ) + " "
         )
     elif mem_high and has_runtime_metrics:
-        parts.append("Há indícios de memória subdimensionada em relação ao uso medido. ")
+        parts.append(
+            translate_report(
+                "Há indícios de memória subdimensionada em relação ao uso medido.",
+                locale,
+            ) + " "
+        )
     elif cpu_findings and has_runtime_metrics and has_declared_cpu:
         parts.append(
-            "Há oportunidades de revisão de CPU request com base no uso medido. "
+            translate_report(
+                "Há oportunidades de revisão de CPU request com base no uso medido.",
+                locale,
+            ) + " "
         )
     elif cpu_findings and not has_declared_cpu:
         parts.append(
-            "Os workloads não declaram CPU request; a prioridade é estabelecer "
-            "requests e limits iniciais de CPU e memória com base em uso observado. "
+            translate_report(
+                "Os workloads não declaram CPU request; a prioridade é estabelecer requests e limits iniciais de CPU e memória com base em uso observado.",
+                locale,
+            ) + " "
         )
     else:
-        parts.append("Revisar findings de recursos para ajustes pontuais. ")
+        parts.append(
+            translate_report(
+                "Revisar findings de recursos para ajustes pontuais.",
+                locale,
+            ) + " "
+        )
 
     parts.append(
-        f"Foram registrados {critical} finding(s) CRITICAL e {high} HIGH. "
+        translate_report(
+            f"Foram registrados {critical} finding(s) CRITICAL e {high} HIGH.",
+            locale,
+        ) + " "
     )
-    parts.append(_derive_conclusion_priorities(report.findings))
+    parts.append(_derive_conclusion_priorities(report.findings, locale))
     parts.append(
         "Validação com séries históricas de 7–30 dias é recomendada antes de "
         "alterações em produção."
@@ -3767,7 +3836,7 @@ def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
     )
 
 
-def _pod_inventory_log_reconciliation(ctx: AnalysisContext) -> str:
+def _pod_inventory_log_reconciliation(ctx: AnalysisContext, locale: str) -> str:
     placements = {
         placement.pod_name
         for workload in ctx.workloads
@@ -3783,39 +3852,45 @@ def _pod_inventory_log_reconciliation(ctx: AnalysisContext) -> str:
         for placement in workload.placements
     })
     parts = [
-        f"Reconciliação de Pods: **{len(placements)}** no inventário da Seção 3 e "
-        f"**{len(logged)}** distintos na tabela de logs da Seção 11."
+        translate_report("Reconciliação de Pods", locale)
+        + f": **{len(placements)}** "
+        + translate_report("no inventário da Seção 3 e", locale)
+        + f" **{len(logged)}** "
+        + translate_report("distintos na tabela de logs da Seção 11.", locale)
     ]
     if placement_only:
         parts.append(
-            "Pods sem entrada de log (avulsos/órfãos ou sem coleta): "
+            translate_report(
+                "Pods sem entrada de log (avulsos/órfãos ou sem coleta)",
+                locale,
+            ) + ": "
             + ", ".join(f"`{name}`" for name in placement_only)
             + "."
         )
     if log_only:
         parts.append(
-            "Pods presentes apenas nos logs: "
+            translate_report("Pods presentes apenas nos logs", locale) + ": "
             + ", ".join(f"`{name}`" for name in log_only)
             + "."
         )
     if completed_jobs:
         parts.append(
-            "Pods de Jobs concluídos: "
+            translate_report("Pods de Jobs concluídos", locale) + ": "
             + ", ".join(f"`{name}`" for name in completed_jobs)
             + "."
         )
     return " ".join(parts)
 
 
-def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
+def _pod_logs_table(logs: tuple[PodLogSummary, ...], locale: str = "pt-BR") -> str:
     if not logs:
-        return "_Nenhum log de pod coletado._\n"
+        return translate_report("_Nenhum log de pod coletado._\n", locale)
     rows: list[tuple[str, ...]] = []
     for log in logs:
         levels = ", ".join(f"{k}:{v}" for k, v in sorted(log.levels.items())) or "—"
         container = f"`{log.container_name}`" if log.container_name else "—"
         if log.container_name and log.file_path.endswith(".previous.log"):
-            container += " (amostra anterior)"
+            container += " (" + translate_report("amostra anterior", locale) + ")"
         rows.append(
             (
                 f"`{log.pod_name}`",
@@ -3826,7 +3901,13 @@ def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
             )
         )
     return _md_table(
-        ("Pod", "Container", "Linhas", "Estado da coleta", "Níveis detectados"),
+        (
+            "Pod",
+            translate_report("Container", locale),
+            translate_report("Linhas", locale),
+            translate_report("Estado da coleta", locale),
+            translate_report("Níveis detectados", locale),
+        ),
         rows,
     )
 
@@ -3855,7 +3936,7 @@ def _events_summary_table(events: tuple[EventSpec, ...]) -> str:
     )
 
 
-def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
+def _worknodes_inventory_table(nodes: tuple[WorkNode, ...], locale: str) -> str:
     if not nodes:
         return "_Nenhum worknode no dump._\n"
     rows: list[tuple[str, ...]] = []
@@ -3883,19 +3964,19 @@ def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
         )
     return _md_table(
         (
-            "Nó",
+            translate_report("Nó", locale),
             "Pool",
-            "Região",
-            "Zona",
+            translate_report("Região", locale),
+            translate_report("Zona", locale),
             "Datacenter",
-            "Papel",
-            "Recursos alloc",
+            translate_report("Papel", locale),
+            translate_report("Recursos alloc", locale),
         ),
         rows,
     )
 
 
-def _worknodes_role_summary(nodes: tuple[WorkNode, ...]) -> str:
+def _worknodes_role_summary(nodes: tuple[WorkNode, ...], locale: str) -> str:
     if not nodes:
         return ""
     counts: Counter[tuple[str, str]] = Counter()
@@ -3905,7 +3986,14 @@ def _worknodes_role_summary(nodes: tuple[WorkNode, ...]) -> str:
         (dc, role, str(count))
         for (dc, role), count in sorted(counts.items())
     ]
-    return _md_table(("Datacenter", "Papel", "Nós"), rows)
+    return _md_table(
+        (
+            "Datacenter",
+            translate_report("Papel", locale),
+            translate_report("Nós", locale),
+        ),
+        rows,
+    )
 
 
 def _dc_placement_table(
@@ -4306,7 +4394,7 @@ class MarkdownReportGenerator:
                 overview_rows,
             ),
             "",
-            _pod_inventory_log_reconciliation(ctx),
+            _pod_inventory_log_reconciliation(ctx, self._locale),
             "",
             _format_figure_block(
                 "Qual é o nível de prontidão operacional de cada workload nos pilares "
@@ -4411,7 +4499,7 @@ class MarkdownReportGenerator:
             "",
             "### Worknodes e topologia",
             "",
-            _worknodes_inventory_table(ctx.nodes),
+            _worknodes_inventory_table(ctx.nodes, self._locale),
             "",
             "### Distribuição observada por datacenter",
             "",
@@ -4475,9 +4563,9 @@ class MarkdownReportGenerator:
             "",
             "### Métricas, logs e coleta",
             "",
-            _runtime_metrics_table(ctx.workloads),
+            _runtime_metrics_table(ctx.workloads, self._locale),
             "",
-            _pod_logs_table(ctx.pod_logs),
+            _pod_logs_table(ctx.pod_logs, self._locale),
             "",
             "### Events relevantes",
             "",
@@ -4558,7 +4646,7 @@ class MarkdownReportGenerator:
             "",
             "## 17. Conclusão",
             "",
-            _conclusion_text(report, bundle),
+            _conclusion_text(report, bundle, self._locale),
             "",
             "---",
             "",
@@ -4625,9 +4713,9 @@ class MarkdownReportGenerator:
                 for path in diag.processed_files[:50]
             ),
             "",
-            _worknodes_role_summary(ctx.nodes),
+            _worknodes_role_summary(ctx.nodes, self._locale),
             "",
-            _placement_table(ctx.workloads, ctx.nodes),
+            _placement_table(ctx.workloads, ctx.nodes, self._locale),
             "",
             "## Apêndice E — Evidências detalhadas por finding",
             "",
