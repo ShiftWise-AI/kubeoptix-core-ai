@@ -849,7 +849,7 @@ _SENSITIVE_EVIDENCE = re.compile(
 def _finding_evidence_fragments(finding: Finding, locale: str) -> list[str]:
     lines: list[str] = []
     for item in finding.evidence:
-        line = item.description
+        line = translate_report(item.description, locale)
         if item.value:
             value = (
                 "[redigido]"
@@ -866,7 +866,10 @@ def _finding_evidence_fragments(finding: Finding, locale: str) -> list[str]:
 def _finding_observed_facts(finding: Finding, locale: str) -> str:
     fragments = _finding_evidence_fragments(finding, locale)
     return "\n".join(f"- {fragment}" for fragment in fragments) or (
-        "- Evidência estruturada registrada na fonte referenciada."
+        "- " + translate_report(
+            "Evidência estruturada registrada na fonte referenciada.",
+            locale,
+        )
     )
 
 
@@ -2411,7 +2414,10 @@ def _prioritized_findings_section(
             source_id for item in group for source_id in source_registry.finding_ids(item)
         )) or "—"
         count = len(group)
-        analysis = grouped_finding_analysis_locale(group, locale)
+        analysis = translate_report(
+            grouped_finding_analysis_locale(group, locale),
+            locale,
+        )
         if primary.severity == Severity.INFO and not primary.id.startswith("ML-"):
             summary = " ".join(analysis.splitlines())
             if count > 1:
@@ -2487,15 +2493,24 @@ def _prioritized_findings_section(
             "",
             "**Impacto potencial**",
             "",
-            primary.impact or "Não determinado com os dados disponíveis.",
+            translate_report(
+                primary.impact or "Não determinado com os dados disponíveis.",
+                locale,
+            ),
             "",
             "**Recomendação**",
             "",
-            primary.recommendation or "Validar a evidência antes de definir uma ação.",
+            translate_report(
+                primary.recommendation or "Validar a evidência antes de definir uma ação.",
+                locale,
+            ),
             "",
             "**Limitação**",
             "",
-            primary.limitation or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
+            translate_report(
+                primary.limitation or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
+                locale,
+            ),
             "",
         ])
     if informative:

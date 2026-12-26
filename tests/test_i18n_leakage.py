@@ -31,6 +31,17 @@ PT_FORBIDDEN_MARKERS = (
     "Indisponível",
     "Nenhum dado disponível",
     "Legenda de probes",
+    "A condição representa o estado no momento da coleta.",
+    "Não determinado com os dados disponíveis.",
+    "Validar a evidência antes de definir uma ação.",
+    "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
+    "Evidência observada",
+    "Achados Informativos",
+    "Nenhum finding registrado.",
+    "Recursos afetados",
+    "Fonte(s)",
+    "Estado da evidência",
+    "Ocorrências",
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"

@@ -46,6 +46,31 @@ REPORT_INTRO_MESSAGES: dict[str, tuple[str, str, str]] = {
 }
 
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Não determinado com os dados disponíveis.": (
+        "Not determined with the available data.",
+        "No determinado con los datos disponibles.",
+        "Non determinato con i dati disponibili.",
+    ),
+    "Validar a evidência antes de definir uma ação.": (
+        "Validate the evidence before defining an action.",
+        "Valide la evidencia antes de definir una acción.",
+        "Verificare l'evidenza prima di definire un'azione.",
+    ),
+    "A conclusão está limitada aos artefatos disponíveis nesta coleta.": (
+        "The conclusion is limited to the artifacts available in this collection.",
+        "La conclusión está limitada a los artefactos disponibles en esta recopilación.",
+        "La conclusione è limitata agli artefatti disponibili in questa raccolta.",
+    ),
+    "Evidência estruturada registrada na fonte referenciada.": (
+        "Structured evidence recorded in the referenced source.",
+        "Evidencia estructurada registrada en la fuente referenciada.",
+        "Evidenza strutturata registrata nella fonte referenziata.",
+    ),
+    "A condição representa o estado no momento da coleta.": (
+        "The condition represents the state at collection time.",
+        "La condición representa el estado en el momento de la recopilación.",
+        "La condizione rappresenta lo stato al momento della raccolta.",
+    ),
     "_Legenda de probes: R = readiness, L = liveness, S = startup; 🟢 configurada, 🟠 ausente._": (
         "_Probe legend: R = readiness, L = liveness, S = startup; 🟢 configured, 🟠 missing._",
         "_Leyenda de probes: R = readiness, L = liveness, S = startup; 🟢 configurada, 🟠 ausente._",

@@ -169,9 +169,21 @@ def grouped_finding_analysis_locale(findings: Sequence[Finding], locale: str) ->
     if len(findings) == 1:
         return semantic_finding_template(primary, locale)
     if primary.category == "EVENT" and (reason := _reason(primary)):
-        return f"Os recursos listados registraram eventos Warning com reason `{reason}`."
+        templates = {
+            "pt-BR": "Os recursos listados registraram eventos Warning com reason `{reason}`.",
+            "en-US": "The listed resources recorded Warning events with reason `{reason}`.",
+            "es-ES": "Los recursos listados registraron eventos Warning con reason `{reason}`.",
+            "it-IT": "Le risorse elencate hanno registrato eventi Warning con reason `{reason}`.",
+        }
+        return templates[locale].format(reason=reason)
     if primary.category == "MLSIM":
-        return "Os pares de workloads listados apresentam perfis de features estruturadas similares."
+        templates = {
+            "pt-BR": "Os pares de workloads listados apresentam perfis de features estruturadas similares.",
+            "en-US": "The listed workload pairs have similar structured feature profiles.",
+            "es-ES": "Los pares de workloads listados presentan perfiles de características estructuradas similares.",
+            "it-IT": "Le coppie di workload elencate presentano profili di feature strutturate simili.",
+        }
+        return templates[locale]
     if primary.category == "PROBE":
         analysis = semantic_finding_template(primary, locale)
         if len(findings) > 1:
