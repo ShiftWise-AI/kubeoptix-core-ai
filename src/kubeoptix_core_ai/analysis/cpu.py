@@ -219,7 +219,7 @@ def analyze_cpu(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             analysis=(
                 f"Os requests de CPU do namespace somam {format_cpu_millicores(ns_cpu)}, "
                 f"equivalente a {ratio * 100:.1f}% do allocatable ({format_cpu_millicores(pool_cpu)}) "
-                f"do pool de {len(pool_nodes)} nó(s) compatível(is)."
+                f"do pool de {len(pool_nodes)} {'nó compatível' if len(pool_nodes) == 1 else 'nós compatíveis'}."
             ),
             impact=(
                 "Parcela significativa da capacidade reservável do pool está comprometida "

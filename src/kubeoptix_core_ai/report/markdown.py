@@ -536,7 +536,7 @@ def _md_table(
     alignments: tuple[str, ...] | None = None,
 ) -> str:
     if not rows:
-        return "_Nenhum dado disponível._\n"
+        return translate_report("_Nenhum dado disponível._", "pt-BR") + "\n"
     lines = [
         "| " + " | ".join(headers) + " |",
         "| " + " | ".join(alignments or (":---",) * len(headers)) + " |",
@@ -1300,7 +1300,10 @@ def _proposed_namespaces_section(
     for group in partition.groups:
         apps = ", ".join(f"`{name}`" for name in group.app_groups) or "—"
         workloads = ", ".join(f"`{name}`" for name in group.workload_names)
-        residual = ", ".join(f"`{name}`" for name in outbound.get(group.slug, ())) or "nenhuma evidenciada"
+        residual = (
+            ", ".join(f"`{name}`" for name in outbound.get(group.slug, ()))
+            or translate_report("nenhuma evidenciada", locale)
+        )
         rows.append(
             (
                 apps,
@@ -1492,7 +1495,7 @@ def _namespace_architecture_section(
     return "\n".join(lines)
 
 
-def _namespace_totals_table(bundle: AssessmentBundle) -> str:
+def _namespace_totals_table(bundle: AssessmentBundle, locale: str = "pt-BR") -> str:
     wl_diag = bundle.diagnostic.workloads
     wn_diag = bundle.diagnostic.worknodes
     workloads = bundle.context.workloads
@@ -1537,7 +1540,7 @@ def _namespace_totals_table(bundle: AssessmentBundle) -> str:
         ),
         (
             "Pool de scheduling relevante",
-            f"{len(pool_nodes)} nó(s)",
+            f"{len(pool_nodes)} {translate_report('nó' if len(pool_nodes) == 1 else 'nós', locale)}",
             f"`{pool_desc}`",
         ),
         (
@@ -4473,7 +4476,7 @@ class MarkdownReportGenerator:
             "",
             "### Namespace e pools de nós",
             "",
-            _namespace_totals_table(bundle),
+            _namespace_totals_table(bundle, self._locale),
             "",
             "### Comparativo request / limit / uso (snapshot)",
             "",

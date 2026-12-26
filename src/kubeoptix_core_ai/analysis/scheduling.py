@@ -54,7 +54,8 @@ def _pool_summary(nodes: tuple[WorkNode, ...]) -> str:
             )
             if value
         )
-        summaries.append(f"{topology or 'topologia não informada'} ({count} nó(s))")
+        node_label = "nó" if count == 1 else "nós"
+        summaries.append(f"{topology or 'topologia não informada'} ({count} {node_label})")
     return "; ".join(summaries)
 
 
@@ -155,7 +156,7 @@ def analyze_scheduling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                         ),
                     ),
                     analysis=(
-                        f"`{workload.name}` tem {len(pool)} nó(s) candidato(s) "
+                        f"`{workload.name}` tem {len(pool)} {'nó candidato' if len(pool) == 1 else 'nós candidatos'} "
                         "segundo nodeSelector e required nodeAffinity."
                     ),
                     limitation=(
@@ -194,7 +195,7 @@ def analyze_scheduling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     ),
                     analysis=(
                         f"`{workload.name}` possui {len(pending)} pod(s) Pending "
-                        f"mesmo com {len(pool)} nó(s) candidato(s) pelos critérios "
+                        f"mesmo com {len(pool)} {'nó candidato' if len(pool) == 1 else 'nós candidatos'} pelos critérios "
                         "de nodeSelector/required nodeAffinity."
                     ),
                     impact="Há risco de indisponibilidade das réplicas ainda não agendadas.",

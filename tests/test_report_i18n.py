@@ -138,7 +138,7 @@ def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
     [
         ("en-US", ("🔴 CRITICAL", "🟠 HIGH", "🟡 MEDIUM", "🔵 LOW", "🟢 Enabled", "🟢 Ready", "⚪ Unavailable")),
         ("pt-BR", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MÉDIO", "🔵 BAIXO", "🟢 Ativo", "🟢 Pronto", "⚪ Indisponível")),
-        ("es-ES", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
+        ("es-ES", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
         ("it-IT", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BASSO", "🟢 Attivo", "🟢 Pronto", "⚪ Non disponibile")),
     ],
 )
@@ -360,7 +360,7 @@ def test_no_app_token_is_replaced_in_final_presentation(locale: str, label: str)
     ("locale", "localized"),
     [
         ("pt-BR", "CRÍTICO"),
-        ("es-ES", "CRÍTICO"),
+        ("es-ES", "CRITICO"),
         ("it-IT", "CRITICO"),
         ("en-US", "CRITICAL"),
     ],
@@ -392,7 +392,7 @@ def test_grouped_occurrence_suffix_is_idempotent(locale: str, suffix: str) -> No
     ("locale", "expected"),
     [
         ("pt-BR", "O certificado digital `tls-mldsa44` foi classificado com risco CRÍTICO"),
-        ("es-ES", "El certificado digital `tls-mldsa44` se clasificó con riesgo CRÍTICO"),
+        ("es-ES", "El certificado digital `tls-mldsa44` se clasificó con riesgo CRITICO"),
         ("it-IT", "Il certificato digitale `tls-mldsa44` è stato classificato con rischio CRITICO"),
         ("en-US", "Digital certificate"),
     ],

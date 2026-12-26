@@ -31,7 +31,7 @@ _BABEL_LANGUAGES = {
 }
 
 SEMANTIC_TOKENS: dict[str, tuple[str, dict[str, str]]] = {
-    "critical": ("🔴", {"en-US": "CRITICAL", "pt-BR": "CRÍTICO", "es-ES": "CRÍTICO", "it-IT": "CRITICO"}),
+    "critical": ("🔴", {"en-US": "CRITICAL", "pt-BR": "CRÍTICO", "es-ES": "CRITICO", "it-IT": "CRITICO"}),
     "high": ("🟠", {"en-US": "HIGH", "pt-BR": "ALTO", "es-ES": "ALTO", "it-IT": "ALTO"}),
     "medium": ("🟡", {"en-US": "MEDIUM", "pt-BR": "MÉDIO", "es-ES": "MEDIO", "it-IT": "MEDIO"}),
     "low": ("🔵", {"en-US": "LOW", "pt-BR": "BAIXO", "es-ES": "BAJO", "it-IT": "BASSO"}),
@@ -1215,7 +1215,7 @@ def translate_report(content: str, locale: str) -> str:
         content = re.sub(r"\b(\d+)\s+HIGH\b", r"\1 ALTO", content)
         content = re.sub(r"\b(\d+)\s+MEDIUM\b", r"\1 MÉDIO", content)
     elif locale == "es-ES":
-        content = re.sub(r"\b(\d+)\s+CRITICAL\b", r"\1 CRÍTICO", content)
+        content = re.sub(r"\b(\d+)\s+CRITICAL\b", r"\1 CRITICO", content)
         content = re.sub(r"\b(\d+)\s+HIGH\b", r"\1 ALTO", content)
         content = re.sub(r"\b(\d+)\s+MEDIUM\b", r"\1 MEDIO", content)
     elif locale == "it-IT":
