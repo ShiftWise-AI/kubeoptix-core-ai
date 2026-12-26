@@ -2088,9 +2088,578 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Revisar los hallazgos de recursos para ajustes puntuales.",
         "Rivedere i risultati delle risorse per adeguamenti mirati.",
     ),
+    "falhas de nó": ("node failures", "fallos de nodo", "guasti dei nodi"),
+    "pools de nós": ("node pools", "pools de nodos", "pool di nodi"),
+    "acima do P90 da frota": (
+        "above the fleet P90",
+        "por encima del P90 de la flota",
+        "sopra il P90 della flotta",
+    ),
+    "abaixo do P10 da frota": (
+        "below the fleet P10",
+        "por debajo del P10 de la flota",
+        "sotto il P10 della flotta",
+    ),
+    "acima do P10 da frota": (
+        "above the fleet P10",
+        "por encima del P10 de la flota",
+        "sopra il P10 della flotta",
+    ),
+    "abaixo do P90 da frota": (
+        "below the fleet P90",
+        "por debajo del P90 de la flota",
+        "sotto il P90 della flotta",
+    ),
+    "grupos de aplicação": (
+        "application groups",
+        "grupos de aplicaciones",
+        "gruppi applicativi",
+    ),
+    "Grupos de aplicação": (
+        "Application groups",
+        "Grupos de aplicaciones",
+        "Gruppi applicativi",
+    ),
+    "arquivos=": ("files=", "archivos=", "file="),
+    "todos os peers": ("all peers", "todos los peers", "tutti i peer"),
+    "Definir CPU request alinhado ao perfil esperado da aplicação.": (
+        "Set the CPU request to match the application's expected profile.",
+        "Definir el request de CPU según el perfil esperado de la aplicación.",
+        "Impostare la request CPU in base al profilo previsto dell'applicazione.",
+    ),
+    "Definir CPU limit para conter picos de consumo.": (
+        "Set a CPU limit to contain usage spikes.",
+        "Definir un limit de CPU para contener los picos de consumo.",
+        "Impostare un limit CPU per contenere i picchi di utilizzo.",
+    ),
+    "Definir memory request conforme footprint esperado.": (
+        "Set the memory request according to the expected footprint.",
+        "Definir el request de memoria según el footprint esperado.",
+        "Impostare la request di memoria in base al footprint previsto.",
+    ),
+    "Definir requests e limits adequados para workloads de produção.": (
+        "Set appropriate requests and limits for production workloads.",
+        "Definir requests y limits adecuados para workloads de producción.",
+        "Impostare request e limit adeguati per i workload di produzione.",
+    ),
+    "Revisar limit de memória considerando picos esperados.": (
+        "Review the memory limit against expected peaks.",
+        "Revisar el limit de memoria considerando los picos esperados.",
+        "Rivedere il limit di memoria considerando i picchi previsti.",
+    ),
+    "Alinhar nodeSelector/affinity entre workloads do mesmo namespace quando apropriado.": (
+        "Align nodeSelector/affinity across workloads in the same namespace where appropriate.",
+        "Alinear nodeSelector/affinity entre workloads del mismo namespace cuando corresponda.",
+        "Allineare nodeSelector/affinity tra i workload dello stesso namespace, se appropriato.",
+    ),
+    "Adicionar worker nodes para possibilitar distribuição entre nós.": (
+        "Add worker nodes to enable distribution across nodes.",
+        "Añadir worker nodes para permitir la distribución entre nodos.",
+        "Aggiungere worker node per consentire la distribuzione tra nodi.",
+    ),
+    "Restringir podSelector, namespaceSelector, ipBlock, portas e protocolos às origens/destinos necessários.": (
+        "Restrict podSelector, namespaceSelector, ipBlock, ports and protocols to the required sources and destinations.",
+        "Restringir podSelector, namespaceSelector, ipBlock, puertos y protocolos a los orígenes y destinos necesarios.",
+        "Limitare podSelector, namespaceSelector, ipBlock, porte e protocolli alle origini e destinazioni necessarie.",
+    ),
+    "Investigar a causa indicada na condição e nos eventos do HPA.": (
+        "Investigate the cause indicated by the HPA condition and events.",
+        "Investigar la causa indicada por la condición y los eventos del HPA.",
+        "Esaminare la causa indicata dalla condizione e dagli eventi dell'HPA.",
+    ),
+    "Cobertura de requests do namespace × pool allocatable": (
+        "Namespace request coverage × allocatable pool",
+        "Cobertura de requests del namespace × pool asignable",
+        "Copertura delle request del namespace × pool allocabile",
+    ),
+    "Primeiro candidato a eviction em pressão de recursos no nó.": (
+        "First eviction candidate under node resource pressure.",
+        "Primer candidato a eviction bajo presión de recursos en el nodo.",
+        "Primo candidato all'eviction sotto pressione delle risorse del nodo.",
+    ),
+    "Métricas de runtime (PodMetrics) ausentes ou incompletas: análise de utilização real limitada.": (
+        "Runtime metrics (PodMetrics) are missing or incomplete; actual utilization analysis is limited.",
+        "Las métricas de runtime (PodMetrics) faltan o están incompletas; el análisis del uso real es limitado.",
+        "Le metriche runtime (PodMetrics) sono assenti o incomplete; l'analisi dell'utilizzo effettivo è limitata.",
+    ),
+    "Worknodes não disponíveis: correlação de capacidade e placement não avaliada.": (
+        "Worknodes are unavailable; capacity and placement correlation was not assessed.",
+        "Worknodes no disponibles: no se evaluó la correlación de capacidad y placement.",
+        "Worknode non disponibili: la correlazione di capacità e placement non è stata valutata.",
+    ),
+    "RBAC, SCC e NetworkPolicy não disponíveis no snapshot: postura efetiva de segurança não confirmada.": (
+        "RBAC, SCC and NetworkPolicy are unavailable in the snapshot; the effective security posture is unconfirmed.",
+        "RBAC, SCC y NetworkPolicy no disponibles en la instantánea: la postura de seguridad efectiva no está confirmada.",
+        "RBAC, SCC e NetworkPolicy non disponibili nello snapshot: la postura di sicurezza effettiva non è confermata.",
+    ),
+    "Workloads não disponíveis: referências a ConfigMaps por envFrom, volumes ou env valueFrom não avaliadas.": (
+        "Workloads are unavailable; ConfigMap references through envFrom, volumes or env valueFrom were not assessed.",
+        "Workloads no disponibles: no se evaluaron las referencias a ConfigMaps mediante envFrom, volúmenes o env valueFrom.",
+        "Workload non disponibili: i riferimenti ai ConfigMap tramite envFrom, volumi o env valueFrom non sono stati valutati.",
+    ),
+    "Features de usage/request derivadas de PodMetrics ausentes; imputação por mediana da coluna ou exclusão implícita.": (
+        "Usage/request features derived from PodMetrics are missing; values are imputed with the column median or implicitly excluded.",
+        "Faltan las features de usage/request derivadas de PodMetrics; los valores se imputan con la mediana de la columna o se excluyen implícitamente.",
+        "Le feature usage/request derivate da PodMetrics sono assenti; i valori vengono imputati con la mediana della colonna o esclusi implicitamente.",
+    ),
+    "Menos de 2 workloads no namespace: similaridade e clustering intra-namespace omitidos.": (
+        "Fewer than two workloads are present in the namespace; intra-namespace similarity and clustering were omitted.",
+        "Hay menos de dos workloads en el namespace: se omitieron la similitud y el clustering intra-namespace.",
+        "Nel namespace sono presenti meno di due workload: similarità e clustering intra-namespace sono stati omessi.",
+    ),
+    "Nenhum sinal estatístico / ML acima dos limiares configurados.": (
+        "No statistical or ML signals exceeded the configured thresholds.",
+        "Ninguna señal estadística o de ML superó los umbrales configurados.",
+        "Nessun segnale statistico o ML ha superato le soglie configurate.",
+    ),
+    "A regra pode reduzir significativamente o efeito do isolamento declarado.": (
+        "The rule may significantly weaken the declared isolation.",
+        "La regla puede reducir significativamente el efecto del aislamiento declarado.",
+        "La regola può ridurre sensibilmente l'efficacia dell'isolamento dichiarato.",
+    ),
+    "Não há isolamento declarado dessa direção para o Pod; o comportamento final depende do CNI.": (
+        "No isolation is declared for this direction for the Pod; the final behavior depends on the CNI.",
+        "No se declara aislamiento para esta dirección del Pod; el comportamiento final depende del CNI.",
+        "Non è dichiarato alcun isolamento per questa direzione del Pod; il comportamento finale dipende dal CNI.",
+    ),
+    "A cobertura foi avaliada somente para políticas do namespace e labels dos Pods disponíveis.": (
+        "Coverage was assessed only against namespace policies and available Pod labels.",
+        "La cobertura se evaluó únicamente con las políticas del namespace y las etiquetas disponibles de los Pods.",
+        "La copertura è stata valutata solo rispetto alle policy del namespace e alle label dei Pod disponibili.",
+    ),
+    "HPA pode não escalar por falta de métrica de CPU/memória.": (
+        "The HPA may not scale because CPU/memory metrics are unavailable.",
+        "El HPA podría no escalar por falta de métricas de CPU/memoria.",
+        "L'HPA potrebbe non scalare per mancanza di metriche CPU/memoria.",
+    ),
+    "Pod pode permanecer Pending/não pronto por falha de volume.": (
+        "The Pod may remain Pending or not ready because of a volume failure.",
+        "El Pod puede permanecer Pending o no estar listo debido a un fallo de volumen.",
+        "Il Pod potrebbe rimanere Pending o non pronto a causa di un errore del volume.",
+    ),
+    "Probe de saúde falhou; tráfego ou reinícios podem ser afetados.": (
+        "A health probe failed; traffic or restarts may be affected.",
+        "Falló una probe de salud; el tráfico o los reinicios pueden verse afectados.",
+        "Una health probe non è riuscita; il traffico o i riavvii potrebbero essere interessati.",
+    ),
+    "Pod pode permanecer Pending por restrições de scheduling ou capacidade.": (
+        "The Pod may remain Pending because of scheduling constraints or capacity.",
+        "El Pod puede permanecer Pending por restricciones de scheduling o capacidad.",
+        "Il Pod potrebbe rimanere Pending per vincoli di scheduling o capacità.",
+    ),
+    "Container não permanece em execução.": (
+        "The container does not remain running.",
+        "El contenedor no permanece en ejecución.",
+        "Il container non resta in esecuzione.",
+    ),
+    "Processo encerrado por falta de memória.": (
+        "The process was terminated because of insufficient memory.",
+        "El proceso terminó por falta de memoria.",
+        "Il processo è stato terminato per mancanza di memoria.",
+    ),
+    "Evento Warning observado no namespace.": (
+        "A Warning event was observed in the namespace.",
+        "Se observó un evento Warning en el namespace.",
+        "È stato osservato un evento Warning nel namespace.",
+    ),
+    "Verificar PVC, StorageClass e se o volume está montado em um único nó.": (
+        "Check the PVC, StorageClass and whether the volume is mounted on a single node.",
+        "Verificar el PVC, la StorageClass y si el volumen está montado en un único nodo.",
+        "Verificare il PVC, la StorageClass e se il volume è montato su un solo nodo.",
+    ),
+    "Ajustar probes (path, timeout, initialDelay) com base na falha observada.": (
+        "Adjust probes (path, timeout, initialDelay) based on the observed failure.",
+        "Ajustar las probes (path, timeout, initialDelay) según el fallo observado.",
+        "Adeguare le probe (path, timeout, initialDelay) in base all'errore osservato.",
+    ),
+    "Correlacionar requests, taints, afinidade, topology e capacidade dos worknodes.": (
+        "Correlate requests, taints, affinity, topology and worknode capacity.",
+        "Correlacionar requests, taints, afinidad, topology y capacidad de los worknodes.",
+        "Correlare request, taint, affinità, topology e capacità dei worknode.",
+    ),
+    "Inspecionar logs do container e causa do exit code.": (
+        "Inspect the container logs and the exit-code cause.",
+        "Inspeccionar los logs del contenedor y la causa del exit code.",
+        "Esaminare i log del container e la causa dell'exit code.",
+    ),
+    "Aumentar memory limit/request após validar o uso real.": (
+        "Increase the memory limit/request after validating actual usage.",
+        "Aumentar el limit/request de memoria tras validar el uso real.",
+        "Aumentare limit/request di memoria dopo aver verificato l'utilizzo effettivo.",
+    ),
+    "Investigar o Evento Warning no namespace.": (
+        "Investigate the Warning event in the namespace.",
+        "Investigar el evento Warning en el namespace.",
+        "Esaminare l'evento Warning nel namespace.",
+    ),
+    "Sem request, o scheduler não reserva CPU para o pod e a classificação de QoS pode ser afetada.": (
+        "Without a request, the scheduler does not reserve CPU for the Pod and its QoS classification may be affected.",
+        "Sin un request, el scheduler no reserva CPU para el Pod y su clasificación QoS puede verse afectada.",
+        "Senza una request, lo scheduler non riserva CPU per il Pod e la sua classificazione QoS potrebbe risentirne.",
+    ),
+    "Sem limit, o container pode consumir memória do nó sem teto.": (
+        "Without a limit, the container may consume unbounded node memory.",
+        "Sin un limit, el contenedor puede consumir memoria del nodo sin límite.",
+        "Senza un limit, il container può consumare memoria del nodo senza limiti.",
+    ),
+    "Configuração inválida ou inconsistente para o scheduler/kubelet.": (
+        "Invalid or inconsistent configuration for the scheduler/kubelet.",
+        "Configuración no válida o incoherente para el scheduler/kubelet.",
+        "Configurazione non valida o incoerente per scheduler/kubelet.",
+    ),
+    "Pode resultar em QoS Burstable parcial ou comportamento inesperado.": (
+        "May result in partial Burstable QoS or unexpected behavior.",
+        "Puede dar lugar a QoS Burstable parcial o a un comportamiento inesperado.",
+        "Può comportare QoS Burstable parziale o un comportamento imprevisto.",
+    ),
+    "Ajustar request para ser menor ou igual ao limit.": (
+        "Adjust the request so that it is less than or equal to the limit.",
+        "Ajustar el request para que sea menor o igual al limit.",
+        "Adeguare la request affinché sia minore o uguale al limit.",
+    ),
+    "Definir request e limit de forma consistente.": (
+        "Define the request and limit consistently.",
+        "Definir el request y el limit de forma coherente.",
+        "Impostare request e limit in modo coerente.",
+    ),
+    "Definir request e limit de memória de forma consistente.": (
+        "Define the memory request and limit consistently.",
+        "Definir el request y el limit de memoria de forma coherente.",
+        "Impostare request e limit di memoria in modo coerente.",
+    ),
+    "Rever limites, consumo e capacidade antes de novas admissões.": (
+        "Review limits, usage and capacity before admitting new resources.",
+        "Revisar los límites, el consumo y la capacidad antes de admitir nuevos recursos.",
+        "Rivedere limiti, consumo e capacità prima di nuove ammissioni.",
+    ),
+    "Novos recursos abrangidos pela quota podem ser rejeitados.": (
+        "New resources covered by the quota may be rejected.",
+        "Los nuevos recursos cubiertos por la cuota pueden ser rechazados.",
+        "Le nuove risorse soggette alla quota potrebbero essere rifiutate.",
+    ),
+    "O limite declarado é conhecido; a saturação não pode ser calculada.": (
+        "The declared limit is known; saturation cannot be calculated.",
+        "Se conoce el límite declarado; no se puede calcular la saturación.",
+        "Il limite dichiarato è noto; non è possibile calcolare la saturazione.",
+    ),
+    "Saturação não calculável sem status.hard e status.used.": (
+        "Saturation cannot be calculated without status.hard and status.used.",
+        "No se puede calcular la saturación sin status.hard y status.used.",
+        "La saturazione non è calcolabile senza status.hard e status.used.",
+    ),
+    "Defaults e restrições efetivos não podem ser determinados.": (
+        "Effective defaults and constraints cannot be determined.",
+        "No se pueden determinar los valores predeterminados ni las restricciones efectivas.",
+        "Non è possibile determinare i valori predefiniti e i vincoli effettivi.",
+    ),
+    "Defaults e restrições de admission não equivalem a uso ou capacidade efetivamente consumida pelo namespace.": (
+        "Admission defaults and constraints do not represent namespace usage or consumed capacity.",
+        "Los valores predeterminados y las restricciones de admission no equivalen al uso ni a la capacidad consumida por el namespace.",
+        "I valori predefiniti e i vincoli di admission non equivalgono all'utilizzo o alla capacità effettivamente consumata dal namespace.",
+    ),
+    "Status da ResourceQuota é um snapshot; a margem restante pode mudar com recursos admitidos ou removidos.": (
+        "ResourceQuota status is a snapshot; remaining headroom can change as resources are admitted or removed.",
+        "El estado de ResourceQuota es una instantánea; el margen restante puede cambiar cuando se admiten o eliminan recursos.",
+        "Lo stato di ResourceQuota è uno snapshot; il margine residuo può cambiare con l'ammissione o la rimozione di risorse.",
+    ),
+    "A anexação CSI pode impedir o volume de ser montado pelo Pod.": (
+        "CSI attachment may prevent the Pod from mounting the volume.",
+        "La conexión CSI puede impedir que el Pod monte el volumen.",
+        "Il collegamento CSI può impedire al Pod di montare il volume.",
+    ),
+    "Validar o driver CSI, nó alvo e eventos de attachment.": (
+        "Validate the CSI driver, target node and attachment events.",
+        "Validar el controlador CSI, el nodo de destino y los eventos de attachment.",
+        "Verificare il driver CSI, il nodo di destinazione e gli eventi di attachment.",
+    ),
+    "O VolumeAttachment não mede uso, IOPS nem latência do volume; a saúde do backend não é inferida.": (
+        "VolumeAttachment does not measure volume usage, IOPS or latency; backend health is not inferred.",
+        "VolumeAttachment no mide el uso, los IOPS ni la latencia del volumen; no se infiere el estado del backend.",
+        "VolumeAttachment non misura utilizzo, IOPS o latenza del volume; lo stato del backend non viene dedotto.",
+    ),
+    "Capacidade do backend e quota da StorageClass não constam no manifesto.": (
+        "Backend capacity and StorageClass quota are not specified in the manifest.",
+        "La capacidad del backend y la cuota de StorageClass no constan en el manifiesto.",
+        "La capacità del backend e la quota della StorageClass non sono indicate nel manifest.",
+    ),
+    "O snapshot observado não comprova política de retenção, restore testado ou backup externo.": (
+        "The observed snapshot does not establish a retention policy, tested restore or external backup.",
+        "La instantánea observada no demuestra una política de retención, una restauración probada ni una copia de seguridad externa.",
+        "Lo snapshot osservato non dimostra una policy di conservazione, un ripristino verificato o un backup esterno.",
+    ),
+    "Perfil diferente da mediana corporativa; pode ser intencional ou indicar right-sizing.": (
+        "The profile differs from the enterprise median; this may be intentional or indicate a right-sizing opportunity.",
+        "El perfil difiere de la mediana corporativa; puede ser intencional o indicar una oportunidad de right-sizing.",
+        "Il profilo differisce dalla mediana aziendale; potrebbe essere intenzionale o indicare un'opportunità di right-sizing.",
+    ),
+    "Comparar com workloads semelhantes da frota antes de alterar requests/limits.": (
+        "Compare with similar fleet workloads before changing requests/limits.",
+        "Comparar con workloads similares de la flota antes de cambiar requests/limits.",
+        "Confrontare con workload simili della flotta prima di modificare request/limit.",
+    ),
+    "Outlier estatístico ≠ defeito.": (
+        "A statistical outlier does not imply a defect.",
+        "Un valor atípico estadístico no implica un defecto.",
+        "Un outlier statistico non implica un difetto.",
+    ),
+    "Combinação atípica de recursos/configuração em relação à frota, não apenas aos pares do namespace.": (
+        "An atypical resource/configuration combination relative to the fleet, not only namespace peers.",
+        "Una combinación atípica de recursos/configuración respecto a la flota, no solo a los pares del namespace.",
+        "Una combinazione atipica di risorse/configurazione rispetto alla flotta, non solo ai peer del namespace.",
+    ),
+    "Validar se o perfil é intencional (batch, cache, DB) antes de alterar requests.": (
+        "Validate whether the profile is intentional (batch, cache, DB) before changing requests.",
+        "Validar si el perfil es intencional (batch, cache, DB) antes de cambiar requests.",
+        "Verificare se il profilo è intenzionale (batch, cache, DB) prima di modificare le request.",
+    ),
+    "Modelo treinado nos demais namespaces do dump. Outlier estatístico não implica defeito operacional.": (
+        "The model was trained on the other namespaces in the dump. A statistical outlier does not imply an operational defect.",
+        "El modelo se entrenó con los demás namespaces del volcado. Un valor atípico estadístico no implica un defecto operativo.",
+        "Il modello è stato addestrato sugli altri namespace del dump. Un outlier statistico non implica un difetto operativo.",
+    ),
 }
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
+    (
+        r"O namespace `([^`]+)` concentra \*\*(\d+) workloads\*\* em \*\*(\d+) grupos de aplicação\*\*\.",
+        (
+            r"Namespace `\1` contains **\2 workloads** in **\3 application groups**.",
+            r"El namespace `\1` contiene **\2 workloads** en **\3 grupos de aplicaciones**.",
+            r"Il namespace `\1` contiene **\2 workload** in **\3 gruppi applicativi**.",
+        ),
+    ),
+    (
+        r"ocorrências=(\d+), arquivos=(\d+)",
+        (
+            r"occurrences=\1, files=\2",
+            r"ocurrencias=\1, archivos=\2",
+            r"occorrenze=\1, file=\2",
+        ),
+    ),
+    (
+        r"valor=([^,]+)",
+        (r"value=\1", r"valor: \1", r"valore=\1"),
+    ),
+    (
+        r"papel=([^,]+)",
+        (r"role=\1", r"función=\1", r"ruolo=\1"),
+    ),
+    (
+        r"Replicas desejadas: ([^`|\n]+)",
+        (
+            r"Desired replicas: \1",
+            r"Réplicas deseadas: \1",
+            r"Repliche desiderate: \1",
+        ),
+    ),
+    (
+        r"(\d+) Evento\(s\) Warning `([^`]+)` em `([^`]+)` \(contagem acumulada (\d+)\)\.",
+        (
+            r"\1 Warning event(s) for `\2` on `\3` (cumulative count \4).",
+            r"\1 evento(s) Warning para `\2` en `\3` (recuento acumulado \4).",
+            r"\1 evento/i Warning per `\2` su `\3` (conteggio cumulativo \4).",
+        ),
+    ),
+    (
+        r"Nenhuma NetworkPolicy foi coletada para os workloads do namespace\.",
+        (
+            r"No NetworkPolicy was collected for the namespace workloads.",
+            r"No se recopiló ninguna NetworkPolicy para los workloads del namespace.",
+            r"Nessuna NetworkPolicy è stata raccolta per i workload del namespace.",
+        ),
+    ),
+    (
+        r"Os Pods de `([^`]+)` não são selecionados por NetworkPolicy de (ingress|egress) no snapshot\.",
+        (
+            r"Pods for `\1` are not selected by an \2 NetworkPolicy in the snapshot.",
+            r"Los Pods de `\1` no están seleccionados por una NetworkPolicy de \2 en la instantánea.",
+            r"I Pod di `\1` non sono selezionati da una NetworkPolicy di \2 nello snapshot.",
+        ),
+    ),
+    (
+        r"(`[^`]+`) possui default-deny de (ingress|egress) declarado pelas políticas selecionadas\.",
+        (
+            r"\1 has default-deny for \2 declared by the selected policies.",
+            r"\1 tiene default-deny de \2 declarado por las políticas seleccionadas.",
+            r"\1 ha default-deny per \2 dichiarato dalle policy selezionate.",
+        ),
+    ),
+    (
+        r"(`[^`]+`) é coberto por NetworkPolicy de (ingress|egress) com regras explícitas\.",
+        (
+            r"\1 is covered by an \2 NetworkPolicy with explicit rules.",
+            r"\1 está cubierto por una NetworkPolicy de \2 con reglas explícitas.",
+            r"\1 è coperto da una NetworkPolicy di \2 con regole esplicite.",
+        ),
+    ),
+    (
+        r"A ResourceQuota `([^`]+)` informa uso de `([^`]+)`, mas não contém limite efetivo\.",
+        (
+            r"ResourceQuota `\1` reports usage for `\2` but has no effective limit.",
+            r"ResourceQuota `\1` informa del uso de `\2`, pero no contiene un límite efectivo.",
+            r"ResourceQuota `\1` riporta l'utilizzo di `\2`, ma non contiene un limite effettivo.",
+        ),
+    ),
+    (
+        r"A ResourceQuota `([^`]+)` define `([^`]+)` como `([^`]+)`, mas status\.used não está disponível\.",
+        (
+            r"ResourceQuota `\1` sets `\2` to `\3`, but status.used is unavailable.",
+            r"ResourceQuota `\1` define `\2` como `\3`, pero status.used no está disponible.",
+            r"ResourceQuota `\1` definisce `\2` come `\3`, ma status.used non è disponibile.",
+        ),
+    ),
+    (
+        r"Quota `([^`]+)` usa `([^`]+)` de `([^`]+)` para `([^`]+)`; os valores não permitiram calcular a saturação\.",
+        (
+            r"Quota `\1` uses `\2` of `\3` for `\4`; the values did not allow saturation to be calculated.",
+            r"La quota `\1` utiliza `\2` de `\3` para `\4`; los valores no permitieron calcular la saturación.",
+            r"La quota `\1` utilizza `\2` su `\3` per `\4`; i valori non hanno consentito di calcolare la saturazione.",
+        ),
+    ),
+    (
+        r"A ResourceQuota `([^`]+)` não trouxe used/hard no snapshot\.",
+        (
+            r"ResourceQuota `\1` did not provide used/hard values in the snapshot.",
+            r"ResourceQuota `\1` no proporcionó valores used/hard en la instantánea.",
+            r"ResourceQuota `\1` non ha fornito valori used/hard nello snapshot.",
+        ),
+    ),
+    (
+        r"LimitRange `([^`]+)` foi coletado sem regras de admission\.",
+        (
+            r"LimitRange `\1` was collected without admission rules.",
+            r"LimitRange `\1` se recopiló sin reglas de admission.",
+            r"LimitRange `\1` è stato raccolto senza regole di admission.",
+        ),
+    ),
+    (
+        r"LimitRange `([^`]+)` aplica valores de admission para `([^`]+)`: (.+)\.",
+        (
+            r"LimitRange `\1` applies admission values to `\2`: \3.",
+            r"LimitRange `\1` aplica valores de admission a `\2`: \3.",
+            r"LimitRange `\1` applica valori di admission a `\2`: \3.",
+        ),
+    ),
+    (
+        r"CPU limit \(([^)]+)\) é menos de ([\d.]+)x o request \(([^)]+)\)\.",
+        (
+            r"CPU limit (\1) is less than \2x the request (\3).",
+            r"El limit de CPU (\1) es inferior a \2x el request (\3).",
+            r"Il limit CPU (\1) è inferiore a \2x la request (\3).",
+        ),
+    ),
+    (
+        r"Memory limit \(([^)]+)\) é menos de ([\d.]+)x o request \(([^)]+)\)\.",
+        (
+            r"Memory limit (\1) is less than \2x the request (\3).",
+            r"El limit de memoria (\1) es inferior a \2x el request (\3).",
+            r"Il limit di memoria (\1) è inferiore a \2x la request (\3).",
+        ),
+    ),
+    (
+        r"O workload `([^`]+)` declara (\d+) réplica\(s\) desejada\(s\), mas o status registra (\d+) atual\(is\)\.",
+        (
+            r"Workload `\1` declares \2 desired replica(s), but status reports \3 current replica(s).",
+            r"El workload `\1` declara \2 réplica(s) deseada(s), pero el estado registra \3 actual(es).",
+            r"Il workload `\1` dichiara \2 replica/e desiderata/e, ma lo stato ne riporta \3 attuale/i.",
+        ),
+    ),
+    (
+        r"O workload `([^`]+)` \(([^)]+)\) opera com uma única réplica \(réplicas=(\d+)\)\.",
+        (
+            r"Workload `\1` (\2) runs with a single replica (replicas=\3).",
+            r"El workload `\1` (\2) funciona con una sola réplica (réplicas=\3).",
+            r"Il workload `\1` (\2) funziona con una sola replica (repliche=\3).",
+        ),
+    ),
+    (
+        r"Número de réplicas desejadas não disponível para `([^`]+)`\.",
+        (
+            r"Desired replica count is unavailable for `\1`.",
+            r"El número de réplicas deseadas no está disponible para `\1`.",
+            r"Il numero di repliche desiderate non è disponibile per `\1`.",
+        ),
+    ),
+    (
+        r"O workload `([^`]+)` tem `([^`]+)` \(([^)]+)\) (acima do P(?:10|90) da frota|abaixo do P(?:10|90) da frota) \(P10=([^,]+), P50=([^;]+); referência do limiar=([^)]+)\)\.",
+        (
+            r"Workload `\1` has `\2` (\3) \4 (P10=\5, P50=\6; threshold reference=\7).",
+            r"El workload `\1` tiene `\2` (\3) \4 (P10=\5, P50=\6; referencia del umbral=\7).",
+            r"Il workload `\1` ha `\2` (\3) \4 (P10=\5, P50=\6; riferimento della soglia=\7).",
+        ),
+    ),
+    (
+        r"O workload `([^`]+)` ficou abaixo do P10 dos scores do Isolation Forest treinado na frota corporativa \(score ([^)]+)\)\.",
+        (
+            r"Workload `\1` fell below the P10 of Isolation Forest scores trained on the enterprise fleet (score \2).",
+            r"El workload `\1` quedó por debajo del P10 de las puntuaciones de Isolation Forest entrenado con la flota corporativa (score \2).",
+            r"Il workload `\1` è sceso sotto il P10 dei punteggi dell'Isolation Forest addestrato sulla flotta aziendale (score \2).",
+        ),
+    ),
+    (
+        r"A previsão não atribui separadamente impactos de rollout, mudança de configuração ou sazonalidade ausente na janela; confiança reduzida é refletida na qualidade e no intervalo\.",
+        (
+            r"The forecast does not separately attribute rollout, configuration-change or out-of-window seasonality impacts; reduced confidence is reflected in quality and the interval.",
+            r"El pronóstico no atribuye por separado los impactos del rollout, los cambios de configuración ni la estacionalidad ausente de la ventana; la confianza reducida se refleja en la calidad y el intervalo.",
+            r"La previsione non attribuisce separatamente gli impatti di rollout, modifica della configurazione o stagionalità assente nella finestra; la minore affidabilità si riflette nella qualità e nell'intervallo.",
+        ),
+    ),
+    (
+        r"A regra (\d+) da NetworkPolicy `([^`]+)` permite uma faixa ampla de (ingress|egress)\.",
+        (
+            r"Rule \1 in NetworkPolicy `\2` allows a broad \3 range.",
+            r"La regla \1 de NetworkPolicy `\2` permite un rango amplio de \3.",
+            r"La regola \1 di NetworkPolicy `\2` consente un intervallo ampio di \3.",
+        ),
+    ),
+    (
+        r"Adicionar cobertura (ingress|egress) por NetworkPolicy com default-deny e regras mínimas\.",
+        (
+            r"Add \1 coverage through NetworkPolicy with default-deny and minimal rules.",
+            r"Añadir cobertura de \1 mediante NetworkPolicy con default-deny y reglas mínimas.",
+            r"Aggiungere copertura \1 tramite NetworkPolicy con default-deny e regole minime.",
+        ),
+    ),
+    (
+        r"Quota `([^`]+)` usa `([^`]+)` de `([^`]+)` para `([^`]+)`; saturação efetiva de ([\d.]+)%\.",
+        (
+            r"Quota `\1` uses `\2` of `\3` for `\4`; effective saturation is \5%.",
+            r"La quota `\1` utiliza `\2` de `\3` para `\4`; la saturación efectiva es del \5%.",
+            r"La quota `\1` utilizza `\2` su `\3` per `\4`; la saturazione effettiva è del \5%.",
+        ),
+    ),
+    (
+        r"Previsão omitida: nenhuma série temporal atingiu o mínimo configurável de (\d+) amostras válidas\. CPU/memória/storage continuam avaliados pelas regras determinísticas e por snapshots quando disponíveis\.",
+        (
+            r"Forecast omitted: no time series met the configurable minimum of \1 valid samples. CPU/memory/storage continue to be assessed through deterministic rules and snapshots when available.",
+            r"Pronóstico omitido: ninguna serie temporal alcanzó el mínimo configurable de \1 muestras válidas. CPU/memoria/storage siguen evaluándose mediante reglas deterministas e instantáneas cuando están disponibles.",
+            r"Previsione omessa: nessuna serie temporale ha raggiunto il minimo configurabile di \1 campioni validi. CPU/memoria/storage continuano a essere valutati tramite regole deterministiche e snapshot, quando disponibili.",
+        ),
+    ),
+    (
+        r"Baseline de frota omitida: namespaces/workloads insuficientes fora do namespace analisado\.",
+        (
+            r"Fleet baseline omitted: insufficient namespaces/workloads outside the analyzed namespace.",
+            r"Baseline de flota omitida: namespaces/workloads insuficientes fuera del namespace analizado.",
+            r"Baseline della flotta omessa: namespaces/workload insufficienti al di fuori del namespace analizzato.",
+        ),
+    ),
+    (
+        r"Baseline de frota: (\d+) workload\(s\) em (\d+) namespace\(s\) do dump \(percentis e Isolation Forest excluem `([^`]+)`\)\.",
+        (
+            r"Fleet baseline: \1 workload(s) across \2 namespaces in the dump (percentiles and Isolation Forest exclude `\3`).",
+            r"Baseline de flota: \1 workload(s) en \2 namespaces del volcado (los percentiles y Isolation Forest excluyen `\3`).",
+            r"Baseline della flotta: \1 workload in \2 namespace del dump (percentili e Isolation Forest escludono `\3`).",
+        ),
+    ),
+    (
+        r"(\d+) erro\(s\) de parsing durante ingestão\.",
+        (
+            r"\1 parsing error(s) during ingestion.",
+            r"\1 error(es) de parsing durante la ingesta.",
+            r"\1 errori di parsing durante l'acquisizione.",
+        ),
+    ),
     (
         r"(\d+) CSV\(s\) com reason `Copied` são cópias cluster-wide no namespace — o upgrade é do administrador do cluster, não do dono deste namespace\. A tabela abaixo não se repete como inventário de aplicação\.",
         (

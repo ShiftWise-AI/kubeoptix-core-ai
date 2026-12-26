@@ -51,7 +51,28 @@ PT_FORBIDDEN_MARKERS = (
     "não define memory request",
     "não define CPU limit",
     "não define memory limit",
+    "falhas de node",
+    "pools de nodes",
+    "grupos de aplicação",
     "sem NetworkPolicy",
+    "regra 1",
+    "todos os peers",
+    "Definir CPU",
+    "Definir memory",
+    "Definir requests",
+    "Revisar limit",
+    "Alinhar nodeSelector",
+    "Adicionar worker nodes",
+    "Adicionar cobertura",
+    "Restringir podSelector",
+    "Investigar a causa",
+    "saturação efetiva",
+    "Cobertura de requests",
+    "Previsão omitida",
+    "Baseline de frota",
+    "papel=",
+    "valor=",
+    "eviction em pressão",
     "Risco potencial de indisponibilidade",
     "Réplica única é uma exposição",
     "disrupções",
@@ -341,3 +362,28 @@ def test_translate_report_does_not_fallback_to_another_language() -> None:
     source = "X-KubeOptix-Untranslated-Key"
     for locale in SUPPORTED_LOCALES:
         assert translate_report(source, locale) == source
+
+
+@pytest.mark.parametrize("locale", ("en-US", "es-ES", "it-IT"))
+def test_pending_finding_and_limitation_phrases_are_localized(locale: str) -> None:
+    source = "\n".join((
+        "O namespace `ns` concentra **2 workloads** em **2 grupos de aplicação**.",
+        "Grupos com um único workload sem vínculos adicionais aparecem apenas na tabela.",
+        "1 Evento(s) Warning `FailedGetResourceMetric` em `HorizontalPodAutoscaler/app` (contagem acumulada 1). ocorrências=1, arquivos=1",
+        "A regra 1 da NetworkPolicy `allow` permite uma faixa ampla de ingress.",
+        "todos os peers",
+        "Definir CPU request alinhado ao perfil esperado da aplicação.",
+        "Adicionar cobertura ingress por NetworkPolicy com default-deny e regras mínimas.",
+        "Quota `compute` usa `90` de `100` para `requests.cpu`; saturação efetiva de 90.0%.",
+        "Previsão omitida: nenhuma série temporal atingiu o mínimo configurável de 6 amostras válidas. CPU/memória/storage continuam avaliados pelas regras determinísticas e por snapshots quando disponíveis.",
+        "Baseline de frota omitida: namespaces/workloads insuficientes fora do namespace analisado.",
+        "Baseline de frota: 3 workload(s) em 2 namespace(s) do dump (percentis e Isolation Forest excluem `ns`).",
+        "Feature: cpu_request; valor=250m, P10=100m, P50=200m, P90=500m",
+        "Baseline: 3 workloads / 2 namespaces, papel=app, ambiente=production",
+    ))
+
+    translated = translate_report(source, locale)
+    assert not [
+        marker for marker in PT_FORBIDDEN_MARKERS
+        if marker in translated
+    ]
