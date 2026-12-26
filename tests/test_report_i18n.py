@@ -85,6 +85,11 @@ def test_report_message_catalog_has_strict_locale_parity() -> None:
         assert len(translations) == 3
         assert all(isinstance(target, str) and target for target in translations)
 
+    for source, translations in i18n.REPORT_PATTERNS:
+        assert isinstance(source, str) and source
+        assert len(translations) == 3
+        assert all(isinstance(target, str) and target for target in translations)
+
 
 @pytest.mark.parametrize(
     ("locale", "number", "percent", "severity", "ready"),

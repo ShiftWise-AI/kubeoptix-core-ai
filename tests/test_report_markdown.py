@@ -95,6 +95,46 @@ def analysis_tree(tmp_path: Path) -> Path:
     return base
 
 
+@pytest.mark.parametrize("locale", ("en-US", "es-ES", "it-IT"))
+def test_generated_report_has_no_portuguese_leaks(
+    analysis_tree: Path,
+    tmp_path: Path,
+    locale: str,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=False)
+    report = MarkdownReportGenerator(locale).generate(bundle)
+    portuguese_terms = (
+        "Reconciliação de Pods",
+        "reexecutar a coleta",
+        "Superprovisionamento",
+        "Subprovisionamento",
+        "Nenhuma referência",
+        "Nenhum Event coletado",
+        "Nenhum finding",
+        "Avaliar aumento",
+        "Avaliar redução",
+        "No snapshot coletado",
+        "exposição HTTP",
+        "nenhuma evidenciada",
+        "grupo(s)",
+        "workload(s)",
+        "Probes ausentes",
+        "folga significativa",
+        "confirme os achados",
+        "Reexecutar a coleta",
+        "Recursos alloc",
+        "Região",
+        "O namespace `example-ns-prd` apresenta",
+        "1 workloads",
+    )
+    for term in portuguese_terms:
+        assert term not in report
+
+
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_section14_subsections_and_caption(
     analysis_tree: Path, tmp_path: Path, locale: str,

@@ -1413,7 +1413,7 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     "Nenhum volume persistente, volumeMount ou PVC encontrado nos dados coletados para este namespace.": ("No persistent volume, volumeMount or PVC was found in the data collected for this namespace.", "No se encontró ningún volumen persistente, volumeMount o PVC en los datos recopilados para este namespace.", "Nessun volume persistente, volumeMount o PVC trovato nei dati raccolti per questo namespace."),
     "Superprovisionamento de CPU": ("CPU overprovisioning", "Sobreaprovisionamiento de CPU", "Sovradimensionamento della CPU"),
     "Subprovisionamento de memória": ("Memory underprovisioning", "Infraaprovisionamiento de memoria", "Sottodimensionamento della memoria"),
-    "Probes ausentes": ("Missing probes", "Probes ausentes", "Probe mancanti"),
+    "Probes ausentes": ("Missing probes", "Probes faltantes", "Probe mancanti"),
     "uso real agregado": ("aggregate actual usage", "uso real agregado", "utilizzo effettivo aggregato"),
     "representa ~": ("represents ~", "representa ~", "rappresenta ~"),
     "do request total": ("of the total request", "del request total", "della request totale"),
@@ -1849,9 +1849,99 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Ningún workload agrupado por K-Means.",
         "Nessun workload raggruppato con K-Means.",
     ),
+    "**Validação sugerida:** reexecutar a coleta e confirmar o estado após aplicar cada recomendação.": (
+        "**Suggested validation:** rerun collection and confirm the state after applying each recommendation.",
+        "**Validación sugerida:** repetir la recopilación y confirmar el estado después de aplicar cada recomendación.",
+        "**Verifica suggerita:** rieseguire la raccolta e confermare lo stato dopo aver applicato ogni raccomandazione.",
+    ),
+    "Reconciliação de Pods": ("Pod reconciliation", "Reconciliación de Pods", "Riconciliazione dei Pod"),
+    "Nó": ("Node", "Nodo", "Nodo"),
+    "Região": ("Region", "Región", "Regione"),
+    "Recursos alloc": ("Allocated resources", "Recursos asignables", "Risorse allocate"),
+    "Recursos": ("Resources", "Recursos", "Risorse"),
+    "Validação sugerida: confirme os achados com evidências atuais de runtime, métricas históricas e responsáveis pelos workloads.": (
+        "Suggested validation: confirm findings with current runtime evidence, historical metrics, and workload owners.",
+        "Validación sugerida: confirme los hallazgos con evidencias actuales de runtime, métricas históricas y responsables de los workloads.",
+        "Verifica suggerita: confermare i risultati con evidenze runtime attuali, metriche storiche e responsabili dei workload.",
+    ),
+    "no inventário da Seção 3 e": ("in the Section 3 inventory and", "en el inventario de la Sección 3 y", "nell'inventario della Sezione 3 e"),
+    "distintos na tabela de logs da Seção 11.": ("distinct in the Section 11 logs table.", "distintos en la tabla de logs de la Sección 11.", "distinti nella tabella dei log della Sezione 11."),
+    "Pods sem entrada de log (avulsos/órfãos ou sem coleta)": (
+        "Pods without log entries (standalone/orphaned or not collected)",
+        "Pods sin entrada de log (independientes/huérfanos o sin recopilación)",
+        "Pod senza voce di log (isolati/orfani o non raccolti)",
+    ),
+    "Pods presentes apenas nos logs": ("Pods present only in logs", "Pods presentes solo en los logs", "Pod presenti solo nei log"),
+    "Pods de Jobs concluídos": ("Pods from completed Jobs", "Pods de Jobs completados", "Pod di Job completati"),
+    "ajuste de memory request": ("memory request adjustment", "ajuste del request de memoria", "adeguamento della request di memoria"),
+    "probes de saúde": ("health probes", "probes de salud", "health probe"),
+    "distribuição de réplicas e scheduling": ("replica distribution and scheduling", "distribución de réplicas y scheduling", "distribuzione delle repliche e scheduling"),
+    "hardening de Routes/TLS": ("Routes/TLS hardening", "reforzamiento de Routes/TLS", "rafforzamento di Route/TLS"),
+    "atualização de Operators (OLM)": ("Operator upgrades (OLM)", "actualización de Operators (OLM)", "aggiornamento degli Operator (OLM)"),
+    "tratamento dos Events Warning correlacionados": ("handling of correlated Warning Events", "gestión de los Eventos Warning correlacionados", "gestione degli Eventi Warning correlati"),
+    "revisão de CPU request ou definição inicial de requests/limits": (
+        "CPU request review or initial requests/limits definition",
+        "revisión del request de CPU o definición inicial de requests/limits",
+        "revisione della request CPU o definizione iniziale di request/limit",
+    ),
+    "Priorizar": ("Prioritize", "Priorizar", "Dare priorità a"),
+    "Revisar findings detalhados nas seções analíticas para próximos passos.": (
+        "Review detailed findings in the analytical sections for next steps.",
+        "Revisar los hallazgos detallados en las secciones analíticas para los próximos pasos.",
+        "Rivedere i risultati dettagliati nelle sezioni analitiche per i prossimi passi.",
+    ),
+    "O snapshot indica CPU com reserva provavelmente acima do necessário em um ou mais workloads, enquanto memória pode estar abaixo do uso real observado.": (
+        "The snapshot indicates that CPU reservation is probably above requirement for one or more workloads, while memory may be below observed actual usage.",
+        "La instantánea indica que la reserva de CPU probablemente es superior a la necesaria en uno o varios workloads, mientras que la memoria puede estar por debajo del uso real observado.",
+        "Lo snapshot indica che la riserva CPU è probabilmente superiore al necessario per uno o più workload, mentre la memoria potrebbe essere inferiore all'utilizzo effettivo osservato.",
+    ),
+    "Há indícios de memória subdimensionada em relação ao uso medido.": (
+        "There are indications of memory underprovisioning relative to measured usage.",
+        "Hay indicios de memoria infraaprovisionada en relación con el uso medido.",
+        "Ci sono indicazioni di memoria sottodimensionata rispetto all'utilizzo misurato.",
+    ),
+    "Há oportunidades de revisão de CPU request com base no uso medido.": (
+        "There are CPU request review opportunities based on measured usage.",
+        "Hay oportunidades para revisar el request de CPU según el uso medido.",
+        "Esistono opportunità di revisione della request CPU in base all'utilizzo misurato.",
+    ),
+    "Os workloads não declaram CPU request; a prioridade é estabelecer requests e limits iniciais de CPU e memória com base em uso observado.": (
+        "Workloads do not declare CPU requests; priority is establishing initial CPU and memory requests and limits based on observed usage.",
+        "Los workloads no declaran request de CPU; la prioridad es establecer requests y limits iniciales de CPU y memoria según el uso observado.",
+        "I workload non dichiarano request CPU; la priorità è stabilire request e limit iniziali di CPU e memoria in base all'utilizzo osservato.",
+    ),
+    "Revisar findings de recursos para ajustes pontuais.": (
+        "Review resource findings for targeted adjustments.",
+        "Revisar los hallazgos de recursos para ajustes puntuales.",
+        "Rivedere i risultati delle risorse per adeguamenti mirati.",
+    ),
 }
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
+    (
+        r"O namespace (`[^`]+`) apresenta \*\*1 workloads\*\* analisados\.",
+        (
+            r"Namespace \1 has **1 analyzed workload**.",
+            r"El namespace \1 tiene **1 workload analizado**.",
+            r"Il namespace \1 presenta **1 workload analizzato**.",
+        ),
+    ),
+    (
+        r"O namespace (`[^`]+`) apresenta \*\*(\d+) workloads\*\* analisados\.",
+        (
+            r"Namespace \1 has **\2 analyzed workloads**.",
+            r"El namespace \1 tiene **\2 workloads analizados**.",
+            r"Il namespace \1 presenta **\2 workload analizzati**.",
+        ),
+    ),
+    (
+        r"Foram registrados (\d+) finding\(s\) CRITICAL e (\d+) HIGH\.",
+        (
+            r"\1 CRITICAL finding(s) and \2 HIGH findings were recorded.",
+            r"Se registraron \1 hallazgo(s) CRITICAL y \2 HIGH.",
+            r"Sono stati registrati \1 risultato/i CRITICAL e \2 HIGH.",
+        ),
+    ),
     (
         r"(\d+) Evento\(s\) Warning (`[^`]+`) em (`[^`]+`) \(contagem acumulada (\d+)\)\.",
         (
