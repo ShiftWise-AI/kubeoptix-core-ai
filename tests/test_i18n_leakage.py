@@ -231,6 +231,17 @@ def test_generated_en_us_report_has_no_portuguese_keywords(
     )
     bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=True)
     report = MarkdownReportGenerator("en-US").generate(bundle)
+    forbidden_substrings = (
+        "Grupos com um único workload",
+        "PVC referenciado não encontrado",
+        "possui 2 pods no node",
+        "Workload com dependência interna e sem readiness/startup guard",
+        "Adicionar",
+    )
+    assert not [
+        substring for substring in forbidden_substrings
+        if substring in report
+    ]
     keywords = (
         "não ",
         "com ",
