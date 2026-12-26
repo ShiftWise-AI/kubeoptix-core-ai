@@ -1059,6 +1059,7 @@ def _workloads_tables(workloads: tuple[Workload, ...]) -> tuple[str, str]:
 def _placement_table(
     workloads: tuple[Workload, ...],
     nodes: tuple[WorkNode, ...],
+    locale: str = "pt-BR",
 ) -> str:
     node_map = _node_by_name(nodes)
     rows: list[tuple[str, ...]] = []
@@ -1081,12 +1082,18 @@ def _placement_table(
             "(arquivos de Pod ausentes ou sem `status.hostIP`/`spec.nodeName`).\n"
         )
     return _md_table(
-        ("Pod", "Workload", "Nó", "Papel do nó", "QoS (pod)"),
+        (
+            "Pod",
+            "Workload",
+            translate_report("Nó", locale),
+            translate_report("Papel do nó", locale),
+            translate_report("QoS (pod)", locale),
+        ),
         rows,
     )
 
 
-def _runtime_metrics_table(workloads: tuple[Workload, ...]) -> str:
+def _runtime_metrics_table(workloads: tuple[Workload, ...], locale: str) -> str:
     """Tabela de *usage* (PodMetrics) — nunca confundir com request/limit."""
     rows: list[tuple[str, ...]] = []
     for wl in workloads:
@@ -1104,16 +1111,27 @@ def _runtime_metrics_table(workloads: tuple[Workload, ...]) -> str:
                     )
                 )
     if not rows:
-        return (
-            "Métricas de runtime (CPU/memory **usage**) não disponíveis nos "
-            "dados coletados.\n"
+        return translate_report(
+            "Métricas de runtime (CPU/memory **usage**) não disponíveis nos dados coletados.\n",
+            locale,
         )
     intro = (
-        "> Valores abaixo são **uso real medido** (fonte: `pods.metrics.k8s.io`), "
-        "snapshot pontual — **não** são requests nem limits configurados.\n\n"
+        "> "
+        + translate_report(
+            "Valores abaixo são **uso real medido** (fonte: `pods.metrics.k8s.io`), snapshot pontual — **não** são requests nem limits configurados.\n",
+            locale,
+        )
+        + "\n"
     )
     return intro + _md_table(
-        ("Pod", "Workload", "Container", "CPU usage", "Mem usage", "Timestamp"),
+        (
+            "Pod",
+            "Workload",
+            translate_report("Container", locale),
+            translate_report("CPU usage", locale),
+            translate_report("Mem usage", locale),
+            translate_report("Timestamp", locale),
+        ),
         rows,
         (":---", ":---", ":---", "---:", "---:", ":---"),
     )
@@ -3864,15 +3882,15 @@ def _pod_inventory_log_reconciliation(ctx: AnalysisContext, locale: str) -> str:
     return " ".join(parts)
 
 
-def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
+def _pod_logs_table(logs: tuple[PodLogSummary, ...], locale: str = "pt-BR") -> str:
     if not logs:
-        return "_Nenhum log de pod coletado._\n"
+        return translate_report("_Nenhum log de pod coletado._\n", locale)
     rows: list[tuple[str, ...]] = []
     for log in logs:
         levels = ", ".join(f"{k}:{v}" for k, v in sorted(log.levels.items())) or "—"
         container = f"`{log.container_name}`" if log.container_name else "—"
         if log.container_name and log.file_path.endswith(".previous.log"):
-            container += " (amostra anterior)"
+            container += " (" + translate_report("amostra anterior", locale) + ")"
         rows.append(
             (
                 f"`{log.pod_name}`",
@@ -3883,7 +3901,13 @@ def _pod_logs_table(logs: tuple[PodLogSummary, ...]) -> str:
             )
         )
     return _md_table(
-        ("Pod", "Container", "Linhas", "Estado da coleta", "Níveis detectados"),
+        (
+            "Pod",
+            translate_report("Container", locale),
+            translate_report("Linhas", locale),
+            translate_report("Estado da coleta", locale),
+            translate_report("Níveis detectados", locale),
+        ),
         rows,
     )
 
@@ -3912,7 +3936,7 @@ def _events_summary_table(events: tuple[EventSpec, ...]) -> str:
     )
 
 
-def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
+def _worknodes_inventory_table(nodes: tuple[WorkNode, ...], locale: str) -> str:
     if not nodes:
         return "_Nenhum worknode no dump._\n"
     rows: list[tuple[str, ...]] = []
@@ -3940,19 +3964,19 @@ def _worknodes_inventory_table(nodes: tuple[WorkNode, ...]) -> str:
         )
     return _md_table(
         (
-            "Nó",
+            translate_report("Nó", locale),
             "Pool",
-            "Região",
-            "Zona",
+            translate_report("Região", locale),
+            translate_report("Zona", locale),
             "Datacenter",
-            "Papel",
-            "Recursos alloc",
+            translate_report("Papel", locale),
+            translate_report("Recursos alloc", locale),
         ),
         rows,
     )
 
 
-def _worknodes_role_summary(nodes: tuple[WorkNode, ...]) -> str:
+def _worknodes_role_summary(nodes: tuple[WorkNode, ...], locale: str) -> str:
     if not nodes:
         return ""
     counts: Counter[tuple[str, str]] = Counter()
@@ -3962,7 +3986,14 @@ def _worknodes_role_summary(nodes: tuple[WorkNode, ...]) -> str:
         (dc, role, str(count))
         for (dc, role), count in sorted(counts.items())
     ]
-    return _md_table(("Datacenter", "Papel", "Nós"), rows)
+    return _md_table(
+        (
+            "Datacenter",
+            translate_report("Papel", locale),
+            translate_report("Nós", locale),
+        ),
+        rows,
+    )
 
 
 def _dc_placement_table(
@@ -4468,7 +4499,7 @@ class MarkdownReportGenerator:
             "",
             "### Worknodes e topologia",
             "",
-            _worknodes_inventory_table(ctx.nodes),
+            _worknodes_inventory_table(ctx.nodes, self._locale),
             "",
             "### Distribuição observada por datacenter",
             "",
@@ -4532,9 +4563,9 @@ class MarkdownReportGenerator:
             "",
             "### Métricas, logs e coleta",
             "",
-            _runtime_metrics_table(ctx.workloads),
+            _runtime_metrics_table(ctx.workloads, self._locale),
             "",
-            _pod_logs_table(ctx.pod_logs),
+            _pod_logs_table(ctx.pod_logs, self._locale),
             "",
             "### Events relevantes",
             "",
@@ -4682,9 +4713,9 @@ class MarkdownReportGenerator:
                 for path in diag.processed_files[:50]
             ),
             "",
-            _worknodes_role_summary(ctx.nodes),
+            _worknodes_role_summary(ctx.nodes, self._locale),
             "",
-            _placement_table(ctx.workloads, ctx.nodes),
+            _placement_table(ctx.workloads, ctx.nodes, self._locale),
             "",
             "## Apêndice E — Evidências detalhadas por finding",
             "",

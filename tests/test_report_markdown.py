@@ -134,6 +134,13 @@ def test_generated_report_has_no_portuguese_leaks(
     for term in portuguese_terms:
         assert term not in report
 
+    runtime_headers = {
+        "en-US": ("Pod", "Workload", "Container", "CPU usage", "Memory usage", "Timestamp"),
+        "es-ES": ("Pod", "Workload", "Contenedor", "Uso de CPU", "Uso de memoria", "Timestamp"),
+        "it-IT": ("Pod", "Workload", "Container", "Utilizzo CPU", "Utilizzo memoria", "Timestamp"),
+    }[locale]
+    assert "| " + " | ".join(runtime_headers) + " |" in report
+
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_section14_subsections_and_caption(
