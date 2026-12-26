@@ -78,6 +78,14 @@ def test_chart_catalog_has_all_keys_in_every_locale() -> None:
             assert all(figure.values())
 
 
+def test_report_message_catalog_has_strict_locale_parity() -> None:
+    for source, translations in i18n.REPORT_MESSAGES.items():
+        assert isinstance(source, str) and source
+        assert isinstance(translations, tuple)
+        assert len(translations) == 3
+        assert all(isinstance(target, str) and target for target in translations)
+
+
 @pytest.mark.parametrize(
     ("locale", "number", "percent", "severity", "ready"),
     [
