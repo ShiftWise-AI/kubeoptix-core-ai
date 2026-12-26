@@ -1406,7 +1406,11 @@ def _proposed_namespaces_section(
             include_sources=include_sources,
         )
     if isolated:
-        lines.append("_Grupos com um único workload sem vínculos adicionais aparecem apenas na tabela._")
+        caption = translate_report(
+            "Grupos com um único workload sem vínculos adicionais aparecem apenas na tabela.",
+            locale,
+        )
+        lines.append(f"_{caption}_")
     return "\n".join(lines)
 
 

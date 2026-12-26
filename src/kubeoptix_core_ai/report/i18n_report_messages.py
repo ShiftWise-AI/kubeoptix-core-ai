@@ -2609,6 +2609,41 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Request total de memoria por pod (MiB)",
         "Request di memoria totale per pod (MiB)",
     ),
+    "PVC referenciado não encontrado na coleta": (
+        "Referenced PVC not found in collection",
+        "PVC referenciado no encontrado en la recopilación",
+        "PVC referenziato non trovato nella raccolta",
+    ),
+    "O workload pode não montar o volume ou a referência pode apontar para outro namespace.": (
+        "The workload may fail to mount the volume, or the reference may point to another namespace.",
+        "Es posible que el workload no pueda montar el volumen o que la referencia apunte a otro namespace.",
+        "Il workload potrebbe non riuscire a montare il volume oppure il riferimento potrebbe puntare a un altro namespace.",
+    ),
+    "Confirmar o PVC referenciado no namespace e corrigir a referência ou restaurar o PVC necessário.": (
+        "Confirm the PVC in the namespace and correct the reference or restore the required PVC.",
+        "Confirmar el PVC en el namespace y corregir la referencia o restaurar el PVC necesario.",
+        "Confermare il PVC nel namespace e correggere il riferimento o ripristinare il PVC necessario.",
+    ),
+    "A existência do PVC fora do namespace ou em uma fonte não coletada não pode ser determinada.": (
+        "The PVC's existence outside the namespace or in an uncollected source cannot be determined.",
+        "No se puede determinar si el PVC existe fuera del namespace o en una fuente no recopilada.",
+        "Non è possibile determinare l'esistenza del PVC al di fuori del namespace o in una fonte non raccolta.",
+    ),
+    "Workload com dependência interna e sem readiness/startup guard": (
+        "Workload with an internal dependency and no readiness/startup guard",
+        "Workload con dependencia interna y sin protección de readiness/startup",
+        "Workload con dipendenza interna e senza protezione readiness/startup",
+    ),
+    "A app pode entrar em serviço antes que o backend esteja pronto, resultando em DNS, timeout ou 5xx em transições de deploy.": (
+        "The application may enter service before the backend is ready, resulting in DNS errors, timeouts or 5xx responses during deployment transitions.",
+        "La aplicación puede entrar en servicio antes de que el backend esté listo, lo que puede provocar errores DNS, timeouts o respuestas 5xx durante las transiciones de despliegue.",
+        "L'applicazione potrebbe entrare in servizio prima che il backend sia pronto, causando errori DNS, timeout o risposte 5xx durante le transizioni di deployment.",
+    ),
+    "Adicionar `readinessProbe` e, quando necessário, `startupProbe` para garantir que o container só receba tráfego após a dependência interna estar pronta.": (
+        "Add a `readinessProbe` and, when needed, a `startupProbe` so the container receives traffic only after the internal dependency is ready.",
+        "Añadir `readinessProbe` y, cuando sea necesario, `startupProbe` para que el contenedor solo reciba tráfico cuando la dependencia interna esté lista.",
+        "Aggiungere `readinessProbe` e, se necessario, `startupProbe` affinché il container riceva traffico solo quando la dipendenza interna è pronta.",
+    ),
 }
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
@@ -3178,6 +3213,14 @@ REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
         ),
     ),
     (
+        r"`([^`]+)` possui (\d+) pods no nó `([^`]+)`, já declara regras de distribuição, mas o cluster possui apenas (\d+) worker node\.",
+        (
+            r"`\1` has \2 pods on node `\3` and already defines distribution rules, but the cluster has only \4 worker node.",
+            r"`\1` tiene \2 pods en el nodo `\3` y ya define reglas de distribución, pero el cluster solo tiene \4 worker node.",
+            r"`\1` ha \2 pod sul nodo `\3` e definisce già regole di distribuzione, ma il cluster ha solo \4 worker node.",
+        ),
+    ),
+    (
         r"`([^`]+)` possui (\d+) pods? no (?:nó|node) (`[^`]+`)\.",
         (
             r"`\1` has \2 pods on node \3.",
@@ -3191,6 +3234,22 @@ REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
             r"ReadWriteOnce PVC `\1` is referenced by multiple workloads: \2.",
             r"El PVC ReadWriteOnce `\1` está referenciado por varios workloads: \2.",
             r"Il PVC ReadWriteOnce `\1` è referenziato da più workload: \2.",
+        ),
+    ),
+    (
+        r"O volume `([^`]+)` referencia PVC `([^`]+)`, ausente dos PVCs coletados\.",
+        (
+            r"Volume `\1` references PVC `\2`, which is missing from the collected PVCs.",
+            r"El volumen `\1` hace referencia al PVC `\2`, que no se encontró entre los PVC recopilados.",
+            r"Il volume `\1` fa riferimento al PVC `\2`, non presente tra i PVC raccolti.",
+        ),
+    ),
+    (
+        r"O workload (`[^`]+`) depende de serviços internos (`[^`]+`) mas alguns containers não possuem `readinessProbe`/`startupProbe`, o que aumenta risco de ordem de startup e falha de dependência\.",
+        (
+            r"Workload \1 depends on internal services \2, but some containers lack `readinessProbe`/`startupProbe`, increasing the risk of startup ordering issues and dependency failures.",
+            r"El workload \1 depende de servicios internos \2, pero algunos contenedores no tienen `readinessProbe`/`startupProbe`, lo que aumenta el riesgo de problemas en el orden de inicio y fallos de dependencias.",
+            r"Il workload \1 dipende da servizi interni \2, ma alcuni container non hanno `readinessProbe`/`startupProbe`, aumentando il rischio di problemi nell'ordine di avvio e di errori nelle dipendenze.",
         ),
     ),
     (

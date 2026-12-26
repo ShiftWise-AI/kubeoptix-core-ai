@@ -100,6 +100,16 @@ PT_FORBIDDEN_MARKERS = (
     "Nenhum container do namespace possui métricas válidas",
     "CPU e memória reais não podem ser usadas para dimensionamento",
     "Grupos com um único workload",
+    "PVC referenciado não encontrado",
+    "ausente dos PVCs coletados",
+    "pode não montar o volume",
+    "A existência do PVC fora do namespace",
+    "já declara regras de distribuição",
+    "mas o cluster possui apenas",
+    "Workload com dependência interna e sem readiness/startup guard",
+    "depende de serviços internos",
+    "A app pode entrar em serviço antes que o backend",
+    "Adicionar `readinessProbe` e, quando necessário, `startupProbe`",
     "Ingress regra 1",
     "Scope permitido:",
     "Condição ScalingActive:",
@@ -209,6 +219,40 @@ def test_generated_report_has_no_pt_br_markers(
         assert "| Domain | State | Reason | Effect on conclusion |" not in report
         assert "Runtime metrics" not in report
         assert "Suggested namespace redistribution" not in report
+
+
+def test_generated_en_us_report_has_no_portuguese_keywords(
+    analysis_tree: Path,
+    tmp_path: Path,
+) -> None:
+    config = AnalyzerConfig(
+        workloads_base=analysis_tree,
+        worknodes_path=tmp_path / "worknodes",
+    )
+    bundle = AssessmentPipeline(config).run(EXAMPLE_NAMESPACE, enable_ml=True)
+    report = MarkdownReportGenerator("en-US").generate(bundle)
+    keywords = (
+        "não ",
+        "com ",
+        "para ",
+        "apenas ",
+        "possui ",
+        "dependência",
+        "referenciado",
+        "ausente",
+        "Adicionar",
+        "único",
+        "vínculos",
+        "regras",
+    )
+
+    leaks = [
+        (keyword, line)
+        for line in report.splitlines()
+        for keyword in keywords
+        if keyword.casefold() in line.casefold()
+    ]
+    assert not leaks, f"Portuguese keywords in en-US report: {leaks}"
 
 
 @pytest.mark.parametrize(
@@ -477,6 +521,16 @@ def test_remaining_finding_fragments_are_localized(locale: str) -> None:
         "Memory request total por pod",
         "Replicas desejadas do workload",
         "Percentis calculados em 3 workloads de outros namespaces do mesmo dump. Outlier estatístico ≠ defeito.",
+        "PVC referenciado não encontrado na coleta",
+        "O volume `volume-data` referencia PVC `claim-data`, ausente dos PVCs coletados.",
+        "O workload pode não montar o volume ou a referência pode apontar para outro namespace.",
+        "Confirmar o PVC referenciado no namespace e corrigir a referência ou restaurar o PVC necessário.",
+        "A existência do PVC fora do namespace ou em uma fonte não coletada não pode ser determinada.",
+        "Workload com dependência interna e sem readiness/startup guard",
+        "O workload `backend` depende de serviços internos `database` mas alguns containers não possuem `readinessProbe`/`startupProbe`, o que aumenta risco de ordem de startup e falha de dependência.",
+        "A app pode entrar em serviço antes que o backend esteja pronto, resultando em DNS, timeout ou 5xx em transições de deploy.",
+        "Adicionar `readinessProbe` e, quando necessário, `startupProbe` para garantir que o container só receba tráfego após a dependência interna estar pronta.",
+        "`api` possui 2 pods no nó `worker-1`, já declara regras de distribuição, mas o cluster possui apenas 1 worker node.",
     ))
 
     translated = translate_report(source, locale)
