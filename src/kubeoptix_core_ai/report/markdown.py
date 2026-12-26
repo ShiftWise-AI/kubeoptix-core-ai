@@ -2281,10 +2281,11 @@ def _ml_insights_section(
             + f", {labels['role']}=`{role}`, {labels['excluding']})"
         )
         deviation_text = "; ".join(deviations)
+        reference = f" ({translate_report('ver', locale)} {links})" if links else ""
         blocks.append(
             f"- **{labels['fleet']} ({scope_text}):** "
             f"{deviation_text}"
-            f"{f' (ver {links})' if links else ''}"
+            f"{reference}"
         )
 
     anomaly_findings = tuple(finding for finding in ml_findings if finding.category == "MLANOM")
@@ -2321,10 +2322,11 @@ def _ml_insights_section(
                     summary += f"; {labels['features']}: {features_value}"
                 summaries.append(summary)
             links = _ml_finding_links(scoped, "MLANOM")
+            reference = f" ({translate_report('ver', locale)} {links})" if links else ""
             blocks.append(
                 f"- **{labels['anomaly']} ({label}):** "
                 f"{'; '.join(summaries)}"
-                f"{f' (ver {links})' if links else ''}"
+                f"{reference}"
             )
 
     cluster_findings = tuple(finding for finding in ml_findings if finding.category == "MLCLUST")
@@ -2352,11 +2354,12 @@ def _ml_insights_section(
         elif singletons:
             detail = f"{labels['singleton']}: {', '.join(sorted(set(singletons)))}"
         links = _ml_finding_links(cluster_findings, "MLCLUST")
+        reference = f" ({translate_report('ver', locale)} {links})" if links else ""
         blocks.append(
             f"- **{labels['cluster']} (K-Means, `k={k_value}`):** "
             f"{detail}"
             f"{f'; {labels['singleton']}: ' + ', '.join(sorted(set(singletons))) if singletons and compositions else ''}"
-            f"{f' (ver {links})' if links else ''}"
+            f"{reference}"
         )
 
     similarity_findings = tuple(finding for finding in ml_findings if finding.category == "MLSIM")
@@ -2374,10 +2377,11 @@ def _ml_insights_section(
                 )
             pairs.append(pair_text)
         links = _ml_finding_links(similarity_findings, "MLSIM")
+        reference = f" ({translate_report('ver', locale)} {links})" if links else ""
         blocks.append(
             f"- **{labels['similarity']} ({labels['cosine']}):** "
             f"{labels['convergence']} entre {', '.join(pairs)}"
-            f"{f' (ver {links})' if links else ''}"
+            f"{reference}"
         )
 
     runtime_present = any(workload.metrics for workload in workloads)
@@ -2444,13 +2448,8 @@ def _prioritized_findings_section(
         blocks.extend([f"#### {primary.id}", ""])
         if count > 1:
             ids_line = ", ".join(f"`{item.id}`" for item in group)
-            occurrences = (
-                "occurrences" if locale.startswith("en")
-                else "ocurrencias" if locale.startswith("es")
-                else "occorrenze" if locale.startswith("it")
-                else "ocorrências"
-            )
-            blocks.extend([f"> **{count} {occurrences} agrupadas:** {ids_line}", ""])
+            occurrence_label = translate_report("ocorrências agrupadas", locale)
+            blocks.extend([f"> **{count} {occurrence_label}:** {ids_line}", ""])
         blocks.extend([
             _md_table(
                 ("Categoria", "Severidade", "Confiança", "Estado da evidência", "Ocorrências"),
@@ -3066,12 +3065,13 @@ def _executive_narrative(
         ml_count = sum(1 for f in report.findings if f.category in _ML_CATEGORIES)
         if ml_count:
             ml_label = (
-                "indício estatístico" if ml_count == 1 else "indícios estatísticos"
+                "indício estatístico complementar — interpretar como hipótese para investigação, não como defeito confirmado."
+                if ml_count == 1
+                else "indícios estatísticos complementares — interpretar como hipóteses para investigação, não como defeitos confirmados."
             )
             themes.append(
-                f"1. **Sinais ML locais**: {ml_count} {ml_label} "
-                "complementares — interpretar como hipóteses para investigação, "
-                "não como defeitos confirmados."
+                f"1. **{translate_report('Sinais ML locais', locale)}**: "
+                f"{ml_count} {translate_report(ml_label, locale)}"
             )
 
     if not themes:
@@ -3930,7 +3930,7 @@ def _pod_logs_table(logs: tuple[PodLogSummary, ...], locale: str = "pt-BR") -> s
     )
 
 
-def _events_summary_table(events: tuple[EventSpec, ...]) -> str:
+def _events_summary_table(events: tuple[EventSpec, ...], locale: str) -> str:
     if not events:
         return "_Nenhum Event coletado no dump deste namespace._\n"
 
@@ -3949,8 +3949,14 @@ def _events_summary_table(events: tuple[EventSpec, ...]) -> str:
     ]
     return (
         intro
-        + "\n**Reasons Warning (contagem acumulada):**\n\n"
-        + _md_table(("Reason", "Count"), reason_rows)
+        + f"\n**{translate_report('Reasons Warning (contagem acumulada)', locale)}:**\n\n"
+        + _md_table(
+            (
+                translate_report("Motivo", locale),
+                translate_report("Qtd.", locale),
+            ),
+            reason_rows,
+        )
     )
 
 
@@ -4587,7 +4593,7 @@ class MarkdownReportGenerator:
             "",
             "### Events relevantes",
             "",
-            _events_summary_table(ctx.events),
+            _events_summary_table(ctx.events, self._locale),
             (
                 "\n\n" + _format_figure_block(
                     "Como os eventos `Warning` coletados se relacionam com falhas de "

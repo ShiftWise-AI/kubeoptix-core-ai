@@ -46,6 +46,66 @@ REPORT_INTRO_MESSAGES: dict[str, tuple[str, str, str]] = {
 }
 
 REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
+    "Risco potencial de indisponibilidade durante rollout, eviction ou falha de nó; criticidade de serviço condiciona a severidade e o snapshot não comprova downtime efetivo.": (
+        "Potential risk of unavailability during rollout, eviction or node failure; service criticality determines severity and the snapshot does not prove actual downtime.",
+        "Riesgo potencial de indisponibilidad durante el rollout, eviction o una falla del nodo; la criticidad del servicio condiciona la severidad y la instantánea no demuestra tiempo de indisponibilidad efectivo.",
+        "Rischio potenziale di indisponibilità durante rollout, eviction o guasto del nodo; la criticità del servizio condiziona la gravità e lo snapshot non dimostra downtime effettivo.",
+    ),
+    "Réplica única é uma exposição de configuração, não prova de indisponibilidade atual.": (
+        "A single replica is a configuration exposure and does not prove current unavailability.",
+        "Una única réplica es una exposición de configuración y no demuestra indisponibilidad actual.",
+        "Una singola replica è una esposizione della configurazione e non dimostra indisponibilità attuale.",
+    ),
+    "As restrições efetivas de UID, GID, capabilities e host não são conhecidas.": (
+        "The effective UID, GID, capabilities and host restrictions are unknown.",
+        "Las restricciones efectivas de UID, GID, capabilities y host no se conocen.",
+        "Le restrizioni effettive di UID, GID, capabilities e host non sono conosciute.",
+    ),
+    "Coletar a definição do SecurityContextConstraints observado.": (
+        "Collect the definition of the observed SecurityContextConstraints.",
+        "Recopilar la definición del SecurityContextConstraints observado.",
+        "Raccogliere la definizione del SecurityContextConstraints osservato.",
+    ),
+    "Os privilégios efetivos da identity não podem ser determinados.": (
+        "The effective identity privileges cannot be determined.",
+        "Los privilegios efectivos de la identity no pueden determinarse.",
+        "I privilegi effettivi della identity non possono essere determinati.",
+    ),
+    "Coletar o Role ou ClusterRole referenciado pelo binding.": (
+        "Collect the Role or ClusterRole referenced by the binding.",
+        "Recopilar el Role o ClusterRole referenciado por el binding.",
+        "Raccogliere il Role o ClusterRole referenziato dal binding.",
+    ),
+    "O binding foi resolvido, mas a autorização não está completa.": (
+        "The binding was resolved, but authorization is not complete.",
+        "El binding se resolvió, pero la autorización no está completa.",
+        "Il binding è stato risolto, ma l'autorizzazione non è completa.",
+    ),
+    "Avaliar aumento de réplicas; distribuição topológica entre nós.": (
+        "Evaluate increasing replicas and topological distribution across nodes.",
+        "Evaluar el aumento de réplicas y la distribución topológica entre nodos.",
+        "Valutare l'aumento delle repliche e la distribuzione topologica tra i nodi.",
+    ),
+    "A SCC efetiva `restricted-v2` foi observada no Pod, mas sua definição não está disponível.": (
+        "The effective SCC `restricted-v2` was observed in the Pod, but its definition is unavailable.",
+        "La SCC efectiva `restricted-v2` se observó en el Pod, pero su definición no está disponible.",
+        "La SCC effettiva `restricted-v2` è stata osservata nel Pod, ma la sua definizione non è disponibile.",
+    ),
+    "Ausência de limit pode permitir consumo ilimitado de CPU no nó.": (
+        "The absence of a limit may allow unlimited CPU consumption on the node.",
+        "La ausencia de limit puede permitir consumo ilimitado de CPU en el nodo.",
+        "L'assenza di limit può consentire un consumo illimitato di CPU sul nodo.",
+    ),
+    "Pod pode ser classificado como BestEffort para memória.": (
+        "The Pod may be classified as BestEffort for memory.",
+        "El Pod puede clasificarse como BestEffort para memoria.",
+        "Il Pod può essere classificato come BestEffort per memoria.",
+    ),
+    "Definir memory limit para evitar pressão no nó.": (
+        "Define a memory limit to avoid node pressure.",
+        "Defina un limit de memoria para evitar presión en el nodo.",
+        "Definire un limit di memoria per evitare pressione sul nodo.",
+    ),
     "Não determinado com os dados disponíveis.": (
         "Not determined with the available data.",
         "No determinado con los datos disponibles.",
@@ -83,6 +143,30 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     ),
     "nó worker": ("worker node", "nodo worker", "nodo worker"),
     "nós worker": ("worker nodes", "nodos worker", "nodi worker"),
+    "nó": ("node", "nodo", "nodo"),
+    "nós": ("nodes", "nodos", "nodi"),
+    "Uso/backup": ("Usage/backup", "Uso/copia de seguridad", "Utilizzo/backup"),
+    "Status do router": ("Router status", "Estado del router", "Stato del router"),
+    "Origem": ("Source", "Origen", "Origine"),
+    "Destino": ("Destination", "Destino", "Destinazione"),
+    "Operador": ("Operator", "Operador", "Operatore"),
+    "CSV instalado": ("Installed CSV", "CSV instalado", "CSV installato"),
+    "Versão": ("Version", "Versión", "Versione"),
+    "Package (canal)": ("Package (channel)", "Paquete (canal)", "Pacchetto (canale)"),
+    "unidade": ("unit", "unidad", "unità"),
+    "unidades": ("units", "unidades", "unità"),
+    "disrupções": ("disruptions", "interrupciones", "interruzioni"),
+    "Sem topologia": ("No topology", "Sin topología", "Senza topologia"),
+    "Reasons Warning (contagem acumulada)": (
+        "Warning Reasons (cumulative count)",
+        "Razones Warning (conteo acumulado)",
+        "Motivi Warning (conteggio cumulativo)",
+    ),
+    "Comparação com `currentCSV` do **canal padrão** do PackageManifest. Não há Subscription neste dump; o canal realmente instalado pode diferir do default.": (
+        "Compared with `currentCSV` from the PackageManifest's **default channel**. No Subscription is present in this dump; the actually installed channel may differ from the default.",
+        "Comparación con `currentCSV` del **canal predeterminado** del PackageManifest. No hay Subscription en este volcado; el canal realmente instalado puede diferir del predeterminado.",
+        "Confronto con `currentCSV` del **canale predefinito** del PackageManifest. In questo dump non è presente alcuna Subscription; il canale effettivamente installato può differire da quello predefinito.",
+    ),
     "**Operators (OLM)**: {operators} com versão atrás do canal padrão do catálogo — upgrade é ação de cluster admin quando o CSV está `Copied`.": (
         "**Operators (OLM)**: {operators} behind the catalog's default channel version — a cluster admin handles upgrades when the CSV is `Copied`.",
         "**Operadores (OLM)**: {operators} por detrás de la versión del canal predeterminado del catálogo; el administrador del clúster gestiona la actualización cuando el CSV está `Copied`.",
@@ -94,6 +178,7 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     "Ocorrências": ("Occurrences", "Ocurrencias", "Occorrenze"),
     "ocorrências agrupadas": ("grouped occurrences", "ocurrencias agrupadas", "occorrenze raggruppate"),
     "ocorrências": ("occurrences", "ocurrencias", "occorrenze"),
+    "ver": ("see", "ver", "vedi"),
     "Recursos afetados": ("Affected resources", "Recursos afectados", "Risorse interessate"),
     "(container:": ("(container:", "(contenedor:", "(container:"),
     "Regra / IDs": ("Rule / IDs", "Regla / ID", "Regola / ID"),
@@ -927,6 +1012,21 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "Consultar la calidad y completitud de la recopilación.",
         "Consultare la qualità e la completezza della raccolta.",
     ),
+    "CRDs não coletados ou vazios podem ocultar estado de operadores e recursos de plataforma.": (
+        "Uncollected or empty CRDs may hide operator and platform resource state.",
+        "Los CRD no recopilados o vacíos pueden ocultar el estado de los operadores y los recursos de la plataforma.",
+        "I CRD non raccolti o vuoti possono nascondere lo stato degli operatori e delle risorse della piattaforma.",
+    ),
+    "Nenhum container do namespace possui métricas válidas utilizáveis em PodMetrics.": (
+        "No namespace container has valid metrics available in PodMetrics.",
+        "Ningún contenedor del namespace tiene métricas válidas utilizables en PodMetrics.",
+        "Nessun container del namespace dispone di metriche valide utilizzabili in PodMetrics.",
+    ),
+    "CPU e memória reais não podem ser usadas para dimensionamento; a análise fica limitada a requests e limits declarados.": (
+        "Actual CPU and memory usage cannot be used for sizing; the analysis is limited to declared requests and limits.",
+        "El uso real de CPU y memoria no puede utilizarse para el dimensionamiento; el análisis se limita a los requests y limits declarados.",
+        "L'utilizzo effettivo di CPU e memoria non può essere usato per il dimensionamento; l'analisi è limitata a request e limit dichiarate.",
+    ),
     "não comprova pressão persistente nem série histórica de picos.": (
         "does not prove persistent pressure or a historical series of peaks.",
         "no demuestra presión persistente ni una serie histórica de picos.",
@@ -1452,6 +1552,16 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "concentrazione di repliche o placement fuori dal pool previsto: valutare nodeSelector, podAntiAffinity e topologySpreadConstraints.",
     ),
     "Sinais ML locais": ("Local ML signals", "Señales locales de ML", "Segnali ML locali"),
+    "indício estatístico complementar — interpretar como hipótese para investigação, não como defeito confirmado.": (
+        "complementary statistical indicator — treat it as a hypothesis for investigation, not a confirmed defect.",
+        "indicio estadístico complementario: interpretarlo como hipótesis de investigación, no como defecto confirmado.",
+        "indicazione statistica complementare: interpretarla come ipotesi da approfondire, non come difetto confermato.",
+    ),
+    "indícios estatísticos complementares — interpretar como hipóteses para investigação, não como defeitos confirmados.": (
+        "complementary statistical indicators — interpret them as hypotheses for investigation, not confirmed defects.",
+        "indicios estadísticos complementarios: interpretarlos como hipótesis de investigación, no como defectos confirmados.",
+        "indicazioni statistiche complementari: interpretarle come ipotesi da approfondire, non come difetti confermati.",
+    ),
     "indício(s) estatístico(s) complementar(es) — interpretar como hipóteses para investigação, não como defeitos confirmados.": (
         "additional statistical signal(s) — treat these as hypotheses for investigation, not confirmed defects.",
         "indicio(s) estadístico(s) adicional(es): interpretarlos como hipótesis de investigación, no como defectos confirmados.",
@@ -1661,10 +1771,20 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     "2ª ed.": ("2nd ed.", "2.ª ed.", "2ª ed."),
     "ferramenta open source para diagramas Kubernetes": ("open-source tool for Kubernetes diagrams", "herramienta de código abierto para diagramas Kubernetes", "strumento open source per diagrammi Kubernetes"),
     "Desenho vetorial em SVG e conversão em PNG dos diagramas do relatório.": ("Vector SVG drawing and PNG conversion for report diagrams.", "Dibujo vectorial en SVG y conversión a PNG de los diagramas del informe.", "Disegno vettoriale in SVG e conversione in PNG dei diagrammi del report."),
+    "[drawsvg](https://pypi.org/project/drawsvg/) e [resvg-py](https://pypi.org/project/resvg-py/).": (
+        "[drawsvg](https://pypi.org/project/drawsvg/) and [resvg-py](https://pypi.org/project/resvg-py/).",
+        "[drawsvg](https://pypi.org/project/drawsvg/) y [resvg-py](https://pypi.org/project/resvg-py/).",
+        "[drawsvg](https://pypi.org/project/drawsvg/) e [resvg-py](https://pypi.org/project/resvg-py/).",
+    ),
     "Biblioteca utilizada na camada local de análise estatística e ML (Isolation Forest, K-Means, padronização de features).": ("Library used in the local statistical and ML analysis layer (Isolation Forest, K-Means, feature scaling).", "Biblioteca utilizada en la capa local de análisis estadístico y ML (Isolation Forest, K-Means, normalización de características).", "Libreria usata nel livello locale di analisi statistica e ML (Isolation Forest, K-Means, standardizzazione delle feature)."),
     "Detecção multivariada de anomalias em perfis de recursos": ("Multivariate anomaly detection in resource profiles", "Detección multivariante de anomalías en perfiles de recursos", "Rilevamento multivariato delle anomalie nei profili di risorse"),
     "Agrupamento K-Means de workloads por vetor de recursos": ("K-Means clustering of workloads by resource vector", "Agrupación K-Means de workloads por vector de recursos", "Raggruppamento K-Means dei workload per vettore di risorse"),
     "Métodos estatísticos robustos (z-score via mediana/MAD, IQR, distância ao centroide, similaridade por cosseno)": ("Robust statistical methods (median/MAD z-score, IQR, centroid distance, cosine similarity)", "Métodos estadísticos robustos (z-score mediante mediana/MAD, IQR, distancia al centroide, similitud coseno)", "Metodi statistici robusti (z-score tramite mediana/MAD, IQR, distanza dal centroide, similarità coseno)"),
+    "Métodos estatísticos robustos (z-score via mediana/MAD, IQR, distância ao centroide, similaridade por cosseno e regressão temporal)": (
+        "Robust statistical methods (median/MAD z-score, IQR, centroid distance, cosine similarity and temporal regression)",
+        "Métodos estadísticos robustos (z-score mediante mediana/MAD, IQR, distancia al centroide, similitud coseno y regresión temporal)",
+        "Metodi statistici robusti (z-score tramite mediana/MAD, IQR, distanza dal centroide, similarità coseno e regressione temporale)",
+    ),
     "Análise offline sobre features numéricas estruturadas dos workloads; findings estatísticos e preditivos. Executada localmente, sem LLM externo nem APIs de IA generativa.": ("Offline analysis of structured numeric workload features; statistical and predictive findings. Runs locally without an external LLM or generative AI APIs.", "Análisis offline de características numéricas estructuradas de workloads; hallazgos estadísticos y predictivos. Se ejecuta localmente sin LLM externo ni API de IA generativa.", "Analisi offline delle feature numeriche strutturate dei workload; finding statistici e predittivi. Eseguita localmente senza LLM esterni né API di IA generativa."),
     "Outras ({count})": ("Others ({count})", "Otras ({count})", "Altre ({count})"),
     "Memória esgotada (OOM)": ("Memory exhausted (OOM)", "Memoria agotada (OOM)", "Memoria esaurita (OOM)"),
@@ -1972,6 +2092,126 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
 
 REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
     (
+        r"(\d+) CSV\(s\) com reason `Copied` são cópias cluster-wide no namespace — o upgrade é do administrador do cluster, não do dono deste namespace\. A tabela abaixo não se repete como inventário de aplicação\.",
+        (
+            r"\1 CSV(s) with reason `Copied` are cluster-wide copies in the namespace — upgrades are managed by the cluster administrator, not the namespace owner. The table is not a repeated application inventory.",
+            r"\1 copias CSV con reason `Copied` son copias cluster-wide en el namespace; las actualizaciones las gestiona el administrador del clúster, no el propietario del namespace. La tabla no repite el inventario de aplicaciones.",
+            r"\1 copie CSV con reason `Copied` sono copie cluster-wide nel namespace; gli aggiornamenti sono gestiti dall'amministratore del cluster, non dal proprietario del namespace. La tabella non duplica l'inventario delle applicazioni.",
+        ),
+    ),
+    (
+        r"O container `([^`]+)` do workload `([^`]+)` não define (CPU request|memory request|CPU limit|memory limit)\.",
+        (
+            r"The container `\1` in workload `\2` does not define \3.",
+            r"El contenedor `\1` del workload `\2` no define \3.",
+            r"Il container `\1` del workload `\2` non definisce \3.",
+        ),
+    ),
+    (
+        r"O container `([^`]+)` não define (CPU request|memory request|CPU limit|memory limit)\.",
+        (
+            r"The container `\1` does not define \2.",
+            r"El contenedor `\1` no define \2.",
+            r"Il container `\1` non definisce \2.",
+        ),
+    ),
+    (
+        r"`([^`]+)` tem (\d+) nó candidato segundo nodeSelector e required nodeAffinity",
+        (
+            r"`\1` has \2 candidate node according to nodeSelector and required nodeAffinity",
+            r"`\1` tiene \2 nodo candidato según nodeSelector y required nodeAffinity",
+            r"`\1` ha \2 nodo candidato secondo nodeSelector e required nodeAffinity",
+        ),
+    ),
+    (
+        r"`([^`]+)` possui (\d+) pods no nó `([^`]+)`, não declara regras de distribuição, mas o cluster possui apenas (\d+) worker node",
+        (
+            r"`\1` has \2 pods on node `\3`; it does not define distribution rules, but the cluster has only \4 worker node",
+            r"`\1` tiene \2 pods en el nodo `\3`; no declara reglas de distribución, pero el cluster tiene solo \4 worker node",
+            r"`\1` ha \2 pod sul nodo `\3`; non definisce regole di distribuzione, ma il cluster ha solo \4 worker node",
+        ),
+    ),
+    (
+        r"CPU request não configurado \(container `([^`]+)`\)",
+        (
+            r"CPU request not configured (container `\1`)",
+            r"Request de CPU no configurada (contenedor `\1`)",
+            r"Request CPU non configurata (container `\1`)",
+        ),
+    ),
+    (
+        r"Memory request não configurada \(container `([^`]+)`\)",
+        (
+            r"Memory request not configured (container `\1`)",
+            r"Request de memoria no configurada (contenedor `\1`)",
+            r"Request di memoria non configurata (container `\1`)",
+        ),
+    ),
+    (
+        r"CPU limit não configurado \(container `([^`]+)`\)",
+        (
+            r"CPU limit not configured (container `\1`)",
+            r"Limit de CPU no configurado (contenedor `\1`)",
+            r"Limit CPU non configurato (container `\1`)",
+        ),
+    ),
+    (
+        r"Memory limit não configurada \(container `([^`]+)`\)",
+        (
+            r"Memory limit not configured (container `\1`)",
+            r"Limit de memoria no configurado (contenedor `\1`)",
+            r"Limit di memoria non configurato (container `\1`)",
+        ),
+    ),
+    (
+        r"O container `([^`]+)` do workload `([^`]+)` não define CPU request\.",
+        (
+            r"The container `\1` in workload `\2` does not define a CPU request.",
+            r"El contenedor `\1` del workload `\2` no define request de CPU.",
+            r"Il container `\1` del workload `\2` non definisce una request CPU.",
+        ),
+    ),
+    (
+        r"O container `([^`]+)` não define (CPU limit|memory limit)\.",
+        (
+            r"The container `\1` does not define \2.",
+            r"El contenedor `\1` no define \2.",
+            r"Il container `\1` non definisce \2.",
+        ),
+    ),
+    (
+        r"Sem request, o scheduler não reserva CPU para o pod e a classificação de QoS pode ser afetada\.",
+        (
+            "Without a request, the scheduler does not reserve CPU for the pod and QoS classification may be affected.",
+            "Sin request, el scheduler no reserva CPU para el pod y la clasificación QoS puede verse afectada.",
+            "Senza request, lo scheduler non riserva CPU al pod e la classificazione QoS potrebbe essere influenzata.",
+        ),
+    ),
+    (
+        r"Sem limit, o container pode consumir memória do nó sem teto\.",
+        (
+            "Without a limit, the container can consume node memory without a ceiling.",
+            "Sin limit, el contenedor puede consumir memoria del nodo sin techo.",
+            "Senza limit, il container può consumare memoria del nodo senza tetto.",
+        ),
+    ),
+    (
+        r"-> sem NetworkPolicy (Ingress|Egress)",
+        (
+            r"-> without \1 NetworkPolicy",
+            r"-> sin NetworkPolicy de \1",
+            r"-> senza NetworkPolicy \1",
+        ),
+    ),
+    (
+        r"Snapshot de Events; a evidência não garante continuidade nem persistência\.",
+        (
+            "Events snapshot; the evidence does not guarantee continuity or persistence.",
+            "Instantánea de Events; la evidencia no garantiza continuidad ni persistencia.",
+            "Snapshot degli Event; l'evidenza non garantisce continuità né persistenza.",
+        ),
+    ),
+    (
         r"O namespace (`[^`]+`) apresenta \*\*1 workloads\*\* analisados\.",
         (
             r"Namespace \1 has **1 analyzed workload**.",
@@ -2154,6 +2394,10 @@ REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
     ),
     (
         r"Réplicas desejadas: (`[^`]+`)",
+        (r"Desired replicas: \1", r"Réplicas deseadas: \1", r"Repliche desiderate: \1"),
+    ),
+    (
+        r"Replicas desejadas: (`[^`]+`)",
         (r"Desired replicas: \1", r"Réplicas deseadas: \1", r"Repliche desiderate: \1"),
     ),
     (
