@@ -626,7 +626,7 @@ def _analyze_cross_workload_concentration(
         ),
         analysis=(
             f"{len(workload_names)} workload(s) com nodeSelector e ≥2 réplicas compartilham "
-            f"apenas {len(shared_nodes)} nó(s): {', '.join(sorted(shared_nodes))}."
+            f"apenas {len(shared_nodes)} {'nó' if len(shared_nodes) == 1 else 'nós'}: {', '.join(sorted(shared_nodes))}."
         ),
         impact=(
             "Falha de um único nó pode afetar réplicas de múltiplas aplicações "

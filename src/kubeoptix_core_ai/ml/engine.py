@@ -86,8 +86,9 @@ class MLEngine:
         if use_fleet and fleet is not None and features is not None:
             analyze_fleet(features, ctx.namespace, fleet, self._config, builder)
             limitations.append(
-                f"Baseline de frota: {fleet.workload_count} workload(s) em "
-                f"{fleet.namespace_count} namespace(s) do dump "
+                f"Baseline de frota: {fleet.workload_count} "
+                f"{'workload' if fleet.workload_count == 1 else 'workloads'} em "
+                f"{fleet.namespace_count} {'namespace' if fleet.namespace_count == 1 else 'namespaces'} do dump "
                 f"(percentis e Isolation Forest excluem `{ctx.namespace}`)."
             )
         elif fleet is not None and not use_fleet:

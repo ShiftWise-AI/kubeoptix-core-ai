@@ -6,7 +6,7 @@ from pathlib import Path
 
 from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads, summarize_worknodes
 from kubeoptix_core_ai.models.source import DataSourceRef
-from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
+from kubeoptix_core_ai.models.workload import ContainerSpec, PodPlacement, Workload
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
 from kubeoptix_core_ai.parsers.deployment import parse_deployment
 from kubeoptix_core_ai.parsers.node import parse_node
@@ -181,6 +181,30 @@ def test_summarize_workloads_distinguishes_missing_partial_and_zero_limits() -> 
     assert explicit_summary.memory_limits.available is True
     assert explicit_summary.memory_limits.total_normalized == 1024**2 * 1024
     assert explicit_summary.memory_limits.display == "1024Mi"
+
+
+def test_active_totals_exclude_only_finished_jobs_and_cronjob_templates() -> None:
+    active = _workload(
+        "running", replicas=1, cpu_requests=("50m",), cpu_limits=("150m",),
+        memory_requests=("10Mi",), memory_limits=("20Mi",),
+    ).model_copy(update={"kind": "Job"})
+    done = active.model_copy(update={"name": "done", "job_completed": True})
+    pod = PodPlacement(
+        pod_name="finished-pod", workload_name="finished", namespace=active.namespace,
+        phase="Succeeded", source=active.source,
+    )
+    finished = active.model_copy(update={"name": "finished", "placements": (pod,)})
+    cron = active.model_copy(update={"kind": "CronJob", "name": "scheduled", "replicas_desired": None})
+
+    summary = summarize_workloads((active, done, finished, cron))
+    for total, expected in (
+        (summary.cpu_requests, "50m"), (summary.memory_requests, "10Mi"),
+        (summary.cpu_limits, "150m"), (summary.memory_limits, "20Mi"),
+    ):
+        assert total.available and total.display == expected
+        assert total.note is not None and "`done`, `finished`, `scheduled`" in total.note
+        assert [entry.workload for entry in total.entries] == ["running"]
+    assert summarize_workloads((cron, done)).cpu_requests.total_normalized == 0
 
 
 def test_summarize_worknodes_single_node() -> None:

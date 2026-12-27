@@ -193,13 +193,17 @@ The Markdown report includes an executive summary and an action plan. Inventory
 tables separate compute from placement, and declared resource profiles list every
 matching workload/container pair. Equivalent findings share a card without
 mixing warning reasons. The cards reference source IDs; source paths stay in the
-companion `*_appendix.md`. The limitations table omits fully collected domains.
+companion `*_appendix.md` exactly as collected, including `apps/__no_app__/`.
+The limitations table consolidates pod log and external CRD entries; the appendix
+retains the individual sources.
 Embedded PNGs are referenced in the body and stored as Base64 definitions at the
 end of the report.
 
 Namespace request totals sum declared container requests per pod and multiply by
 desired replicas. Missing container requests contribute zero and partial
-declarations are noted; missing replica counts remain unknown. The capacity
+declarations are noted; missing replica counts remain unknown for active workloads.
+Completed Jobs and CronJobs without fixed replicas do not contribute to continuous
+reservations. The scorecard marks inapplicable batch checks as N/A rather than failures. The capacity
 chart uses collected node allocatable values independently of PodMetrics and
 flags incomplete node capacity. Requests represent reservations, not actual usage.
 
@@ -238,6 +242,9 @@ Section 13 uses the same four-column layout for the current namespace and propos
 groups. It shows declared links, marks referenced resources missing from the
 snapshot, and excludes platform defaults and unused configuration from the diagrams.
 The YAML counts for proposed groups include only collected, linked resources.
+The `__no_app__` directory is not an application label: unlabeled workloads are
+grouped only through declared service relationships or shared application resources.
+Internal Service dependencies are evaluated per workload and exclude its own Service.
 
 Download all Markdown reports in the configured output directory as a ZIP:
 

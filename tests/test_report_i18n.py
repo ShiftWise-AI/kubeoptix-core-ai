@@ -138,7 +138,7 @@ def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
     [
         ("en-US", ("🔴 CRITICAL", "🟠 HIGH", "🟡 MEDIUM", "🔵 LOW", "🟢 Enabled", "🟢 Ready", "⚪ Unavailable")),
         ("pt-BR", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MÉDIO", "🔵 BAIXO", "🟢 Ativo", "🟢 Pronto", "⚪ Indisponível")),
-        ("es-ES", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
+        ("es-ES", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
         ("it-IT", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BASSO", "🟢 Attivo", "🟢 Pronto", "⚪ Non disponibile")),
     ],
 )
@@ -350,17 +350,17 @@ def test_translation_does_not_replace_singular_terms_inside_plurals() -> None:
         ("it-IT", "workload senza etichetta applicazione"),
     ],
 )
-def test_no_app_token_is_replaced_in_final_presentation(locale: str, label: str) -> None:
-    text = "O workload `__no_app__` depende de serviços internos."
-    assert "__no_app__" not in i18n.translate_report(text, locale)
-    assert label in i18n.translate_report(text, locale)
+def test_only_logical_group_labels_translate_the_no_app_token(locale: str, label: str) -> None:
+    path = "assessment/apps/__no_app__/deployments/api.yaml"
+    assert i18n.app_group_label("__no_app__", locale) == label
+    assert i18n.translate_report(f"`{path}`", locale) == f"`{path}`"
 
 
 @pytest.mark.parametrize(
     ("locale", "localized"),
     [
         ("pt-BR", "CRÍTICO"),
-        ("es-ES", "CRÍTICO"),
+        ("es-ES", "CRITICO"),
         ("it-IT", "CRITICO"),
         ("en-US", "CRITICAL"),
     ],
@@ -392,7 +392,7 @@ def test_grouped_occurrence_suffix_is_idempotent(locale: str, suffix: str) -> No
     ("locale", "expected"),
     [
         ("pt-BR", "O certificado digital `tls-mldsa44` foi classificado com risco CRÍTICO"),
-        ("es-ES", "El certificado digital `tls-mldsa44` se clasificó con riesgo CRÍTICO"),
+        ("es-ES", "El certificado digital `tls-mldsa44` se clasificó con riesgo CRITICO"),
         ("it-IT", "Il certificato digitale `tls-mldsa44` è stato classificato con rischio CRITICO"),
         ("en-US", "Digital certificate"),
     ],
@@ -470,6 +470,27 @@ def test_fleet_scope_uses_localized_count_connector(locale: str, scope: str) -> 
     rendered = _ml_insights_section((finding,), (SimpleNamespace(metrics=()),), locale)
 
     assert scope in rendered
+
+
+def test_fleet_deviations_keep_their_own_baselines_and_replica_counts() -> None:
+    findings = tuple(
+        Finding(
+            id=f"ML-MLFLEET-00{i}", category="MLFLEET", severity=Severity.INFO,
+            confidence=Confidence.MEDIUM, namespace="lab", workload=name,
+            evidence=(
+                EvidenceItem(description="Baseline", value=f"{n} workloads / 2 namespaces, papel={role}"),
+                EvidenceItem(description="Feature: replicas", value="valor=2, P10=1, P50=1, P90=1"),
+            ), analysis="Fleet comparison",
+        )
+        for i, (name, role, n) in enumerate((("api", "service", 8), ("db", "stateful", 3)), start=1)
+    )
+    rendered = _ml_insights_section(findings, (), "en-US")
+    lines = [line for line in rendered.splitlines() if "**Fleet percentiles" in line]
+    assert len(lines) == 2
+    assert "8 workloads in 2 namespaces, role=`service`" in lines[0]
+    assert "api: replicas=2; P90=1;" in lines[0] and "db:" not in lines[0]
+    assert "3 workloads in 2 namespaces, role=`stateful`" in lines[1]
+    assert "db: replicas=2; P90=1;" in lines[1] and "api:" not in lines[1]
 
 
 def test_pluralized_report_fragments_and_probe_legend_are_correct() -> None:

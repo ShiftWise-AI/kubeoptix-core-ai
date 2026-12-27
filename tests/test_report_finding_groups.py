@@ -8,21 +8,24 @@ from pathlib import Path
 import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
-from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Finding, Severity
+from kubeoptix_core_ai.models.finding import AnalysisReport, Confidence, EvidenceItem, Finding, Severity
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.report.finding_groups import (
     finding_subtype,
+    finding_section_ids,
     group_identical_res_findings,
+    grouped_finding_analysis_locale,
     semantic_finding_template,
 )
 from kubeoptix_core_ai.report.markdown import (
     MarkdownReportGenerator,
     _SourceRegistry,
     _action_plan_table,
+    _executive_summary,
     _prioritized_findings_section,
 )
 from kubeoptix_core_ai.models.workload import Workload
-from kubeoptix_core_ai.report.i18n import translate_report
+from kubeoptix_core_ai.report.i18n import certificate_message, translate_report
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -83,6 +86,90 @@ def test_action_plan_does_not_extract_resources_from_sensitive_evidence() -> Non
 
     assert "private-value" not in plan
     assert "Não identificado na coleta" in plan
+
+
+@pytest.mark.parametrize("category", ["ARCH", "SCHED"])
+def test_namespace_fallback_only_when_action_has_no_resource(category: str) -> None:
+    finding = Finding(
+        id=f"RES-{category}-001", category=category, namespace="demo", severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH, analysis="a", evidence=(EvidenceItem(description="metadata"),),
+    )
+    assert "`Namespace/demo`" in _action_plan_table((finding,), {})
+    identified = finding.model_copy(update={"evidence": (EvidenceItem(description="ref", value="Deployment/api"),)})
+    plan = _action_plan_table((identified,), {})
+    assert "`Deployment/api`" in plan and "`Namespace/demo`" not in plan
+
+
+def test_uncollected_secret_is_a_resource_but_not_a_source() -> None:
+    source = DataSourceRef(file_path="api.yaml", resource_kind="Deployment", resource_name="api")
+    finding = Finding(
+        id="RES-SECRET-001", category="SECRET", namespace="demo", workload="api",
+        severity=Severity.MEDIUM, confidence=Confidence.HIGH, analysis="a",
+        affected_resources=("Deployment/api", "Secret/missing"),
+        sources=(source,), evidence=(EvidenceItem(description="password", value="Secret/private-value"),),
+    )
+    registry = _SourceRegistry()
+    card = _prioritized_findings_section((finding,), registry, "pt-BR", ())
+    for section in (card, _action_plan_table((finding,), {})):
+        assert "`Deployment/api`" in section and "`Secret/missing`" in section
+        assert "private-value" not in section
+    assert "Deployment/api" in registry.table() and "Secret/missing" not in registry.table()
+
+
+@pytest.mark.parametrize(("locale", "cert_summary", "net_summary"), [
+    ("pt-BR", "3 certificados no inventário; recursos distintos: 2", "2 workloads; ocorrências: 3"),
+    ("en-US", "3 certificates in the inventory; distinct resources: 2", "2 workloads; occurrences: 3"),
+    ("es-ES", "3 certificados en el inventario; recursos distintos: 2", "2 workloads; ocurrencias: 3"),
+    ("it-IT", "3 certificati nell'inventario; risorse distinte: 2", "2 workload; occorrenze: 3"),
+])
+def test_rule_aggregates_describe_all_members_across_report_sections(
+    locale: str, cert_summary: str, net_summary: str,
+) -> None:
+    def members(category: str, rule: str, severity: Severity, offset: int) -> tuple[Finding, ...]:
+        findings = []
+        for index, name in enumerate(("alpha", "beta", "alpha"), offset):
+            source = DataSourceRef(
+                file_path=f"{name}.yaml", resource_name=name,
+                resource_kind="Secret" if category == "CERT" else "Deployment",
+            )
+            findings.append(Finding(
+                id=f"RES-{category}-{index:03d}", category=category, rule_id=rule, namespace="demo",
+                workload=name, analysis=(
+                    f"Digital certificate `{name}` was classified as HIGH risk, with quantum resistance "
+                    f"{'QUANTUM_UNKNOWN' if name == 'alpha' else 'QUANTUM_LEGACY'}."
+                    if category == "CERT" else f"Per-resource analysis {index}"
+                ), confidence=Confidence.HIGH,
+                severity=severity, sources=(source,), recommendation="Check configuration.",
+                evidence=(EvidenceItem(description=f"metadata {index}"),),
+            ))
+        return tuple(findings)
+
+    cert = members("CERT", "CERT-QUANTUM-HIGH", Severity.HIGH, 1)
+    ingress = members("NETPOL", "NETPOL-INGRESS-BROAD-ALLOW-001", Severity.HIGH, 1)
+    egress = members("NETPOL", "NETPOL-EGRESS-BROAD-ALLOW-001", Severity.HIGH, 4)
+    info = members("CERT", "CERT-SECURITY-INFO", Severity.INFO, 4)
+    covered = members("NETPOL", "NETPOL-INGRESS-COVERED-001", Severity.INFO, 7)
+    findings = cert + ingress + egress + info + covered
+    ids = finding_section_ids(findings)
+    assert len(set(ids.values())) == 5
+    assert grouped_finding_analysis_locale(cert, locale) == grouped_finding_analysis_locale(cert[::-1], locale)
+    executive = _executive_summary(AnalysisReport(namespace="demo", findings=findings), locale, ids)
+    cards = _prioritized_findings_section(findings, _SourceRegistry(), locale, ())
+    plan = _action_plan_table(findings, ids, locale)
+    for section in (executive, cards, plan):
+        assert cert_summary in section and net_summary in section
+        assert f"{certificate_message('Unknown', locale)}: 2" in section
+        assert f"{certificate_message('Legacy', locale)}: 1" in section
+        assert "Ingress" in section and "Egress" in section
+        assert "Per-resource analysis" not in section
+    assert executive.count("\n1. ") == 5
+    assert cards.count("#### RES-") == 3
+    assert all(f"`{finding.id}`" in cards for finding in findings)
+    assert sum(line.startswith("|") and "RES-" in line for line in plan.splitlines()) == 3
+    assert "RES-CERT-004" not in plan and "RES-NETPOL-007" not in plan
+    for section in (cards, plan):
+        for resource in ("Secret/alpha", "Secret/beta", "Deployment/alpha", "Deployment/beta"):
+            assert f"`{resource}`" in section
 
 
 @pytest.fixture

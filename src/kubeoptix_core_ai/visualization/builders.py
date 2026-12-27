@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
+from kubeoptix_core_ai.report.i18n import app_group_label, translate_report, validate_locale
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.datasets import communication, composition, numeric, workload
 from kubeoptix_core_ai.visualization.datasets.architecture import architecture_entry_points
@@ -63,8 +63,9 @@ def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
 
 
 def _localize_composition(
-    dataset: CompositionDataset, locale: str
+    dataset: CompositionDataset, locale: str, *, app_groups: bool = False,
 ) -> CompositionDataset:
+    label = app_group_label if app_groups else translate_report
     return dataset.model_copy(
         update={
             "locale": locale,
@@ -72,7 +73,7 @@ def _localize_composition(
             "question": translate_report(dataset.question, locale),
             "slices": tuple(
                 slice_.model_copy(
-                    update={"label": translate_report(slice_.label, locale)}
+                    update={"label": label(slice_.label, locale)}
                 )
                 for slice_ in dataset.slices
             ),
@@ -169,7 +170,7 @@ def _spec_from_composition(
     renderer: PngRenderer | None,
     locale: str,
 ) -> VisualizationSpec:
-    dataset = _localize_composition(dataset, locale)
+    dataset = _localize_composition(dataset, locale, app_groups=viz_id == "workloads_app_group")
     image_relpath = renderer.render_composition(viz_id, dataset) if renderer else None
     provenance = _collect_provenance_composition(dataset)
     interpretation = interpret_visualization(dataset)

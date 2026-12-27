@@ -521,6 +521,18 @@ def test_limitation_summary_caps_more_than_fifteen_domains() -> None:
     assert rows[-1][2] == "4 itens adicionais consolidados"
 
 
+def test_external_crd_groups_share_one_limitation_even_for_metric_resources() -> None:
+    groups = ("rook.io", "ceph.io", "velero.io", "metal3.io", "noobaa.io", "stackrox.io",
+              "kiali.io", "dynatrace.com", "keycloak.org", "devfile.io", "cncf.io", "ovn.org")
+    metadata = tuple(
+        CollectionMetadata(domain=f"configuration:metrics.example.{group}", state=CollectionState.EMPTY)
+        for group in groups
+    )
+    rows = _limitation_summary_rows(metadata)
+    assert len(rows) == 1
+    assert rows[0][0] == "CRDs de operadores e monitoramento (12 itens)"
+
+
 @pytest.mark.parametrize(("locale", "expected"), [
     ("pt-BR", ("4 itens", "Coletado: 1", "Vazio: 1", "Não disponível: 1", "Não configurado: 1")),
     ("en-US", ("4 items", "Collected: 1", "Empty: 1", "Not available: 1", "Not configured: 1")),

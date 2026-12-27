@@ -12,8 +12,8 @@ from kubeoptix_core_ai.models.inventory import (
 )
 from kubeoptix_core_ai.models.certificate import CertificateSpec
 from kubeoptix_core_ai.models.source import FieldRef
-from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
-from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
+from kubeoptix_core_ai.visualization.topology.matcher import services_for_workload, workloads_for_service
+from kubeoptix_core_ai.analysis.workload_refs import declared_service_references
 
 
 def _field(file_path: str, field_path: str) -> FieldRef:
@@ -322,21 +322,19 @@ def build_dependency_edges(
                 )
             )
 
-    service_names = {service.name for service in services}
     for workload in workloads:
-        for service_name, field_path, env_name in extract_service_calls(
-            workload,
-            service_names,
-            configmaps,
-        ):
-            candidates = service_index.get(service_name.lower(), [])
+        own_services = {svc.name for svc in services_for_workload(workload, services)}
+        for ref in declared_service_references(workload, configmaps):
+            service_name = ref.name
+            if service_name in own_services or service_name not in service_index:
+                continue
+            candidates = service_index[service_name]
             status = (
                 DependencyStatus.MATCHED
                 if len(candidates) == 1
                 else DependencyStatus.AMBIGUOUS
-                if candidates
-                else DependencyStatus.UNMATCHED
             )
+            cm_sources = tuple(item.source for item in resource_indexes["ConfigMap"].get(ref.configmap or "", ()))
             edges.append(
                 DependencyEdge(
                     source_kind=workload.kind,
@@ -346,10 +344,10 @@ def build_dependency_edges(
                     relation="calls",
                     status=status,
                     namespace=namespace,
-                    description="Workload Service call inferred from environment evidence",
-                    evidence=(FieldRef.from_source(workload.source, field_path),),
-                    sources=(workload.source,)
-                    + tuple(candidate.source for candidate in candidates[:1]),
+                    description="Workload references a Service in declared configuration",
+                    evidence=(FieldRef.from_source(workload.source, ref.field_path),
+                              *(FieldRef.from_source(cm, f"data.{ref.config_key}") for cm in cm_sources)),
+                    sources=(workload.source, *cm_sources, *(candidate.source for candidate in candidates)),
                 )
             )
 

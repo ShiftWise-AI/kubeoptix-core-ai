@@ -7,6 +7,7 @@ from pathlib import Path
 
 from kubeoptix_core_ai.models.evidence import CollectionState, TemporalScope
 from kubeoptix_core_ai.parsers.collection_metadata import load_collection_metadata
+from kubeoptix_core_ai.report.markdown import _limitation_summary_rows
 
 
 NAMESPACE = "example-ns-prd"
@@ -43,6 +44,26 @@ def test_metric_series_source_has_series_temporal_scope(tmp_path: Path) -> None:
     series = next(item for item in metadata if item.domain == "metric-series")
 
     assert series.temporal_scope is TemporalScope.SERIES
+
+
+def test_partial_pod_logs_are_one_limitation_without_losing_source_domains(tmp_path: Path) -> None:
+    _write_manifest(tmp_path, "logs", {
+        "schema_version": 1, "scope": {"namespaces": [NAMESPACE]},
+        "collection_status_reasons": ["previous_logs_not_available"],
+        "sources": [
+            {"namespace": NAMESPACE, "resource": pod, "command": command, "status": state}
+            for pod in ("api-1", "api-2", "worker-1")
+            for command, state in (("oc logs", "collected"), ("oc logs --previous", "not_available"))
+        ],
+    })
+    metadata = load_collection_metadata(tmp_path, NAMESPACE)
+    rows = [row for row in _limitation_summary_rows(metadata) if row[0].startswith("Logs de pods")]
+    assert len(rows) == 1 and rows[0][0] == "Logs de pods (3 itens)"
+    assert rows[0][1] == "Parcial"
+    assert "previous_logs_not_available" in rows[0][2]
+    assert {item.domain for item in metadata if item.domain.startswith("pod-logs/")} == {
+        "pod-logs/api-1", "pod-logs/api-2", "pod-logs/worker-1",
+    }
 
 
 def test_loads_havaster_states_provenance_and_completeness(tmp_path: Path) -> None:

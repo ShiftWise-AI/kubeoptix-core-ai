@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.scheduling import analyze_scheduling
@@ -18,6 +20,8 @@ from kubeoptix_core_ai.models.workload import (
 from kubeoptix_core_ai.normalize.workload import enrich_workload
 from kubeoptix_core_ai.parsers.deployment import parse_deployment
 from kubeoptix_core_ai.parsers.node import parse_node
+from kubeoptix_core_ai.report.i18n import translate_report
+from kubeoptix_core_ai.report.markdown import _SourceRegistry, _action_plan_table, _prioritized_findings_section
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -138,7 +142,15 @@ def test_pending_without_node_selector_is_still_reported() -> None:
     assert "sem restrições" not in pending_finding.analysis
 
 
-def test_single_worker_with_distribution_rules_reports_physical_limit() -> None:
+@pytest.mark.parametrize(("locale", "action", "criterion", "analysis"), [
+    ("pt-BR", "Documentar a limitação de nó único", "Registrar a limitação de nó único", "possui 2 pods no nó"),
+    ("en-US", "Document the single-node limitation", "Record the single-node limitation", "has 2 pods on node"),
+    ("es-ES", "Documentar la limitación de un solo nodo", "Registrar la limitación de un solo nodo", "tiene 2 pods en el nodo"),
+    ("it-IT", "Documentare il limite del nodo singolo", "Registrare il limite del nodo singolo", "ha 2 pod sul nodo"),
+])
+def test_single_worker_with_distribution_rules_reports_physical_limit(
+    locale: str, action: str, criterion: str, analysis: str,
+) -> None:
     workload = Workload(
         namespace="payments",
         name="api",
@@ -191,9 +203,13 @@ def test_single_worker_with_distribution_rules_reports_physical_limit() -> None:
         for finding in builder.findings
         if finding.category == "WNODE" and "possui 2 pods" in finding.analysis
     )
-    assert finding.recommendation is None
-    assert "apenas 1 worker node" in finding.analysis
+    assert "apenas 1 nó worker" in finding.analysis
     assert "fisicamente limitada" in finding.impact
+    details = _prioritized_findings_section((finding,), _SourceRegistry(()), locale, (workload,))
+    plan = translate_report(_action_plan_table((finding,), {}, locale, (workload,)), locale)
+    assert analysis in details
+    assert action in details and action in plan
+    assert criterion in plan and "oc get pods -o wide" not in plan
 
 
 def test_pool_request_ratio_is_omitted_without_workloads() -> None:
@@ -217,7 +233,11 @@ def test_pool_request_ratio_is_omitted_without_workloads() -> None:
     )
 
 
-def test_pool_request_ratio_preserves_requests_and_percentages() -> None:
+@pytest.mark.parametrize(("count", "expected"), [
+    (1, ("1 nó", "1 node", "1 nodo", "1 nodo")),
+    (2, ("2 nós", "2 nodes", "2 nodos", "2 nodi")),
+])
+def test_pool_request_ratio_preserves_requests_and_percentages(count: int, expected: tuple[str, ...]) -> None:
     workload = enrich_workload(
         parse_deployment(
             FIXTURES / "deployment_backend_acesso_app.yaml",
@@ -225,15 +245,17 @@ def test_pool_request_ratio_preserves_requests_and_percentages() -> None:
         )
     )
     node = parse_node(FIXTURES / "node_osc3dv0117.yaml")
+    cron = workload.model_copy(update={"kind": "CronJob", "name": "nightly", "replicas_desired": None})
+    job = workload.model_copy(update={"kind": "Job", "name": "done", "job_completed": True})
     builder = FindingBuilder()
 
     analyze_workload_node(
         AnalysisContext(
             bundle=NamespaceWorkloadBundle(
                 namespace=workload.namespace,
-                workloads=(workload,),
+                workloads=(workload, cron, job),
             ),
-            nodes=(node,),
+            nodes=tuple(node.model_copy(update={"name": f"worker-{i}"}) for i in range(count)),
         ),
         builder,
     )
@@ -243,9 +265,16 @@ def test_pool_request_ratio_preserves_requests_and_percentages() -> None:
         for finding in builder.findings
         if "Requests do namespace representam" in finding.analysis
     )
-    assert finding.evidence[0].value == "namespace=700m, pool=7500m"
-    assert finding.evidence[1].value == "namespace=768Mi, pool=30972.10Mi"
-    assert "9.33% CPU e 2.48% memória" in finding.analysis
+    assert finding.evidence[0].value == f"namespace=700m, pool={count * 7500}m"
+    assert finding.evidence[1].value.startswith("namespace=768Mi, pool=")
+    if count == 1:
+        assert "9.33% CPU e 2.48% memória" in finding.analysis
+    for locale, noun in zip(("pt-BR", "en-US", "es-ES", "it-IT"), expected, strict=True):
+        analysis = translate_report(finding.analysis, locale)
+        assert f"({noun}, pool" in analysis
+        assert "`done`, `nightly`" in analysis
+        if locale != "pt-BR":
+            assert "Excluídos" not in analysis and "representam" not in analysis
 
 
 def test_pool_request_ratio_is_omitted_when_requests_or_replicas_are_unknown() -> None:

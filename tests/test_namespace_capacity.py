@@ -179,6 +179,8 @@ def test_unmatched_secret_dependency_converts_field_refs_to_evidence(tmp_path: P
     )
     assert finding.evidence[0].value == "Secret/missing-token"
     assert finding.evidence[0].file_path == str(tmp_path / "deployment.yaml")
+    assert finding.affected_resources == ("Deployment/api", "Secret/missing-token")
+    assert finding.sources == (source,)
 
 
 def test_external_secret_never_persists_status_message_and_reports_sync_state(

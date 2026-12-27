@@ -350,6 +350,10 @@ def test_openshift_managed_image_pull_secrets_emit_one_info_finding(
     assert len(findings) == 1
     assert findings[0].severity.value == "INFO"
     assert "2 origem(ns)" in findings[0].analysis
+    expected = {f"Secret/{secret_name}", "ServiceAccount/default", "ServiceAccount/builder"}
+    assert set(findings[0].affected_resources) == expected
+    assert {f"{src.resource_kind}/{src.resource_name}" for src in findings[0].sources} == expected
+    assert len(findings[0].sources) == len(expected)
 
 
 def test_workload_resource_refs_include_usage_and_no_secret_value(tmp_path: Path) -> None:

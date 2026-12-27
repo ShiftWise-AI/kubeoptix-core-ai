@@ -235,6 +235,12 @@ class Workload(BaseModel):
             and all(placement.phase == "Succeeded" for placement in self.placements)
         )
 
+    @property
+    def in_active_reservation_scope(self) -> bool:
+        return not self.is_job_completed and not (
+            self.kind == "CronJob" and self.replicas_desired is None
+        )
+
 
 class NamespaceWorkloadBundle(BaseModel):
     """Resultado do carregamento de um namespace."""

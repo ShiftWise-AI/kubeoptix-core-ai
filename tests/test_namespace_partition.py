@@ -4,15 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from kubeoptix_core_ai.analysis.context import AnalysisContext
+from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
+from kubeoptix_core_ai.analysis.inventory import analyze_inventory
 from kubeoptix_core_ai.analysis.namespace_partition import (
     MIN_WORKLOADS_FOR_SPLIT,
     propose_namespace_partition,
 )
 from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
-from kubeoptix_core_ai.models.inventory import RouteSpec, ServicePortSpec, ServiceSpec
+from kubeoptix_core_ai.models.inventory import ConfigMapSpec, RouteSpec, ServicePortSpec, ServiceSpec
 from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 from kubeoptix_core_ai.models.storage import VolumeSpec
-from kubeoptix_core_ai.models.workload import Workload
+from kubeoptix_core_ai.models.workload import ContainerSpec, NamespaceWorkloadBundle, Workload
 
 
 def _source(name: str, kind: str = "Deployment") -> DataSourceRef:
@@ -173,6 +176,46 @@ def test_platform_configmap_does_not_merge_groups() -> None:
     assert not any(edge.kind == "shared_configmap" for edge in partition.edges)
 
 
+def test_unlabeled_components_and_individual_startup_guards(tmp_path: Path) -> None:
+    def wl(name: str, **kwargs) -> Workload:
+        workload = _workload(name, app_group="__no_app__", file_path=str(tmp_path / f"{name}.yaml"), **kwargs)
+        return workload.model_copy(update={
+            "containers": (ContainerSpec(name="main", source=workload.source),),
+            "referenced_configmaps": (*workload.referenced_configmaps, "openshift-service-ca.crt"),
+        })
+
+    def cm(name: str, **data: str) -> ConfigMapSpec:
+        return ConfigMapSpec(name=name, namespace="big-ns", data=data, source=_source(name, "ConfigMap"))
+
+    caller = wl("caller", configmaps=("settings",))
+    workloads = (
+        caller, wl("api-a", labels={"tier": "api"}), wl("api-b", labels={"tier": "api"}),
+        wl("scheduled", kind="CronJob", configmaps=("job-config",)), wl("job", kind="Job", configmaps=("job-config",)),
+        wl("alone", configmaps=("unrelated",)), wl("self", configmaps=("self-config",)),
+        wl("reader", secrets=("database-access",)), wl("writer", secrets=("database-access",)),
+    )
+    services = (_service("backend", {"tier": "api"}), _service("alias", {"app": "self"}))
+    configmaps = (
+        cm("settings", ENDPOINT="http://backend:8080/v1"),
+        cm("job-config", API_HOST="backend.big-ns.svc.cluster.local"),
+        cm("unrelated", URL="https://backend.other.svc.cluster.local/backend"),
+        cm("self-config", API_URL="http://alias:8080"),
+        cm("openshift-service-ca.crt", API_HOST="backend"),
+    )
+    partition = propose_namespace_partition("big-ns", workloads, services, configmaps=configmaps)
+    assert {frozenset(group.workload_names) for group in partition.groups} == {
+        frozenset({"caller", "api-a", "api-b", "scheduled", "job"}),
+        frozenset({"alone"}), frozenset({"self"}), frozenset({"reader", "writer"}),
+    }
+    assert all("no-app" not in group.slug for group in partition.groups)
+    bundle = NamespaceWorkloadBundle(namespace="big-ns", workloads=workloads, configmaps=configmaps, services=services)
+    findings = FindingBuilder()
+    analyze_inventory(AnalysisContext(bundle=bundle, nodes=()), findings)
+    guards = [item for item in findings.findings if item.category == "WORKLOAD"]
+    assert [item.workload for item in guards] == ["caller"]
+    assert "backend" in guards[0].analysis
+
+
 def test_shared_pvc_couples_workloads() -> None:
     workloads = (
         _workload("writer", app_group="data", claim_name="shared-data"),
@@ -269,3 +312,37 @@ spec:
     assert calls
     assert calls[0][0] == "backend-api"
     assert calls[0][2] == "SVC"
+
+
+def test_cronjob_config_key_ref_resolves_only_the_consumed_host(tmp_path: Path) -> None:
+    path = tmp_path / "scheduled.yaml"
+    path.write_text(
+        """spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          initContainers:
+          - name: prepare
+            env:
+            - name: BACKEND_HOST
+              valueFrom:
+                configMapKeyRef: {name: endpoints, key: primary}
+            - name: API_TOKEN
+              value: unused
+          containers:
+          - name: task
+            env:
+            - name: ENDPOINT
+              value: https://example.com/unused
+""", encoding="utf-8",
+    )
+    wl = _workload("scheduled", kind="CronJob", app_group="__no_app__", file_path=str(path), configmaps=("endpoints",))
+    cm = ConfigMapSpec(
+        name="endpoints", namespace=wl.namespace, source=_source("endpoints", "ConfigMap"),
+        data={"primary": "backend", "UNUSED_URL": "http://unused"},
+    )
+    assert extract_service_calls(wl, {"backend", "unused"}, (cm,)) == ((
+        "backend", "spec.jobTemplate.spec.template.spec.initContainers[0].env[0].valueFrom.configMapKeyRef",
+        "BACKEND_HOST",
+    ),)

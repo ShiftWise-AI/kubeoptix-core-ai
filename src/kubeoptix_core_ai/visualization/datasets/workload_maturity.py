@@ -37,6 +37,7 @@ def workload_maturity_statuses(
     if workload.is_job_completed:
         return ("N/A",) * 6
 
+    batch = workload.kind in {"Job", "CronJob"}
     qos_status = _finding_status(workload, findings, ("QOS", "RES"))
     qos = (workload.qos_class or "").lower()
     if qos_status is None:
@@ -47,7 +48,7 @@ def workload_maturity_statuses(
         else:
             qos_status = "Parcial"
 
-    readiness_status = _finding_status(workload, findings, ("PROBE",))
+    readiness_status = "N/A" if batch else _finding_status(workload, findings, ("PROBE",))
     if readiness_status is None:
         containers = workload.containers
         if containers:
@@ -96,7 +97,7 @@ def workload_maturity_statuses(
         else:
             security_status = "Ausente"
 
-    anti_affinity_status = _finding_status(workload, findings, ("SCHED", "WNODE"))
+    anti_affinity_status = "N/A" if batch else _finding_status(workload, findings, ("SCHED", "WNODE"))
     if anti_affinity_status is None:
         anti_affinity_status = (
             "OK" if isinstance(workload.affinity, dict)
@@ -114,17 +115,16 @@ def workload_maturity_statuses(
     )
 
 
-def maturity_score(statuses: tuple[str, ...]) -> int:
-    weights = {"OK": 1.0, "Parcial": 0.5, "Ausente": 0.0, "N/A": 0.0}
-    return round(sum(weights[status] for status in statuses) * 100 / 6)
+def maturity_score(statuses: tuple[str, ...]) -> int | None:
+    weights = {"OK": 1.0, "Parcial": 0.5, "Ausente": 0.0}
+    points = [weights[status] for status in statuses if status != "N/A"]
+    return round(sum(points) * 100 / len(points)) if points else None
 
 
 def workload_maturity_scores(bundle: AssessmentBundle) -> tuple[tuple[str, int], ...]:
     findings = bundle.analysis.findings
     return tuple(
-        (
-            workload.name,
-            maturity_score(workload_maturity_statuses(workload, findings, bundle)),
-        )
+        (workload.name, score)
         for workload in bundle.context.workloads
+        if (score := maturity_score(workload_maturity_statuses(workload, findings, bundle))) is not None
     )

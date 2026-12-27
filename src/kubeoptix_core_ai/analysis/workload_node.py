@@ -19,7 +19,8 @@ from kubeoptix_core_ai.analysis.helpers import (
     pool_memory_allocatable_bytes,
 )
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
-from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
+from kubeoptix_core_ai.diagnostic.aggregator import active_reservation_exclusion_note, summarize_workloads
+from kubeoptix_core_ai.i18n_messages import message
 
 
 def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None:
@@ -154,28 +155,14 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     single_worker_limited = (
                         single_worker_cluster and placement_constraints
                     )
+                    concentration_analysis = message(
+                        "wnode_concentration", workload=workload.name, count=count, node=node_name,
+                    )
                     if single_worker_cluster:
-                        distribution_state = (
-                            "já declara regras de distribuição"
-                            if placement_constraints
-                            else "não declara regras de distribuição"
+                        concentration_analysis += " " + message(
+                            "wnode_rules_declared" if placement_constraints else "wnode_rules_missing",
                         )
-                        concentration_analysis = (
-                            f"`{workload.name}` possui {count} {'pod' if count == 1 else 'pods'} no nó "
-                            f"`{node_name}`, {distribution_state}, mas o cluster "
-                            "possui apenas 1 worker node."
-                        )
-                    else:
-                        concentration_analysis = (
-                            f"`{workload.name}` possui {count} {'pod' if count == 1 else 'pods'} no nó "
-                            f"`{node_name}`."
-                        )
-                    if single_worker_limited:
-                        recommendation = None
-                    elif single_worker_cluster:
-                        recommendation = (
-                            "Adicionar worker nodes para possibilitar distribuição entre nós."
-                        )
+                        recommendation = message("wnode_single_action")
                     elif placement_constraints:
                         recommendation = (
                             "Verificar a efetividade das regras de distribuição."
@@ -186,6 +173,7 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                         )
                     builder.add(
                         category="WNODE",
+                        rule_id="WNODE-SINGLE-WORKER-CONCENTRATION" if single_worker_cluster else None,
                         severity=Severity.MEDIUM,
                         confidence=Confidence.HIGH,
                         namespace=namespace,
@@ -288,7 +276,8 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
             )
 
     # Resumo pool vs namespace (pool derivado do nodeSelector majoritário)
-    selector = derive_scheduling_pool_selector(ctx.workloads)
+    active = tuple(w for w in ctx.workloads if w.in_active_reservation_scope)
+    selector = derive_scheduling_pool_selector(active)
     pool_nodes = matching_nodes(ctx.nodes, selector)
     pool_cpu = pool_cpu_allocatable_millicores(pool_nodes)
     pool_mem = pool_memory_allocatable_bytes(pool_nodes)
@@ -336,17 +325,20 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                 f"{memory_requests.note or 'cobertura incompleta'}"
             )
 
+        nodes_display = f"{len(pool_nodes)} {'nó' if len(pool_nodes) == 1 else 'nós'}"
         if ns_cpu is not None and ns_mem is not None:
             finding_analysis = (
                 f"Requests do namespace representam "
                 f"{ns_cpu / pool_cpu * 100:.2f}% CPU e "
                 f"{ns_mem / pool_mem * 100:.2f}% memória do pool allocatable "
-                f"({len(pool_nodes)} nós, pool `{selector_desc}`)."
+                f"({nodes_display}, pool `{selector_desc}`)."
             )
+            if exclusion_note := active_reservation_exclusion_note(ctx.workloads):
+                finding_analysis += f" {exclusion_note}."
         else:
             finding_analysis = (
                 "Cobertura de requests do namespace × pool allocatable "
-                f"({len(pool_nodes)} nós, pool `{selector_desc}`): "
+                f"({nodes_display}, pool `{selector_desc}`): "
                 + "; ".join(analysis_parts)
                 + "."
             )

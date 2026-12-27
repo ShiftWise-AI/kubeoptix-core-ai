@@ -60,6 +60,7 @@ class Finding(BaseModel):
     impact: str | None = None
     recommendation: str | None = None
     limitation: str | None = None
+    affected_resources: tuple[str, ...] = ()
     sources: tuple[DataSourceRef, ...] = ()
 
     @model_validator(mode="before")

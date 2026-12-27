@@ -6,6 +6,7 @@ from collections import defaultdict
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
+from kubeoptix_core_ai.i18n_messages import message
 from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.storage import PersistentVolumeClaimSpec
@@ -110,28 +111,16 @@ def analyze_storage(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     workload=workload.name,
                     evidence=(
                         EvidenceItem(
-                            description="PVC referenciado não encontrado na coleta",
+                            description=message("missing_pvc_evidence"),
                             value=volume.claim_name,
                             field_path=volume.source.field_path,
                             file_path=volume.source.file_path,
                         ),
                     ),
-                    analysis=(
-                        f"O volume `{volume.name}` referencia PVC "
-                        f"`{volume.claim_name}`, ausente dos PVCs coletados."
-                    ),
-                    impact=(
-                        "O workload pode não montar o volume ou a referência pode "
-                        "apontar para outro namespace."
-                    ),
-                    recommendation=(
-                        "Confirmar o PVC referenciado no namespace e corrigir a referência "
-                        "ou restaurar o PVC necessário."
-                    ),
-                    limitation=(
-                        "A existência do PVC fora do namespace ou em uma fonte não "
-                        "coletada não pode ser determinada."
-                    ),
+                    analysis=message("missing_pvc_analysis", volume=volume.name, claim=volume.claim_name),
+                    impact=message("missing_pvc_impact"),
+                    recommendation=message("missing_pvc_recommendation"),
+                    limitation=message("missing_pvc_limitation"),
                     sources=(workload.source,),
                 )
 

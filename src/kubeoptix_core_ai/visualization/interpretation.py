@@ -42,7 +42,7 @@ def _interpret_composition(dataset: CompositionDataset) -> str:
 def _interpret_flowchart(dataset: FlowchartDataset) -> str:
     edge_types = {e.edge_type for e in dataset.edges}
     return (
-        f"**Fato observado:** {len(dataset.nodes)} nó(s) e {len(dataset.edges)} "
+        f"**Fato observado:** {len(dataset.nodes)} {'nó' if len(dataset.nodes) == 1 else 'nós'} e {len(dataset.edges)} "
         f"relação(ões) com evidência nos artefatos YAML. "
         f"Tipos de relação: {', '.join(sorted(edge_types)) or 'nenhum'}. "
         f"Arestas sem evidência não são exibidas. Comunicação Pod→Pod não inferida."

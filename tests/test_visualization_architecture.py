@@ -508,6 +508,47 @@ def test_proposed_architecture_diagram_keeps_group_workloads(
     }
 
 
+@pytest.mark.parametrize(("locale", "singleton", "dependencies", "arch_acceptance", "guard_acceptance"), (
+    ("pt-BR", "Um workload isolado no grafo", "Dependências declaradas por", "Validar os grupos com", "Confirmar que o Pod recebe"),
+    ("en-US", "An isolated workload in the graph", "Dependencies declared by", "Validate the groups with", "Confirm that the Pod receives"),
+    ("es-ES", "Un workload aislado en el grafo", "Dependencias declaradas por", "Validar los grupos con", "Confirmar que el Pod recibe"),
+    ("it-IT", "Un workload isolato nel grafo", "Dipendenze dichiarate da", "Verificare i gruppi con", "Verificare che il Pod riceva"),
+))
+def test_unlabeled_architecture_findings_and_plan(
+    crowded_namespace_tree: Path, tmp_path: Path, locale: str, singleton: str, dependencies: str,
+    arch_acceptance: str, guard_acceptance: str,
+) -> None:
+    apps = crowded_namespace_tree / "crowded-ns" / "apps"
+    bucket = apps / "__no_app__"
+    (apps / "frontend").rename(bucket)
+    shutil.copytree(apps / "batch", bucket, dirs_exist_ok=True)
+    shutil.rmtree(apps / "batch")
+    manifest = bucket / "deployments" / "web-0.yaml"
+    document = yaml.safe_load(manifest.read_text())
+    document["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {"name": "BACKEND_URL", "value": "https://web-1:8080"},
+        {"name": "SELF_URL", "value": "https://web-0:8080"},
+    ]
+    manifest.write_text(yaml.safe_dump(document))
+    config = AnalyzerConfig(workloads_base=crowded_namespace_tree, worknodes_path=tmp_path / "worknodes")
+    bundle = AssessmentPipeline(config).run("crowded-ns", enable_ml=False)
+    md = MarkdownReportGenerator(locale).generate(bundle)
+    section = md.split("\n## 13.", 1)[1].split("\n## 14.", 1)[0]
+    assert singleton in section and "__no_app__" not in section
+    assert "Diagrama de arquitetura" not in section or locale == "pt-BR"
+    arch = md.split("#### RES-ARCH-001", 1)[1].split("\n####", 1)[0]
+    plural = "workload" if locale == "it-IT" else "workloads"
+    assert f"`crowded-ns-web` (2 {plural}: `web-0`, `web-1`)" in arch
+    assert "`crowded-ns-job-0` (1 workload: `job-0`)" in arch
+    assert "``" not in arch and "`Namespace/crowded-ns`" in arch
+    guard = md.split("#### RES-WORKLOAD-001", 1)[1].split("\n####", 1)[0]
+    assert f"{dependencies} `web-0`: `Service/web-1`." in guard
+    assert "Service/web-0" not in guard
+    plan = md.split("\n## 15.", 1)[1].split("\n## 16.", 1)[0]
+    assert any("RES-ARCH-001" in line and arch_acceptance in line for line in plan.splitlines())
+    assert any("RES-WORKLOAD-001" in line and guard_acceptance in line for line in plan.splitlines())
+
+
 def test_split_inventory_matches_collected_dependencies_and_localizes_rationale(
     crowded_namespace_tree: Path, tmp_path: Path,
 ) -> None:
