@@ -20,6 +20,7 @@ from kubeoptix_core_ai.models.workload import (
 )
 from kubeoptix_core_ai.normalize.workload import enrich_workload
 from kubeoptix_core_ai.parsers.deployment import parse_deployment
+from kubeoptix_core_ai.report.i18n import translate_report
 
 FIXTURES = Path(__file__).parent / "fixtures"
 _HPA_SOURCE = DataSourceRef(
@@ -196,11 +197,21 @@ def test_hpa_metrics_failure_does_not_suggest_scaling_in_progress() -> None:
         for finding in builder.findings
         if "scaling em progresso" in finding.analysis
     ]
-    assert any(
+    metrics_failure = next(
         finding
         for finding in builder.findings
         if "ScalingActive=False" in finding.analysis
     )
+    expected_impacts = {
+        "pt-BR": "não consegue calcular as réplicas desejadas",
+        "en-US": "cannot compute target replicas",
+        "es-ES": "no puede calcular las réplicas objetivo",
+        "it-IT": "non può calcolare le repliche target",
+    }
+    assert metrics_failure.impact
+    assert metrics_failure.impact not in {"Não determinado com os dados disponíveis.", "—"}
+    for locale, expected in expected_impacts.items():
+        assert expected in translate_report(metrics_failure.impact, locale)
 
 
 @pytest.mark.parametrize(

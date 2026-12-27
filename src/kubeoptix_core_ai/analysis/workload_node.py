@@ -272,7 +272,19 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     f"{', '.join(sorted(unique))}."
                 ),
                 impact="Concentração de carga de múltiplas aplicações no mesmo nó.",
-                sources=(),
+                affected_resources=(f"Node/{node_name}",),
+                sources=tuple(dict.fromkeys(
+                    (
+                        *((node_by_name[node_name].source,) if node_name in node_by_name else ()),
+                        *(workload.source for workload in ctx.workloads if workload.name in unique),
+                        *(
+                            placement.source
+                            for workload in ctx.workloads
+                            for placement in workload.placements
+                            if placement.node_name == node_name
+                        ),
+                    )
+                )),
             )
 
     # Resumo pool vs namespace (pool derivado do nodeSelector majoritário)
@@ -373,6 +385,14 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                 "Capacidade reservada (requests), não consumo real. "
                 "Pool compartilhado entre namespaces."
             ),
+            affected_resources=(
+                f"Namespace/{namespace}",
+                *(f"Node/{node.name}" for node in pool_nodes),
+            ),
+            sources=tuple(dict.fromkeys((
+                *(workload.source for workload in ctx.workloads),
+                *(node.source for node in pool_nodes),
+            ))),
         )
 
     _analyze_datacenter_placement(ctx, builder)

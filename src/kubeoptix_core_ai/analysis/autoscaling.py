@@ -7,7 +7,7 @@ import re
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
-from kubeoptix_core_ai.models.workload import HPASpec
+from kubeoptix_core_ai.models.workload import HPACondition, HPASpec
 
 _UTILIZATION_METRIC = re.compile(r"^(cpu|memory):\d+(?:\.\d+)?%$")
 _SCALING_REASONS = frozenset(
@@ -29,6 +29,22 @@ def _hpa_status_present(hpa: HPASpec) -> bool:
             hpa.observed_generation,
         )
     ) or bool(hpa.current_metrics or hpa.conditions)
+
+
+def _condition_impact(condition: HPACondition) -> str | None:
+    metrics_unavailable = condition.reason == "FailedGetResourceMetric" or (
+        condition.message and "metrics.k8s.io" in condition.message.lower()
+    )
+    if (
+        condition.condition_type == "ScalingActive"
+        and condition.status.lower() == "false"
+        and metrics_unavailable
+    ):
+        return (
+            "O HPA não consegue calcular as réplicas desejadas nem escalar o workload "
+            "dinamicamente enquanto as métricas de recursos permanecem indisponíveis."
+        )
+    return None
 
 
 def analyze_autoscaling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
@@ -248,6 +264,7 @@ def analyze_autoscaling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     f"O HPA `{hpa.name}` reporta a condição "
                     f"`{condition.condition_type}={condition.status}`."
                 ),
+                impact=_condition_impact(condition),
                 recommendation="Investigar a causa indicada na condição e nos eventos do HPA.",
                 limitation="A condição representa o estado no momento da coleta.",
                 sources=sources,

@@ -105,6 +105,10 @@ def analyze_scheduling(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 "Alinhar nodeSelector/affinity entre workloads do mesmo namespace quando "
                 "apropriado."
             ),
+            affected_resources=(f"Namespace/{namespace}",),
+            sources=tuple(
+                dict.fromkeys(workload.source for workload in ctx.workloads)
+            ),
         )
 
     for workload in ctx.workloads:

@@ -308,6 +308,26 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
         "{count} certificados en el inventario; recursos distintos: {resources}.",
         "{count} certificati nell'inventario; risorse distinte: {resources}.",
     ),
+    "O certificado avaliado no inventário utiliza um algoritmo vulnerável à computação quântica ou chave de tamanho fraco.": (
+        "The certificate assessed in the inventory uses an algorithm vulnerable to quantum computing or a weak key size.",
+        "El certificado evaluado en el inventario utiliza un algoritmo vulnerable a la computación cuántica o una clave de tamaño débil.",
+        "Il certificato valutato nell'inventario utilizza un algoritmo vulnerabile al calcolo quantistico o una chiave con dimensione debole.",
+    ),
+    "Os {count} certificados avaliados no inventário utilizam algoritmos vulneráveis à computação quântica ou chaves de tamanho fraco.": (
+        "The {count} certificates assessed in the inventory use algorithms vulnerable to quantum computing or weak key sizes.",
+        "Los {count} certificados evaluados en el inventario utilizan algoritmos vulnerables a la computación cuántica o claves con tamaños débiles.",
+        "I {count} certificati valutati nell'inventario utilizzano algoritmi vulnerabili al calcolo quantistico o chiavi con dimensioni deboli.",
+    ),
+    "O certificado avaliado no inventário utiliza algoritmos resistentes a ataques quânticos (quantum-safe).": (
+        "The certificate assessed in the inventory uses algorithms resistant to quantum attacks (quantum-safe).",
+        "El certificado evaluado en el inventario utiliza algoritmos resistentes a ataques cuánticos (quantum-safe).",
+        "Il certificato valutato nell'inventario utilizza algoritmi resistenti agli attacchi quantistici (quantum-safe).",
+    ),
+    "Os {count} certificados avaliados no inventário utilizam algoritmos resistentes a ataques quânticos (quantum-safe).": (
+        "The {count} certificates assessed in the inventory use algorithms resistant to quantum attacks (quantum-safe).",
+        "Los {count} certificados evaluados en el inventario utilizan algoritmos resistentes a ataques cuánticos (quantum-safe).",
+        "I {count} certificati valutati nell'inventario utilizzano algoritmi resistenti agli attacchi quantistici (quantum-safe).",
+    ),
     "Risco / resistência registrados: {classes}.": (
         "Recorded risk / resistance: {classes}.",
         "Riesgo / resistencia registrados: {classes}.",
@@ -2051,6 +2071,11 @@ REPORT_MESSAGES: dict[str, tuple[str, str, str]] = {
     "Confirmar que o container inicia sem permanecer em `waiting` ou acumular reinícios": ("Confirm that the container starts without remaining in `waiting` or accumulating restarts", "Confirmar que el contenedor arranca sin permanecer en `waiting` ni acumular reinicios", "Confermare che il container si avvii senza rimanere in `waiting` o accumulare riavvii"),
     "Confirmar que `metrics.k8s.io` retorna métricas dos Pods e o HPA calcula a escala": ("Confirm that `metrics.k8s.io` returns Pod metrics and that the HPA computes the replica count", "Confirmar que `metrics.k8s.io` devuelve métricas de los Pods y que el HPA calcula las réplicas", "Confermare che `metrics.k8s.io` restituisca le metriche dei Pod e che l'HPA calcoli le repliche"),
     "A falha na API de métricas de recursos pode impedir o HPA de calcular a escala.": ("A resource metrics API failure can prevent the HPA from computing the replica count.", "Un fallo de la API de métricas de recursos puede impedir que el HPA calcule las réplicas.", "Un errore dell'API delle metriche delle risorse può impedire all'HPA di calcolare le repliche."),
+    "O HPA não consegue calcular as réplicas desejadas nem escalar o workload dinamicamente enquanto as métricas de recursos permanecem indisponíveis.": (
+        "The HPA cannot compute target replicas or scale the workload dynamically while resource metrics remain unavailable.",
+        "El HPA no puede calcular las réplicas objetivo ni escalar el workload dinámicamente mientras las métricas de recursos sigan sin estar disponibles.",
+        "L'HPA non può calcolare le repliche target né scalare dinamicamente il workload mentre le metriche delle risorse restano indisponibili.",
+    ),
     "Verificar a disponibilidade da API `metrics.k8s.io` e do Metrics Server ou adaptador de métricas no cluster.": ("Check the availability of the `metrics.k8s.io` API and of the Metrics Server or metrics adapter in the cluster.", "Verificar la disponibilidad de la API `metrics.k8s.io` y del Metrics Server o adaptador de métricas en el clúster.", "Verificare la disponibilità dell'API `metrics.k8s.io` e del Metrics Server o dell'adattatore delle metriche nel cluster."),
     "Definir o request de CPU ou memória indicado na mensagem do HPA, se estiver ausente.": ("Set the CPU or memory request indicated in the HPA message if it is missing.", "Definir el request de CPU o memoria indicado en el mensaje del HPA si falta.", "Impostare la request di CPU o memoria indicata nel messaggio dell'HPA se mancante."),
     "Investigar a causa da falha de escala nas condições e nos eventos do HPA.": ("Investigate the cause of the scaling failure in the HPA conditions and events.", "Investigar la causa del fallo de escalado en las condiciones y los eventos del HPA.", "Esaminare la causa dell'errore di scaling nelle condizioni e negli eventi dell'HPA."),
@@ -2998,11 +3023,35 @@ REPORT_PATTERNS: tuple[tuple[str, tuple[str, str, str]], ...] = (
         ),
     ),
     (
-        r"(\d+) Evento\(s\) Warning `([^`]+)` em `([^`]+)` \(contagem acumulada (\d+)\)\.",
+        r"1 Evento Warning `([^`]+)` em `([^`]+)` \(contagem acumulada (\d+)\)\.",
         (
-            r"\1 Warning event(s) for `\2` on `\3` (cumulative count \4).",
-            r"\1 evento(s) Warning para `\2` en `\3` (recuento acumulado \4).",
-            r"\1 evento/i Warning per `\2` su `\3` (conteggio cumulativo \4).",
+            r"1 Warning event for `\1` on `\2` (cumulative count \3).",
+            r"1 evento Warning para `\1` en `\2` (recuento acumulado \3).",
+            r"1 evento Warning per `\1` su `\2` (conteggio cumulativo \3).",
+        ),
+    ),
+    (
+        r"(\d+) Eventos Warning `([^`]+)` em `([^`]+)` \(contagem acumulada (\d+)\)\.",
+        (
+            r"\1 Warning events for `\2` on `\3` (cumulative count \4).",
+            r"\1 eventos Warning para `\2` en `\3` (recuento acumulado \4).",
+            r"\1 eventi Warning per `\2` su `\3` (conteggio cumulativo \4).",
+        ),
+    ),
+    (
+        r"1 Evento\(s\) Warning `([^`]+)` em `([^`]+)` \(contagem acumulada (\d+)\)\.",
+        (
+            r"1 Warning event for `\1` on `\2` (cumulative count \3).",
+            r"1 evento Warning para `\1` en `\2` (recuento acumulado \3).",
+            r"1 evento Warning per `\1` su `\2` (conteggio cumulativo \3).",
+        ),
+    ),
+    (
+        r"([2-9]|\d{2,}) Evento\(s\) Warning `([^`]+)` em `([^`]+)` \(contagem acumulada (\d+)\)\.",
+        (
+            r"\1 Warning events for `\2` on `\3` (cumulative count \4).",
+            r"\1 eventos Warning para `\2` en `\3` (recuento acumulado \4).",
+            r"\1 eventi Warning per `\2` su `\3` (conteggio cumulativo \4).",
         ),
     ),
     (

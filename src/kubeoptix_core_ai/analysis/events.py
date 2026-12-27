@@ -124,6 +124,7 @@ def analyze_events(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             message = message[:217] + "..."
         temporal_valid = all(event.temporal_window_valid for event in events)
         limitations = sorted({event.limitation for event in events})
+        event_label = "Evento Warning" if len(events) == 1 else "Eventos Warning"
 
         builder.add(
             category="EVENT",
@@ -148,7 +149,7 @@ def analyze_events(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 ),
             ),
             analysis=(
-                f"{len(events)} Evento(s) Warning `{reason}` em `{kind}/{name}` "
+                f"{len(events)} {event_label} `{reason}` em `{kind}/{name}` "
                 f"(contagem acumulada {total_count})."
             ),
             impact=_impact_for_reason(reason, sample, hpa_cause),

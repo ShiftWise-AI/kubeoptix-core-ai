@@ -96,6 +96,44 @@ def test_pending_risk_preserves_taint_uncertainty() -> None:
     assert "não é inferido como causa" in str(pending_finding.limitation)
 
 
+def test_aggregate_scheduling_finding_preserves_namespace_traceability() -> None:
+    constrained = Workload(
+        namespace="payments",
+        name="api",
+        app_group="payments",
+        kind="Deployment",
+        node_selector={"pool": "apps"},
+        source=_source("Deployment", "api"),
+    )
+    unrestricted = Workload(
+        namespace="payments",
+        name="worker",
+        app_group="payments",
+        kind="Deployment",
+        source=_source("Deployment", "worker"),
+    )
+    builder = FindingBuilder()
+
+    analyze_scheduling(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="payments",
+                workloads=(constrained, unrestricted),
+            ),
+            nodes=(),
+        ),
+        builder,
+    )
+
+    finding = next(item for item in builder.findings if item.id == "RES-SCHED-001")
+    rendered = _prioritized_findings_section((finding,), _SourceRegistry(()), "en-US", ())
+
+    assert finding.affected_resources == ("Namespace/payments",)
+    assert {source.resource_name for source in finding.sources} == {"api", "worker"}
+    assert "`Namespace/payments`" in rendered
+    assert "`S-" in rendered and "| — |" not in rendered
+
+
 def test_pending_without_node_selector_is_still_reported() -> None:
     workload = Workload(
         namespace="payments",
@@ -231,6 +269,72 @@ def test_pool_request_ratio_is_omitted_without_workloads() -> None:
         "Requests do namespace representam" in finding.analysis
         for finding in builder.findings
     )
+
+
+def test_aggregate_worknode_findings_preserve_node_and_namespace_sources() -> None:
+    base = enrich_workload(
+        parse_deployment(
+            FIXTURES / "deployment_backend_acesso_app.yaml",
+            app_group="payments",
+        )
+    )
+    node = parse_node(FIXTURES / "node_osc3dv0117.yaml").model_copy(
+        update={"name": "worker-1", "role": "worker"}
+    )
+    workloads = tuple(
+        base.model_copy(update={
+            "name": name,
+            "node_selector": {},
+            "replicas_desired": 2,
+            "placements": tuple(
+                PodPlacement(
+                    pod_name=f"{name}-{index}",
+                    workload_name=name,
+                    namespace="payments",
+                    node_name=node.name,
+                    source=_source("Pod", f"{name}-{index}"),
+                )
+                for index in range(2)
+            ),
+            "source": _source("Deployment", name),
+        })
+        for name in ("api", "worker")
+    )
+    builder = FindingBuilder()
+
+    analyze_workload_node(
+        AnalysisContext(
+            bundle=NamespaceWorkloadBundle(
+                namespace="payments",
+                workloads=workloads,
+            ),
+            nodes=(node,),
+        ),
+        builder,
+    )
+
+    cross_workload = next(
+        item for item in builder.findings if item.id == "RES-WNODE-003"
+    )
+    pool_summary = next(
+        item for item in builder.findings if item.id == "RES-WNODE-004"
+    )
+    assert cross_workload.affected_resources == ("Node/worker-1",)
+    assert any(source.resource_kind == "Node" for source in cross_workload.sources)
+    assert set(pool_summary.affected_resources) == {
+        "Namespace/payments", "Node/worker-1",
+    }
+    assert any(source.resource_kind == "Node" for source in pool_summary.sources)
+
+    cross_rendered = _prioritized_findings_section(
+        (cross_workload,), _SourceRegistry(()), "en-US", workloads,
+    )
+    pool_rendered = _prioritized_findings_section(
+        (pool_summary,), _SourceRegistry(()), "en-US", workloads,
+    )
+    assert "`Node/worker-1`" in cross_rendered and "`S-" in cross_rendered
+    assert "`Namespace/payments`" in pool_rendered
+    assert "`Node/worker-1`" in pool_rendered and "`S-" in pool_rendered
 
 
 @pytest.mark.parametrize(("count", "expected"), [
