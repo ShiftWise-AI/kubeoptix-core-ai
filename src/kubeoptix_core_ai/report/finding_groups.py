@@ -209,11 +209,24 @@ def grouped_finding_analysis_locale(findings: Sequence[Finding], locale: str) ->
             resources = {resource for item in findings for resource in finding_resources(item, {})}
             if len(findings) == 1 and len(resources) <= 1:
                 return translate_report(primary.analysis, locale)
-            message = (
-                "{count} certificado no inventário; recursos distintos: {resources}."
-                if len(findings) == 1 else
-                "{count} certificados no inventário; recursos distintos: {resources}."
-            )
+            if rule == "CERT-QUANTUM-SAFE":
+                message = (
+                    "O certificado avaliado no inventário utiliza algoritmos resistentes a ataques quânticos (quantum-safe)."
+                    if len(findings) == 1 else
+                    "Os {count} certificados avaliados no inventário utilizam algoritmos resistentes a ataques quânticos (quantum-safe)."
+                )
+            elif rule == "CERT-QUANTUM-HIGH":
+                message = (
+                    "O certificado avaliado no inventário utiliza um algoritmo vulnerável à computação quântica ou chave de tamanho fraco."
+                    if len(findings) == 1 else
+                    "Os {count} certificados avaliados no inventário utilizam algoritmos vulneráveis à computação quântica ou chaves de tamanho fraco."
+                )
+            else:
+                message = (
+                    "{count} certificado no inventário; recursos distintos: {resources}."
+                    if len(findings) == 1 else
+                    "{count} certificados no inventário; recursos distintos: {resources}."
+                )
             summary = translate_report(message, locale).format(
                 count=count, resources=format_locale_number(len(resources), locale, decimals=0),
             )

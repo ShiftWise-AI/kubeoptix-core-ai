@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from kubeoptix_core_ai.errors import ConfigurationError
+from kubeoptix_core_ai.i18n_messages import MESSAGES
 from kubeoptix_core_ai.models.finding import (
     Confidence,
     EvidenceItem,
@@ -79,6 +80,11 @@ def test_chart_catalog_has_all_keys_in_every_locale() -> None:
 
 
 def test_report_message_catalog_has_strict_locale_parity() -> None:
+    for key, translations in MESSAGES.items():
+        assert isinstance(key, str) and key
+        assert len(translations) == len(i18n.SUPPORTED_LOCALES)
+        assert all(isinstance(target, str) and target for target in translations)
+
     for source, translations in i18n.REPORT_MESSAGES.items():
         assert isinstance(source, str) and source
         assert isinstance(translations, tuple)
@@ -89,6 +95,9 @@ def test_report_message_catalog_has_strict_locale_parity() -> None:
         assert isinstance(source, str) and source
         assert len(translations) == 3
         assert all(isinstance(target, str) and target for target in translations)
+
+    for locale_catalog in i18n._REPORT_CATALOGS.values():
+        assert set(locale_catalog) == set(i18n.REPORT_MESSAGES)
 
 
 @pytest.mark.parametrize(

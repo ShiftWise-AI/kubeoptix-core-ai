@@ -117,10 +117,26 @@ def test_uncollected_secret_is_a_resource_but_not_a_source() -> None:
 
 
 @pytest.mark.parametrize(("locale", "cert_summary", "net_summary"), [
-    ("pt-BR", "3 certificados no inventário; recursos distintos: 2", "2 workloads; ocorrências: 3"),
-    ("en-US", "3 certificates in the inventory; distinct resources: 2", "2 workloads; occurrences: 3"),
-    ("es-ES", "3 certificados en el inventario; recursos distintos: 2", "2 workloads; ocurrencias: 3"),
-    ("it-IT", "3 certificati nell'inventario; risorse distinte: 2", "2 workload; occorrenze: 3"),
+    (
+        "pt-BR",
+        "3 certificados avaliados no inventário utilizam algoritmos vulneráveis à computação quântica ou chaves de tamanho fraco",
+        "2 workloads; ocorrências: 3",
+    ),
+    (
+        "en-US",
+        "3 certificates assessed in the inventory use algorithms vulnerable to quantum computing or weak key sizes",
+        "2 workloads; occurrences: 3",
+    ),
+    (
+        "es-ES",
+        "3 certificados evaluados en el inventario utilizan algoritmos vulnerables a la computación cuántica o claves con tamaños débiles",
+        "2 workloads; ocurrencias: 3",
+    ),
+    (
+        "it-IT",
+        "3 certificati valutati nell'inventario utilizzano algoritmi vulnerabili al calcolo quantistico o chiavi con dimensioni deboli",
+        "2 workload; occorrenze: 3",
+    ),
 ])
 def test_rule_aggregates_describe_all_members_across_report_sections(
     locale: str, cert_summary: str, net_summary: str,
@@ -134,11 +150,19 @@ def test_rule_aggregates_describe_all_members_across_report_sections(
             )
             findings.append(Finding(
                 id=f"RES-{category}-{index:03d}", category=category, rule_id=rule, namespace="demo",
-                workload=name, analysis=(
-                    f"Digital certificate `{name}` was classified as HIGH risk, with quantum resistance "
-                    f"{'QUANTUM_UNKNOWN' if name == 'alpha' else 'QUANTUM_LEGACY'}."
-                    if category == "CERT" else f"Per-resource analysis {index}"
-                ), confidence=Confidence.HIGH,
+                workload=name,
+                analysis=(
+                    (
+                        f"Digital certificate `{name}` was classified as LOW risk, with quantum resistance "
+                        "QUANTUM_SAFE."
+                        if rule == "CERT-QUANTUM-SAFE" else
+                        f"Digital certificate `{name}` was classified as HIGH risk, with quantum resistance "
+                        f"{'QUANTUM_UNKNOWN' if name == 'alpha' else 'QUANTUM_LEGACY'}."
+                    )
+                    if category == "CERT"
+                    else f"Per-resource analysis {index}"
+                ),
+                confidence=Confidence.HIGH,
                 severity=severity, sources=(source,), recommendation="Check configuration.",
                 evidence=(EvidenceItem(description=f"metadata {index}"),),
             ))
@@ -147,7 +171,7 @@ def test_rule_aggregates_describe_all_members_across_report_sections(
     cert = members("CERT", "CERT-QUANTUM-HIGH", Severity.HIGH, 1)
     ingress = members("NETPOL", "NETPOL-INGRESS-BROAD-ALLOW-001", Severity.HIGH, 1)
     egress = members("NETPOL", "NETPOL-EGRESS-BROAD-ALLOW-001", Severity.HIGH, 4)
-    info = members("CERT", "CERT-SECURITY-INFO", Severity.INFO, 4)
+    info = members("CERT", "CERT-QUANTUM-SAFE", Severity.INFO, 4)
     covered = members("NETPOL", "NETPOL-INGRESS-COVERED-001", Severity.INFO, 7)
     findings = cert + ingress + egress + info + covered
     ids = finding_section_ids(findings)
@@ -162,6 +186,15 @@ def test_rule_aggregates_describe_all_members_across_report_sections(
         assert f"{certificate_message('Legacy', locale)}: 1" in section
         assert "Ingress" in section and "Egress" in section
         assert "Per-resource analysis" not in section
+    safe_summary = {
+        "pt-BR": "utilizam algoritmos resistentes a ataques quânticos (quantum-safe)",
+        "en-US": "use algorithms resistant to quantum attacks (quantum-safe)",
+        "es-ES": "utilizan algoritmos resistentes a ataques cuánticos (quantum-safe)",
+        "it-IT": "utilizzano algoritmi resistenti agli attacchi quantistici (quantum-safe)",
+    }[locale]
+    assert safe_summary in executive and safe_summary in cards
+    assert cert_summary not in grouped_finding_analysis_locale(info, locale)
+    assert safe_summary in grouped_finding_analysis_locale(info, locale)
     assert executive.count("\n1. ") == 5
     assert cards.count("#### RES-") == 3
     assert all(f"`{finding.id}`" in cards for finding in findings)

@@ -21,6 +21,7 @@ from kubeoptix_core_ai.parsers.csv import (
     parse_packagemanifest,
 )
 from kubeoptix_core_ai.parsers.event import parse_event
+from kubeoptix_core_ai.report.i18n import translate_report
 
 _SRC = DataSourceRef(file_path="/tmp/e.yaml", resource_kind="Event", resource_name="e")
 
@@ -97,6 +98,48 @@ def test_analyze_events_aggregates_warnings() -> None:
     assert findings[0].category == "EVENT"
     assert "Unhealthy" in findings[0].analysis
     assert "27" in findings[0].evidence[0].value
+
+
+@pytest.mark.parametrize(
+    ("locale", "singular", "plural"),
+    [
+        ("pt-BR", "1 Evento Warning", "2 Eventos Warning"),
+        ("en-US", "1 Warning event for", "2 Warning events for"),
+        ("es-ES", "1 evento Warning para", "2 eventos Warning para"),
+        ("it-IT", "1 evento Warning per", "2 eventi Warning per"),
+    ],
+)
+def test_analyze_events_uses_locale_appropriate_warning_plural(
+    locale: str, singular: str, plural: str,
+) -> None:
+    source_events = tuple(
+        EventSpec(
+            name=f"e{index}",
+            namespace="ns-test",
+            event_type="Warning",
+            reason="Unhealthy",
+            message="Readiness probe failed",
+            count=1,
+            involved_kind="Pod",
+            involved_name="app-1",
+            source=_SRC,
+        )
+        for index in range(2)
+    )
+
+    for events, expected in ((source_events[:1], singular), (source_events, plural)):
+        builder = FindingBuilder()
+        analyze_events(
+            AnalysisContext(
+                bundle=NamespaceWorkloadBundle(
+                    namespace="ns-test", workloads=(), events=events,
+                ),
+                nodes=(),
+            ),
+            builder,
+        )
+        assert expected in translate_report(builder.findings[0].analysis, locale)
+        assert "event(s)" not in translate_report(builder.findings[0].analysis, locale)
 
 
 @pytest.mark.parametrize(
