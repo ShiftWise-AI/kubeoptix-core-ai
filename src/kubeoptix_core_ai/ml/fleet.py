@@ -166,7 +166,6 @@ def analyze_fleet(
 ) -> None:
     """Percentis P10/P50/P90 e Isolation Forest contra a frota (exceto o NS)."""
     name_to_idx = {name: i for i, name in enumerate(features.feature_names)}
-    fleet_ns = fleet.namespace_count
     grouped_indices: dict[str, list[int]] = {}
     for idx in range(features.workload_count):
         grouped_indices.setdefault(features.role_at(idx), []).append(idx)
@@ -178,6 +177,7 @@ def analyze_fleet(
             continue
         percentiles = _percentile_map(other)
         fleet_n = other.shape[0]
+        fleet_ns = len({ns for (ns, _), included in zip(fleet.workload_keys, comparable, strict=True) if included})
 
         for feature in _PERCENTILE_FEATURES:
             if feature not in percentiles or feature not in name_to_idx:

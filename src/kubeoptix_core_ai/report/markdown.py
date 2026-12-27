@@ -39,6 +39,7 @@ from kubeoptix_core_ai.analysis.namespace_partition import (
 )
 from kubeoptix_core_ai.analysis.report import evidence_status_label
 from kubeoptix_core_ai.analysis.security import _direction_policies
+from kubeoptix_core_ai.i18n_messages import message
 from kubeoptix_core_ai.models.evidence import (
     CollectionMetadata,
     CollectionState,
@@ -70,10 +71,12 @@ from kubeoptix_core_ai.report.finding_groups import (
     group_identical_res_findings,
     grouped_finding_analysis,
     grouped_finding_analysis_locale,
+    report_rule_group,
     severity_sort_key,
 )
 from kubeoptix_core_ai.report.i18n import (
     CHARTS_AND_CAPTIONS,
+    app_group_label,
     babel_language,
     certificate_message,
     format_locale_datetime,
@@ -463,7 +466,7 @@ class _SourceRegistry:
             )
         return tuple(dict.fromkeys(source_ids))
 
-    def table(self) -> str:
+    def table(self, locale: str = "pt-BR") -> str:
         rows = [
             (
                 f"`{entry.source_id}`",
@@ -476,18 +479,13 @@ class _SourceRegistry:
             )
             for entry in self._entries.values()
         ]
-        return _md_table(
-            (
-                "Source ID",
-                "Domínio/objeto",
-                "Recurso",
-                "Arquivo ou endpoint",
-                "Campo/path",
-                "Coletado/frescor",
-                "Finding(s)",
-            ),
-            rows,
+        headers = (
+            "Source ID", "Domínio/objeto", "Recurso", "Arquivo ou endpoint",
+            "Campo/path", "Coletado/frescor", "Findings",
         )
+        if not rows:
+            return translate_report("_Nenhum dado disponível._", locale)
+        return _md_table(tuple(translate_report(label, locale) for label in headers), rows)
 
 
 def _relative_path(path: str, base: Path) -> str:
@@ -721,6 +719,8 @@ _OPERATOR_CRDS = "CRDs de operadores e monitoramento"
 def _limitation_domain(domain: str) -> str:
     lowered = domain.lower()
     parts = re.split(r"[/:]", lowered)
+    if parts[0] == "pod-logs":
+        return "Logs de pods"
     if "packagemanifest" in lowered:
         return "Catálogo OLM (PackageManifest)"
     if (
@@ -729,6 +729,9 @@ def _limitation_domain(domain: str) -> str:
             part.endswith((
                 ".3scale.net", ".monitoring.coreos.com", ".monitoring.openshift.io",
                 ".operators.coreos.com", ".operator.openshift.io",
+                ".rook.io", ".ceph.io", ".velero.io", ".metal3.io", ".noobaa.io",
+                ".stackrox.io", ".kiali.io", ".dynatrace.com", ".keycloak.org",
+                ".devfile.io", ".cncf.io", ".ovn.org",
             ))
             for part in parts
         )
@@ -772,7 +775,12 @@ def _limitation_summary_rows(
 ) -> list[tuple[str, ...]]:
     grouped: dict[str, list[CollectionMetadata]] = {}
     for item in metadata:
-        grouped.setdefault(_limitation_domain(item.domain), []).append(item)
+        domain = _limitation_domain(item.domain)
+        if item.state == CollectionState.PARTIAL and item.domain not in {"collection_run", "namespace"} and (
+            "previous_logs_not_available" in (item.limitation or "")
+        ):
+            domain = "Logs de pods"
+        grouped.setdefault(domain, []).append(item)
     counted_rows: list[tuple[tuple[str, ...], int]] = []
     for domain, items in sorted(grouped.items(), key=lambda row: (row[0] != _OPERATOR_CRDS, row[0])):
         if all(
@@ -795,6 +803,8 @@ def _limitation_summary_rows(
         reason = counts
         if domain != _OPERATOR_CRDS and len(items) == 1 and items[0].limitation:
             reason = items[0].limitation
+        if domain == "Logs de pods" and any("previous_logs_not_available" in (item.limitation or "") for item in items):
+            reason = f"{counts}; `previous_logs_not_available`"
         effect = "Consultar a qualidade e completude da coleta."
         if domain == _OPERATOR_CRDS:
             effect = "CRDs não coletados ou vazios podem ocultar estado de operadores e recursos de plataforma."
@@ -852,11 +862,19 @@ def _finding_evidence_fragments(finding: Finding, locale: str) -> list[str]:
         line = translate_report(item.description, locale)
         if item.value:
             value = (
-                "[redigido]"
+                translate_report("[redigido]", locale)
                 if _SENSITIVE_EVIDENCE.search(f"{item.description} {item.field_path or ''}")
                 else translate_report(item.value, locale)
             )
-            line += f": `{value}`"
+            if finding.category == "ARCH" and item.description == "Composição proposta":
+                def localize_count(match: re.Match[str]) -> str:
+                    count = int(match[1])
+                    template = "({count} workload:" if count == 1 else "({count} workloads:"
+                    return translate_report(template, locale).format(count=_format_report_count(count, locale))
+
+                line += ": " + re.sub(r"\((\d+) workloads?:", localize_count, value)
+            else:
+                line += f": `{value}`"
         if item.container:
             line += f" (container `{item.container}`)"
         lines.append(line)
@@ -884,7 +902,8 @@ def _probe_summary(workload: Workload) -> str:
             ("S", c.startup_probe),
         )
         tokens = "·".join(
-            f"{'🟢' if probe is not None else '🟠'} {label}"
+            "⚪ R: N/A" if label == "R" and workload.kind in {"Job", "CronJob"}
+            else f"{'🟢' if probe is not None else '🟠'} {label}"
             for label, probe in probes
         )
         parts.append(f"`{c.name}`: {tokens}")
@@ -960,7 +979,8 @@ def _pdb_summary(workload: Workload) -> str:
     if workload.pdb.max_unavailable is not None:
         parts.append(f"maxUnavailable={workload.pdb.max_unavailable}")
     if workload.pdb.disruptions_allowed is not None:
-        parts.append(f"({workload.pdb.disruptions_allowed} disrupções)")
+        count = workload.pdb.disruptions_allowed
+        parts.append(f"({count} {message('disruption_one' if count == 1 else 'disruption_many')})")
     summary = " · ".join(parts)
     return f"PDB: {summary}" if summary else f"PDB: {workload.pdb.name}"
 
@@ -1021,6 +1041,12 @@ def _workloads_tables(workloads: tuple[Workload, ...]) -> tuple[str, str]:
     compute: list[tuple[str, ...]] = []
     placement: list[tuple[str, ...]] = []
     for wl in workloads:
+        batch = wl.kind in {"Job", "CronJob"}
+        replicas = _replicas_display(wl)
+        if batch:
+            replicas = f"{replicas} · ⚪ N/A" if wl.is_job_completed else "⚪ N/A"
+        hpa = "⚪ N/A" if batch and not (wl.hpa or wl.vpa) else _hpa_summary(wl)
+        pdb = "⚪ N/A" if batch and not wl.pdb else _pdb_summary(wl)
         config_refs = ", ".join(wl.referenced_configmaps) or "—"
         secret_refs = ", ".join(wl.referenced_secrets) or "—"
         nodes = ", ".join(sorted({p.node_name for p in wl.placements if p.node_name})) or "—"
@@ -1028,7 +1054,7 @@ def _workloads_tables(workloads: tuple[Workload, ...]) -> tuple[str, str]:
             (
                 f"`{wl.name}`",
                 wl.kind,
-                _replicas_display(wl),
+                replicas,
                 wl.qos_class or "—",
                 f"{_container_cpu_request_m(wl)} / {_container_cpu_limit_m(wl)}",
                 f"{_container_mem_request(wl)} / {_container_mem_limit(wl)}",
@@ -1039,7 +1065,7 @@ def _workloads_tables(workloads: tuple[Workload, ...]) -> tuple[str, str]:
             (
                 f"`{wl.name}`",
                 _update_strategy_summary(wl),
-                f"{_hpa_summary(wl)} / {_pdb_summary(wl)}",
+                f"{hpa} / {pdb}",
                 config_refs,
                 secret_refs,
                 f"{nodes}; selector: {_selector_summary(wl)} / {_affinity_summary(wl)}",
@@ -1167,37 +1193,13 @@ def _architecture_inventory(
         workload_count = len(selected_workloads)
         pod_count = sum(len(wl.placements) for wl in selected_workloads)
         pvc_names = {pvc.name for pvc in bundle.context.pvcs}
-        cm_names = {cm.name for cm in bundle.context.configmaps}
-        secret_names = {secret.name for secret in bundle.context.secrets}
         storage_count = len({
             volume.claim_name
             for wl in selected_workloads
             for volume in wl.volumes
             if volume.claim_name and volume.claim_name in pvc_names
         })
-        config_names = {
-            name
-            for wl in selected_workloads
-            for name in wl.referenced_configmaps
-            if name in cm_names
-        } | {
-            name
-            for wl in selected_workloads
-            for name in wl.referenced_secrets
-            if name in secret_names
-        }
-        for node in diagram.nodes:
-            if (
-                node.node_type == "config"
-                and "/" in node.label
-            ):
-                kind, name = node.label.split("/", 1)
-                if (
-                    (kind == "ConfigMap" and name in cm_names)
-                    or (kind == "Secret" and name in secret_names)
-                ):
-                    config_names.add(name)
-        config_count = len(config_names)
+        config_count = count("ConfigMap", "Secret")
         networking_count = len({
             node.label
             for node in diagram.nodes
@@ -1209,18 +1211,20 @@ def _architecture_inventory(
             for resource in (wl.hpa, wl.vpa, wl.pdb)
             if resource is not None
         )
-        return tuple(sorted(set(sources.values()))), (
-            f"Workloads: {workload_count} | Pods: {pod_count} | "
-            f"Networking: {networking_count} | "
-            f"Storage: {storage_count} | Config: {config_count} | "
-            f"Autoscalers/PDB: {autoscaler_count}"
-        )
-    return tuple(sorted(set(sources.values()))), (
-        f"Workloads: {workload_count} | Pods: {count('Pod')} | "
-        f"Networking: {count('Route', 'Ingress', 'Service')} | "
-        f"Storage: {count('PersistentVolumeClaim')} | Config: {count('ConfigMap', 'Secret')} | "
-        f"Autoscalers/PDB: {count('HorizontalPodAutoscaler', 'VerticalPodAutoscaler', 'PodDisruptionBudget')}"
+    else:
+        pod_count = count("Pod")
+        networking_count = count("Route", "Ingress", "Service")
+        storage_count = count("PersistentVolumeClaim")
+        config_count = count("ConfigMap", "Secret")
+        autoscaler_count = count("HorizontalPodAutoscaler", "VerticalPodAutoscaler", "PodDisruptionBudget")
+    inventory = translate_report(
+        "Workloads: {workloads} | Pods: {pods} | Rede: {network} | Armazenamento: {storage} | "
+        "Configuração: {config} | Autoscalers/PDB: {autoscalers}", diagram.locale,
+    ).format(
+        workloads=workload_count, pods=pod_count, network=networking_count,
+        storage=storage_count, config=config_count, autoscalers=autoscaler_count,
     )
+    return tuple(sorted(set(sources.values()))), inventory
 
 
 def _append_architecture_image_block(
@@ -1246,7 +1250,9 @@ def _append_architecture_image_block(
         for source in yaml_sources[:12]:
             lines.append(f"- `{source}`")
         if len(yaml_sources) > 12:
-            lines.append(f"- _… e mais {len(yaml_sources) - 12} arquivo(s)_")
+            count = len(yaml_sources) - 12
+            key = "… e mais um arquivo" if count == 1 else "… e mais {count} arquivos"
+            lines.append(f"- _{translate_report(key, locale).format(count=_format_report_count(count, locale))}_")
         lines.append("")
     lines.append(_localized_figure_markdown(figure_id, locale))
 
@@ -1262,34 +1268,12 @@ def _proposed_namespaces_section(
     if not partition.groups:
         return ""
 
-    def _eligible_for_architecture(group) -> bool:
-        if len(group.workload_names) != 1:
-            return True
-        if group.residual_calls or group.outbound_to or group.inbound_from:
-            return True
-        workload = next(
-            (wl for wl in bundle.context.workloads if wl.name == group.workload_names[0]),
-            None,
-        )
-        if workload is None:
-            return False
-        if workload.volumes or workload.referenced_configmaps or workload.referenced_secrets:
-            return True
-        if workload.hpa is not None or workload.vpa is not None or workload.pdb is not None:
-            return True
-        return any(
-            route.target_service in {
-                svc.name for svc in bundle.context.services
-            }
-            for route in bundle.context.routes
-        )
-
     diagrams = {
         group.slug: build_proposed_namespace_architecture_diagram(
             bundle, group, locale, groups=partition.groups,
         )
         for group in partition.groups
-        if partition.should_split and _eligible_for_architecture(group)
+        if partition.should_split
     }
     outbound = {
         slug: tuple(sorted({
@@ -1301,7 +1285,7 @@ def _proposed_namespaces_section(
     incoming = {namespace for names in outbound.values() for namespace in names}
     rows: list[tuple[str, ...]] = []
     for group in partition.groups:
-        apps = ", ".join(f"`{name}`" for name in group.app_groups) or "—"
+        apps = ", ".join(f"`{app_group_label(name, locale)}`" for name in group.app_groups) or "—"
         workloads = ", ".join(f"`{name}`" for name in group.workload_names)
         residual = (
             ", ".join(f"`{name}`" for name in outbound.get(group.slug, ()))
@@ -1323,9 +1307,9 @@ def _proposed_namespaces_section(
             f"O namespace `{partition.current_namespace}` concentra "
             f"**{partition.workload_count} workloads** em "
             f"**{len(partition.groups)} grupos de aplicação**. "
-            "A tabela sugere um namespace por grupo: aplicações só são unidas "
-            "quando há comunicação comprovável (Service selector, `env`) ou "
-            "dependência dedicada (PVC, Secret/ConfigMap de uso restrito)."
+            "Workloads sem rótulo de aplicação começam separados. Seletores de Service, "
+            "referências de ambiente ou ConfigMap a Services e objetos compartilhados "
+            "(PVC, Secret, ConfigMap) conectam os grupos. CAs de plataforma não criam vínculos."
         )
     else:
         intro = (
@@ -1354,6 +1338,14 @@ def _proposed_namespaces_section(
         "NetworkPolicy, DNS (`svc.namespace.svc`) e RBAC explícitos. "
         "Tráfego real (service mesh) não está no dump — validar antes de migrar.\n",
     ]
+
+    if any(len(group.workload_names) == 1 for group in partition.groups):
+        lines.append(translate_report(
+            "> Um workload isolado no grafo não justifica por si só criar um namespace. "
+            "Confirme os limites da aplicação e as dependências em runtime com os responsáveis.",
+            locale,
+        ))
+        lines.append("")
 
     if not partition.should_split:
         return "\n".join(lines)
@@ -1406,10 +1398,7 @@ def _proposed_namespaces_section(
             include_sources=include_sources,
         )
     if isolated:
-        caption = translate_report(
-            "Grupos com um único workload sem vínculos adicionais aparecem apenas na tabela.",
-            locale,
-        )
+        caption = message("singleton_table_note", locale)
         lines.append(f"_{caption}_")
     return "\n".join(lines)
 
@@ -1485,7 +1474,8 @@ def _namespace_architecture_section(
 
     lines = [_architecture_legend(), ""] if include_legend else []
     if image_path is None:
-        lines.append("_Diagrama de arquitetura indisponível no diretório de saída atual._")
+        unavailable = translate_report("Diagrama de arquitetura indisponível no diretório de saída atual.", locale)
+        lines.append(f"_{unavailable}_")
         return "\n".join(lines)
 
     lines.append(
@@ -1508,7 +1498,9 @@ def _namespace_totals_table(bundle: AssessmentBundle, locale: str = "pt-BR") -> 
     workloads = bundle.context.workloads
     nodes = bundle.context.nodes
 
-    _, pool_nodes, pool_desc = _pool_summary(nodes, workloads)
+    _, pool_nodes, pool_desc = _pool_summary(
+        nodes, tuple(w for w in workloads if w.in_active_reservation_scope),
+    )
     pool_cpu = pool_cpu_allocatable_millicores(pool_nodes)
     pool_mem = pool_memory_allocatable_bytes(pool_nodes)
 
@@ -1826,6 +1818,10 @@ def _severity_priority(severity: Severity) -> str:
 def _acceptance_criterion(finding: Finding) -> str:
     category = finding.category
     rule = finding.rule_id or ""
+    if category == "ARCH":
+        return "Validar os grupos com os responsáveis e testar DNS, RBAC e NetworkPolicy entre namespaces"
+    if category == "WORKLOAD":
+        return message("dependency_acceptance")
     if category in ("MEM",):
         return "Uso de memória confortavelmente abaixo do novo request em métricas de 7 dias"
     if category == "PROBE":
@@ -1842,6 +1838,8 @@ def _acceptance_criterion(finding: Finding) -> str:
         return "Validar `disruptionsAllowed >= 1` ou a adequação de `minAvailable`/`maxUnavailable` à contagem de réplicas"
     if rule == "REPLICA-PDB-MISSING":
         return "Confirmar que o seletor do PDB cobre os Pods e preserva a disponibilidade planejada durante evictions"
+    if rule == "WNODE-SINGLE-WORKER-CONCENTRATION":
+        return message("wnode_single_criterion")
     if category in {"REPLICA", "SCHED", "WNODE"} and any(
         source.resource_kind == "Job" and source.resource_name == finding.workload
         for source in finding.sources
@@ -1908,15 +1906,16 @@ def _action_plan_table(
         }.get(finding.category, "Investigar a evidência e verificar a configuração dos recursos afetados.")
 
     workload_kinds = {workload.name: workload.kind for workload in workloads}
-    grouped_actions: dict[tuple[str, str], list[Finding]] = {}
+    grouped_actions: dict[tuple[object, str], list[Finding]] = {}
     for finding in actionable:
         criterion = _acceptance_criterion(finding)
-        key = (action(finding), criterion)
+        key = (report_rule_group(finding) or action(finding), criterion)
         grouped_actions.setdefault(key, []).append(finding)
 
     rows: list[tuple[str, ...]] = []
-    for (recommendation, criterion), members in grouped_actions.items():
+    for (_, criterion), members in grouped_actions.items():
         primary = min(members, key=lambda f: (order.get(f.severity, 5), f.id))
+        recommendation = " ".join(dict.fromkeys(action(item) for item in members))
         finding_ids = ", ".join(_finding_link(item.id, section_ids) for item in sorted(members, key=lambda f: f.id))
         resources: set[str] = set()
         for item in members:
@@ -1938,11 +1937,15 @@ def _action_plan_table(
                         for workload in workloads
                         if workload.app_group == item.workload
                     )
+                if not item_resources and item.category in {"ARCH", "SCHED"} and item.namespace:
+                    item_resources.add(f"`Namespace/{item.namespace}`")
             resources.update(item_resources)
         resources_cell = ", ".join(sorted(resources)) if resources else "Não identificado na coleta"
         finding_cell = (
             f"{finding_ids}; {translate_report('Recursos', locale)}: {resources_cell}"
         )
+        if report_rule_group(primary):
+            finding_cell += ". " + grouped_finding_analysis_locale(members, locale)
         effort_values = {effort(item) for item in members}
         effort_cell = "Alto" if "Alto" in effort_values else "Médio" if "Médio" in effort_values else "Baixo"
         effort_labels = {
@@ -2156,6 +2159,23 @@ def _ml_finding_links(findings: tuple[Finding, ...], category: str) -> str:
     )
 
 
+def _fleet_scope(finding: Finding, labels: dict[str, str]) -> str:
+    baseline = _first_evidence_value(finding, "Baseline")
+    counts = re.search(r"(\d+) workloads(?:\s*/\s*(\d+) namespaces)?", baseline)
+    role = re.search(r"\bpapel=([^,\s]+)", baseline)
+    parts = []
+    if counts:
+        workloads, namespaces = counts.groups()
+        scope = f"{workloads} {labels['workload_singular' if workloads == '1' else 'workload_plural']}"
+        if namespaces:
+            unit = labels["namespace_singular" if namespaces == "1" else "namespace_plural"]
+            scope += f" {labels['in_namespace']} {namespaces} {unit}"
+        parts.append(scope)
+    if role:
+        parts.append(f"{labels['role']}=`{role[1]}`")
+    return ", ".join([*parts, labels["excluding"]]) if parts else ""
+
+
 def _ml_insights_section(
     findings: tuple[Finding, ...],
     workloads: tuple[Workload, ...],
@@ -2202,28 +2222,7 @@ def _ml_insights_section(
 
     fleet_findings = tuple(finding for finding in ml_findings if finding.category == "MLFLEET")
     if fleet_findings:
-        fleet_n = 0
-        fleet_ns = 0
-        role = "service"
-        baseline_findings = fleet_findings + tuple(
-            finding for finding in ml_findings
-            if finding.category == "MLANOM"
-            and any(
-                "frota" in item.description.lower() or "fleet" in item.description.lower()
-                for item in finding.evidence
-            )
-        )
-        for finding in baseline_findings:
-            baseline = _first_evidence_value(finding, "Baseline")
-            match = re.search(r"(\d+)\s+workloads(?:\s*/\s*(\d+)\s+namespaces)?", baseline)
-            if match:
-                fleet_n = int(match.group(1))
-                if match.group(2):
-                    fleet_ns = int(match.group(2))
-            role_match = re.search(r"papel=([^,\s]+)", baseline)
-            if role_match:
-                role = role_match.group(1)
-        deviations: list[str] = []
+        scoped_deviations: dict[str, list[tuple[Finding, str]]] = {}
         for finding in fleet_findings:
             workload = finding.workload or finding.namespace
             feature_item = next(
@@ -2239,58 +2238,27 @@ def _ml_insights_section(
             p90_match = re.search(r"P90=([^,]+)", feature_item.value or "")
             if not value_match:
                 continue
-            try:
-                observed_value = float(value_match.group(1))
-                p90_value = float(p90_match.group(1)) if p90_match else None
-                p10_value = float(p10_match.group(1)) if p10_match else None
-            except ValueError:
-                observed_value = 0.0
-                p90_value = None
-                p10_value = None
-            if p90_value is not None and observed_value > p90_value:
-                threshold_match = p90_match
-                threshold_label = "P90"
-            elif p10_value is not None:
-                threshold_match = p10_match
-                threshold_label = "P10"
-            else:
-                threshold_match = p90_match
-                threshold_label = "P90"
-            threshold_text = ""
-            if threshold_match:
-                threshold_text = (
-                    f"{threshold_label}= {_ml_formatted_number(threshold_match.group(1), locale)}"
-                )
-            if p50_match:
-                threshold_text += (
-                    f"; P50={_ml_formatted_number(p50_match.group(1), locale)}"
-                )
-            observed = _ml_formatted_number(value_match.group(1), locale)
-            deviations.append(
-                f"{workload}: {feature}={observed}"
-                + (f"; {threshold_text}" if threshold_text else "")
-            )
-        links = _ml_finding_links(fleet_findings, "MLFLEET")
-        workload_unit = labels["workload_singular" if fleet_n == 1 else "workload_plural"]
-        namespace_unit = labels["namespace_singular" if fleet_ns == 1 else "namespace_plural"]
-        scope_text = (
-            f"{len(workloads)} {labels['workloads_local']} "
-            f"({labels['fleet_scope']}: "
-            f"{fleet_n} {workload_unit}"
-            + (
-                f" {labels['in_namespace']} {fleet_ns} {namespace_unit}"
-                if fleet_ns
-                else ""
-            )
-            + f", {labels['role']}=`{role}`, {labels['excluding']})"
-        )
-        deviation_text = "; ".join(deviations)
-        reference = f" ({translate_report('ver', locale)} {links})" if links else ""
-        blocks.append(
-            f"- **{labels['fleet']} ({scope_text}):** "
-            f"{deviation_text}"
-            f"{reference}"
-        )
+            thresholds = [("P10", p10_match), ("P90", p90_match)]
+            markers = _fleet_markers((finding,), warn_invalid=False)
+            if markers:
+                values = markers[0][2]
+                if values["valor"] > values["P90"]:
+                    thresholds = [("P90", p90_match)]
+                elif values["valor"] < values["P10"]:
+                    thresholds = [("P10", p10_match)]
+            decimals = 0 if feature == "replicas" else 3
+            observed = _ml_formatted_number(value_match[1], locale, decimals)
+            detail = "; ".join([
+                f"{workload}: {feature}={observed}",
+                *(f"{key}={_ml_formatted_number(match[1], locale, decimals)}"
+                  for key, match in [*thresholds, ("P50", p50_match)] if match),
+            ])
+            scoped_deviations.setdefault(_fleet_scope(finding, labels), []).append((finding, detail))
+        for scope, deviations in scoped_deviations.items():
+            links = _ml_finding_links(tuple(finding for finding, _ in deviations), "MLFLEET")
+            qualifier = f" ({labels['fleet_scope']}: {scope})" if scope else ""
+            details = "; ".join(detail for _, detail in deviations)
+            blocks.append(f"- **{labels['fleet']}{qualifier}:** {details} ({translate_report('ver', locale)} {links})")
 
     anomaly_findings = tuple(finding for finding in ml_findings if finding.category == "MLANOM")
     if anomaly_findings:
@@ -2428,7 +2396,7 @@ def _prioritized_findings_section(
         )
         if primary.severity == Severity.INFO and not primary.id.startswith("ML-"):
             summary = " ".join(analysis.splitlines())
-            if count > 1:
+            if count > 1 and not report_rule_group(primary):
                 duplicate_suffix = re.search(
                     r"\(\d+\s+(?:ocorrências|occurrences|ocurrencias|occorrenze)\)\s*$",
                     summary,
@@ -2487,6 +2455,7 @@ def _prioritized_findings_section(
                 ],
             )
         )
+        summary_members = group if report_rule_group(primary) else (primary,)
         blocks.extend([
             evidence,
             "",
@@ -2497,21 +2466,24 @@ def _prioritized_findings_section(
             "**Impacto potencial**",
             "",
             translate_report(
-                primary.impact or "Não determinado com os dados disponíveis.",
+                " ".join(dict.fromkeys(item.impact for item in summary_members if item.impact))
+                or "Não determinado com os dados disponíveis.",
                 locale,
             ),
             "",
             "**Recomendação**",
             "",
             translate_report(
-                primary.recommendation or "Validar a evidência antes de definir uma ação.",
+                " ".join(dict.fromkeys(item.recommendation for item in summary_members if item.recommendation))
+                or "Validar a evidência antes de definir uma ação.",
                 locale,
             ),
             "",
             "**Limitação**",
             "",
             translate_report(
-                primary.limitation or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
+                " ".join(dict.fromkeys(item.limitation for item in summary_members if item.limitation))
+                or "A conclusão está limitada aos artefatos disponíveis nesta coleta.",
                 locale,
             ),
             "",
@@ -2634,12 +2606,16 @@ def _architecture_figure_summary(diagram: FlowchartDataset, locale: str) -> str:
 def _workload_scorecard_summary(bundle: AssessmentBundle, locale: str) -> str:
     scores = workload_maturity_scores(bundle)
     if not scores:
+        if bundle.context.workloads:
+            return message("no_applicable_controls", locale)
         source = "Não há workloads disponíveis para o scorecard de controles declarados."
         return translate_report(source, locale)
 
     best = max(score for _, score in scores)
     lowest = min(score for _, score in scores)
     if best == lowest:
+        if len(scores) != len(bundle.context.workloads):
+            return message("eligible_workload_score", locale, score=_format_report_count(best, locale))
         return translate_report(
             "Todos os workloads compartilham o mesmo patamar de maturidade ({score}%). "
             "A pontuação reflete os controles declarados nos manifests.",
@@ -2867,15 +2843,19 @@ def _executive_summary(report: AnalysisReport, locale: str, section_ids: dict[st
     ]
     order = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
     findings = sorted(report.findings, key=lambda finding: (order[finding.severity], finding.id))
-    seen_findings: set[tuple[str, Severity]] = set()
+    seen_findings: set[tuple[object, ...]] = set()
     for group in group_identical_res_findings(findings):
         finding = group[0]
         token = semantic_label(finding.severity.value, locale).split(" ", 1)[0]
-        finding_key = (finding.analysis, finding.severity)
+        rule_group = report_rule_group(finding)
+        finding_key = rule_group or (finding.analysis, finding.severity)
         if finding_key in seen_findings:
             continue
         seen_findings.add(finding_key)
-        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {finding.analysis}")
+        summary = finding.analysis
+        if rule_group and (len(group) > 1 or finding.rule_id == "NETPOL-COLLECTION-001"):
+            summary = grouped_finding_analysis_locale(group, locale)
+        lines.append(f"1. {token} **{_finding_link(finding.id, section_ids)}:** {summary}")
         if len(seen_findings) >= 5:
             break
     if not findings:
@@ -2993,13 +2973,11 @@ def _executive_narrative(
         and (f.rule_id or "").startswith("PROBE-READINESS-MISSING")
     ]
     if readiness_missing:
+        count = len(readiness_missing)
         themes.append(
             f"1. **{translate_report('Probes ausentes', locale)}**: "
-            f"{len(readiness_missing)} "
-            + translate_report(
-                "container(s) sem readinessProbe — Services podem encaminhar tráfego a pods não prontos.",
-                locale,
-            )
+            + message("readiness_one" if count == 1 else "readiness_many", locale, count=count)
+            + " — " + message("readiness_traffic", locale)
         )
 
     sched_medium = [
@@ -3204,12 +3182,12 @@ def _conclusion_text(report: AnalysisReport, bundle: AssessmentBundle, locale: s
             ) + " "
         )
 
-    parts.append(
-        translate_report(
-            f"Foram registrados {critical} finding(s) CRITICAL e {high} HIGH.",
-            locale,
-        ) + " "
-    )
+    def severity_count(count: int, severity: str) -> str:
+        return message("severity_one" if count == 1 else "severity_many", locale,
+                       count=count, severity=semantic_label(severity, locale).split(" ", 1)[1])
+
+    parts.append(message("severity_summary", locale, critical=severity_count(critical, "critical"),
+                         high=severity_count(high, "high")) + " ")
     parts.append(_derive_conclusion_priorities(report.findings, locale))
     parts.append(
         "Validação com séries históricas de 7–30 dias é recomendada antes de "
@@ -3644,12 +3622,13 @@ def _availability_table(workloads: tuple[Workload, ...]) -> str:
 def _configmaps_table(
     configmaps: tuple[ConfigMapSpec, ...],
     referenced: set[str],
+    locale: str = "pt-BR",
 ) -> str:
     rows: list[tuple[str, ...]] = []
     for cm in configmaps:
         consumed = "Sim" if cm.name in referenced else "Não"
         keys = ", ".join(cm.keys) if cm.keys else "—"
-        rows.append((f"`{cm.name}`", keys, consumed, cm.app_group or "—"))
+        rows.append((f"`{cm.name}`", keys, consumed, app_group_label(cm.app_group or "—", locale)))
     return _md_table(
         ("ConfigMap", "Chaves", "Consumido por workload?", "App group"),
         rows,
@@ -3810,7 +3789,7 @@ def _unique_operators(operators: tuple[OperatorCSVSpec, ...]) -> tuple[OperatorC
     return tuple(seen.values())
 
 
-def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
+def _operators_table(operators: tuple[OperatorCSVSpec, ...], locale: str = "pt-BR") -> str:
     unique = _unique_operators(operators)
     if not unique:
         return "_Nenhum ClusterServiceVersion encontrado no dump._\n"
@@ -3834,10 +3813,8 @@ def _operators_table(operators: tuple[OperatorCSVSpec, ...]) -> str:
     notes: list[str] = []
     if copied:
         notes.append(
-            f"> {copied} CSV(s) com reason `Copied` são cópias cluster-wide no "
-            "namespace — o upgrade é do administrador do cluster, não do dono "
-            "deste namespace. A tabela abaixo não se repete como inventário "
-            "de aplicação."
+            "> " + message("csv_one" if copied == 1 else "csv_many", locale, count=copied)
+            + " " + message("csv_note", locale)
         )
     notes.append(
         "> Comparação com `currentCSV` do **canal padrão** do PackageManifest. "
@@ -4351,7 +4328,7 @@ class MarkdownReportGenerator:
                     "Versão do Core-AI",
                     "Workloads analisados",
                     "WorkNodes considerados",
-                    "ML local",
+                    message("local_ml", self._locale),
                     "Completude geral",
                 ),
                 [(
@@ -4445,6 +4422,8 @@ class MarkdownReportGenerator:
             "",
             compute_table,
             _probe_legend(self._locale) if ctx.workloads else "",
+            message("batch_inventory_legend", self._locale)
+            if any(w.kind in {"Job", "CronJob"} for w in ctx.workloads) else "",
             "### Dependências declaradas",
             "",
             dependency_table,
@@ -4579,7 +4558,7 @@ class MarkdownReportGenerator:
             "",
             "### ConfigMaps e referências a Secrets",
             "",
-            _configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads)),
+            _configmaps_table(ctx.configmaps, _referenced_configmap_names(ctx.workloads), self._locale),
             "",
             _secrets_table(ctx.secret_references),
             "",
@@ -4617,7 +4596,7 @@ class MarkdownReportGenerator:
             "",
             "## 12. Operadores e ciclo de vida",
             "",
-            _operators_table(ctx.operators),
+            _operators_table(ctx.operators, self._locale),
             "",
             "> PackageManifest representa catálogo; CSV representa estado de instalação.",
             "",
@@ -4690,7 +4669,7 @@ class MarkdownReportGenerator:
             "",
             "## Apêndice A — Registro de fontes e evidências",
             "",
-            sources.table(),
+            "{SOURCE_REGISTRY}",
             "",
             "### Convenções de evidência",
             "",
@@ -4772,7 +4751,7 @@ class MarkdownReportGenerator:
         appendix_content = translate_report(
             "\n".join(appendix_sections) + "\n",
             self._locale,
-        )
+        ).replace("{SOURCE_REGISTRY}", sources.table(self._locale), 1)
         if ctx.quantum_evidence is not None:
             from kubeoptix_core_ai.report.quantum import render_route_tls_observations
 

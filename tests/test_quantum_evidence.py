@@ -11,9 +11,11 @@ from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.models.certificate import QuantumResistance
+from kubeoptix_core_ai.models.quantum import Observation, QuantumEvidence, RouteEvidence, TLSProbeObservation
 from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.quantum import render_route_tls_observations
 
 
 def snapshot(collected_at: str, *, algorithm: str = "rsaEncryption", schema_version: int = 2) -> dict:
@@ -275,6 +277,29 @@ def test_unverified_tls_observation_disclaimer_is_localized(
     write_run(tmp_path, "run-a", data)
     bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     assert disclaimer in MarkdownReportGenerator(locale).generate(bundle)
+
+
+@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
+def test_route_table_only_shows_distinct_diagnostic_fields_and_rows(locale: str) -> None:
+    observation = TLSProbeObservation(status="failed", verification_error="timeout", failure_reason="timeout")
+    repeated = Observation(**observation.model_dump(), unverified_observation=observation)
+    evidence = QuantumEvidence.model_validate({
+        "namespace": "demo", "collected_at": "2026-01-01T00:00:00Z", "schema_version": 2,
+        "source_path": "snapshot.json", "certificate_status": "not_collected",
+        "routes": (RouteEvidence(name="route-a", tls_observation=repeated),),
+    })
+    section = render_route_tls_observations(evidence, locale)
+    assert section.count("timeout") == 1
+    assert "| timeout | — |" in section
+    assert section.count("| route-a |") == 2  # status and diagnostics, no additional table
+
+    changed = repeated.model_copy(update={"unverified_observation": observation.model_copy(
+        update={"failure_reason": "different reason"},
+    )})
+    mixed = evidence.model_copy(update={"routes": (*evidence.routes, RouteEvidence(name="route-b", tls_observation=changed))})
+    section = render_route_tls_observations(mixed, locale)
+    assert section.count("| route-a |") == 2 and section.count("| route-b |") == 3
+    assert "| timeout | different reason |" in section
 
 
 def test_route_without_tls_observation_is_unknown(tmp_path: Path) -> None:

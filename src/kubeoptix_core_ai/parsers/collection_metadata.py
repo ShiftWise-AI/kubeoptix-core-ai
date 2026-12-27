@@ -598,17 +598,27 @@ def _source_metadata(
     freshness_seconds: float | None,
     expired: bool,
 ) -> list[CollectionMetadata]:
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    grouped: dict[tuple[str, bool], list[dict[str, Any]]] = defaultdict(list)
     for source in sources:
         resource = source.get("resource")
         if (
             isinstance(resource, str)
             and _SAFE_RESOURCE.fullmatch(resource)
         ):
-            grouped[resource].append(source)
+            command = str(source.get("command", "")).split()
+            pod_logs = command[:2] in (["oc", "logs"], ["kubectl", "logs"]) or (
+                source.get("reason") == "previous_logs_not_available"
+            )
+            grouped[resource, pod_logs].append(source)
 
     metadata: list[CollectionMetadata] = []
-    for resource, resource_sources in sorted(grouped.items()):
+    for (resource, pod_logs), resource_sources in sorted(grouped.items()):
+        previous_unavailable = pod_logs and any(
+            source.get("reason") == "previous_logs_not_available"
+            or (_normalized_status(source) == "not_available"
+                and "--previous" in str(source.get("command", "")).split())
+            for source in resource_sources
+        )
         states = {
             source.get("configuration_status")
             for source in resource_sources
@@ -630,14 +640,14 @@ def _source_metadata(
         elif (
             collection_start is not None
             and collection_end is not None
-            and ("event" in resource.lower() or "log" in resource.lower())
+            and (pod_logs or "event" in resource.lower() or "log" in resource.lower())
         ):
             temporal_scope = TemporalScope.WINDOW
         else:
             temporal_scope = TemporalScope.SNAPSHOT
         metadata.append(
             CollectionMetadata(
-                domain=resource,
+                domain=f"pod-logs/{resource}" if pod_logs else resource,
                 state=state,
                 collected_at=collected_at,
                 collection_start=collection_start,
@@ -659,6 +669,7 @@ def _source_metadata(
                 limitation=(
                     f"Estado da coleta para {resource}: "
                     f"{_status_counts(resource_sources)}."
+                    + (" previous_logs_not_available." if previous_unavailable else "")
                 ),
             )
         )

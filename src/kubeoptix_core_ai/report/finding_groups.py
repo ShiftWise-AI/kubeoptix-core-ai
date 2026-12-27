@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 
 from kubeoptix_core_ai.models.finding import Finding, Severity
+from kubeoptix_core_ai.report.i18n import certificate_message, format_locale_number, pluralize, translate_report
 
 _NUMBER_RE = re.compile(r"`[^`]+`|(?<![\w-])\d+(?:[.,]\d+)?(?![\w-])")
 _QUOTED_RE = re.compile(r"`([^`]+)`")
@@ -13,6 +15,14 @@ _REASON_RE = re.compile(r"(?:^|, )reason=([\w-]+)(?:,|$)")
 _INVOLVED_RE = re.compile(r"(?:^|, )involved=([\w.-]+/[\w.-]+)(?:,|$)")
 _MISSING_PROBE_RE = re.compile(r"O container `[^`]+` não define (readinessProbe|livenessProbe|startupProbe)\.")
 _EVIDENCE_SOURCE_KINDS = {"Event", "PodLog", "PodMetrics", "MetricSeries"}
+_CERT_CLASSIFICATION = re.compile(
+    r"Digital certificate `[^`]+` was classified as ([A-Z_]+) risk, with quantum resistance ([A-Z_]+)\."
+)
+_CERT_LABELS = {
+    "CRITICAL": "Critical", "HIGH": "High", "MEDIUM": "Medium", "LOW": "Low", "UNKNOWN": "Unknown",
+    "QUANTUM_SAFE": "Quantum safe", "QUANTUM_HYBRID": "Hybrid", "QUANTUM_VULNERABLE": "Quantum vulnerable",
+    "QUANTUM_LEGACY": "Legacy", "QUANTUM_UNKNOWN": "Unknown",
+}
 
 
 def _evidence_match(finding: Finding, pattern: re.Pattern[str]) -> str | None:
@@ -45,13 +55,24 @@ def _analysis_template(finding: Finding) -> str:
     )
 
 
+def report_rule_group(finding: Finding) -> tuple[object, ...]:
+    if finding.category not in {"CERT", "NETPOL"} or not finding.rule_id:
+        return ()
+    return (
+        finding.category, finding.namespace, finding.rule_id, finding.severity,
+        finding.confidence, finding.evidence_status,
+    )
+
+
 def group_identical_res_findings(findings: Sequence[Finding]) -> list[tuple[Finding, ...]]:
     """Agrupa RES/ML equivalentes, sem misturar subtipos ou níveis de evidência."""
     groups: dict[tuple[object, ...], list[Finding]] = {}
     for finding in findings:
         reason = _reason(finding)
         key = (finding.id,)
-        if finding.id.startswith(("RES-", "ML-")) and (finding.category != "EVENT" or reason):
+        if rule_group := report_rule_group(finding):
+            key = rule_group
+        elif finding.id.startswith(("RES-", "ML-")) and (finding.category != "EVENT" or reason):
             template = _NUMBER_RE.sub(
                 lambda match: match[0] if match[0].startswith("`") else "<n>",
                 _analysis_template(finding),
@@ -76,9 +97,24 @@ def group_identical_res_findings(findings: Sequence[Finding]) -> list[tuple[Find
 def finding_resources(
     finding: Finding, workload_kinds: dict[str, str],
 ) -> tuple[str, ...]:
+    if finding.affected_resources:
+        return tuple(f"`{resource}`" for resource in dict.fromkeys(finding.affected_resources))
     if involved := _involved_resource(finding):
         return (f"`{involved}`",)
     sources = tuple(source for source in finding.sources if source.resource_kind not in _EVIDENCE_SOURCE_KINDS)
+    if finding.category == "CERT" and sources:
+        return tuple(dict.fromkeys(f"`{src.resource_kind}/{src.resource_name}`" for src in sources))
+    if finding.category == "NETPOL" and finding.workload:
+        kind = workload_kinds.get(finding.workload) or next((
+            src.resource_kind for src in sources
+            if src.resource_name == finding.workload and src.resource_kind != "NetworkPolicy"
+        ), None)
+        workload = f"{kind}/{finding.workload}" if kind else finding.workload
+        policies = (
+            f"`NetworkPolicy/{src.resource_name}`" for src in sources
+            if src.resource_kind == "NetworkPolicy" and "UNCOVERED" not in (finding.rule_id or "")
+        )
+        return tuple(dict.fromkeys((f"`{workload}`", *policies)))
     if finding.workload:
         kind = next(
             (source.resource_kind for source in sources if source.resource_name == finding.workload),
@@ -166,6 +202,61 @@ def finding_subtype(finding: Finding) -> str:
 
 def grouped_finding_analysis_locale(findings: Sequence[Finding], locale: str) -> str:
     primary = findings[0]
+    if report_rule_group(primary):
+        rule = primary.rule_id or ""
+        count = format_locale_number(len(findings), locale, decimals=0)
+        if primary.category == "CERT":
+            resources = {resource for item in findings for resource in finding_resources(item, {})}
+            if len(findings) == 1 and len(resources) <= 1:
+                return translate_report(primary.analysis, locale)
+            message = (
+                "{count} certificado no inventário; recursos distintos: {resources}."
+                if len(findings) == 1 else
+                "{count} certificados no inventário; recursos distintos: {resources}."
+            )
+            summary = translate_report(message, locale).format(
+                count=count, resources=format_locale_number(len(resources), locale, decimals=0),
+            )
+            classes = Counter(
+                match.groups() for item in findings if (match := _CERT_CLASSIFICATION.fullmatch(item.analysis))
+            )
+            if classes:
+                def label(value: str) -> str:
+                    return certificate_message(_CERT_LABELS[value], locale) if value in _CERT_LABELS else value
+
+                distribution = ", ".join(
+                    f"{label(risk)} / {label(resistance)}: {format_locale_number(total, locale, decimals=0)}"
+                    for (risk, resistance), total in sorted(classes.items())
+                )
+                summary += " " + translate_report("Risco / resistência registrados: {classes}.", locale).format(
+                    classes=distribution,
+                )
+            return summary
+        direction = "Ingress" if rule.startswith("NETPOL-INGRESS-") else "Egress"
+        if rule == "NETPOL-COLLECTION-001":
+            message = primary.analysis if len(findings) == 1 else "A coleta não permite confirmar a cobertura por NetworkPolicy."
+        elif "-BROAD-ALLOW-" in rule:
+            message = "As regras declaradas permitem um escopo amplo de {direction}."
+        elif "-UNCOVERED-" in rule:
+            message = "Nenhuma NetworkPolicy coletada seleciona os pods afetados para {direction}."
+        elif "-DEFAULT-DENY-" in rule:
+            message = "As políticas selecionadas declaram default-deny para {direction}."
+        elif "-COVERED-" in rule:
+            message = "As políticas selecionadas declaram regras explícitas de {direction}."
+        else:
+            message = "Regra de NetworkPolicy: `{rule}`."
+        workloads = {item.workload for item in findings if item.workload}
+        if rule == "NETPOL-COLLECTION-001":
+            workloads.update(src.resource_name for item in findings for src in item.sources)
+        return (
+            translate_report(message, locale).replace("{direction}", direction).replace("{rule}", rule)
+            + " "
+            + translate_report("{count} {workload_label}; ocorrências: {occurrences}.", locale).format(
+                count=format_locale_number(len(workloads), locale, decimals=0),
+                workload_label=pluralize(locale, len(workloads), "workload"),
+                occurrences=count,
+            )
+        )
     if len(findings) == 1:
         return semantic_finding_template(primary, locale)
     if primary.category == "EVENT" and (reason := _reason(primary)):

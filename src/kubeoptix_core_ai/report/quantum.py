@@ -172,11 +172,13 @@ def render_route_tls_observations(
 
     def fields(observation: TLSProbeObservation | None) -> tuple[str, ...]:
         if observation is None:
-            return (unknown,) * 6
-        return tuple(safe(value) for value in (
-            observation.status, observation.protocol, observation.cipher, observation.key_exchange,
-            observation.verification_error, observation.failure_reason,
-        ))
+            return (unknown,) * 5 + ("—",)
+        error = safe(observation.verification_error)
+        reason = safe(observation.failure_reason)
+        return (
+            safe(observation.status), safe(observation.protocol), safe(observation.cipher),
+            safe(observation.key_exchange), error, reason if reason not in {unknown, error} else "—",
+        )
 
     crypto_headers = ("Protocol", "Cipher", "Key exchange")
     diagnostic_headers = ("Verification error", "Failure reason")
@@ -219,9 +221,10 @@ def render_route_tls_observations(
         ]),
     ]
     additional = [
-        (safe(route.name), *fields(route.tls_observation.unverified_observation)[0:6])
-        for index, route in enumerate(evidence.routes)
+        (name, *extra)
+        for route, name, primary in route_rows
         if route.tls_observation is not None and route.tls_observation.unverified_observation is not None
+        and (extra := fields(route.tls_observation.unverified_observation)) != primary
     ]
     if additional:
         sections.extend([

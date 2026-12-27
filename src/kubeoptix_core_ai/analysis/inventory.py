@@ -8,10 +8,16 @@ from pathlib import Path
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
-from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
+from kubeoptix_core_ai.analysis.workload_refs import (
+    config_value_service_names as _config_value_service_names,
+    declared_service_references,
+)
+from kubeoptix_core_ai.i18n_messages import message
 from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS
+from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
+from kubeoptix_core_ai.visualization.topology.matcher import services_for_workload
 
 _DNS_FAILURE_HOST_RE = re.compile(
     r"(?:getaddrinfo\s+ENOTFOUND|ENOTFOUND)\s+([A-Za-z0-9.-]+)|hostname:\s*['\"]?([A-Za-z0-9.-]+)['\"]?",
@@ -85,143 +91,28 @@ def _service_match_candidates(hostname: str) -> tuple[str, ...]:
     return tuple(sorted(candidates))
 
 
-def _key_is_service_context(key: str | None) -> bool:
-    if key is None:
-        return True
-    lower_key = key.lower()
-    if any(marker in lower_key for marker in ("tz", "timezone", "locale", "lang", "region")):
-        return False
-    return any(
-        marker in lower_key
-        for marker in (
-            "url",
-            "host",
-            "endpoint",
-            "uri",
-            "server",
-            "addr",
-            "database",
-            "db",
-            "cache",
-            "redis",
-            "postgres",
-            "mysql",
-            "mongo",
-            "kafka",
-            "rabbit",
-            "api",
-            "service",
-            "gateway",
-            "backend",
-            "frontend",
-            "auth",
-            "queue",
-            "broker",
-        )
-    )
-
-
-def _looks_like_service_instance(host: str, *, key: str | None = None) -> bool:
-    original = host.strip().lower().split(":", 1)[0].strip(".")
-    host = original
-    if not host or host in {"localhost", "127.0.0.1", "0.0.0.0", "example.com", "http", "https"}:
-        return False
-    if host.endswith(".svc.cluster.local"):
-        host = host.split(".", 1)[0]
-    elif host.endswith(".svc") or host.endswith(".cluster.local"):
-        host = host.split(".", 1)[0]
-    elif "." in host:
-        # Reject public/external domain-style values that are not in-cluster service names.
-        return False
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", host):
-        return False
-    if any(ch in host for ch in "-.0123456789"):
-        return True
-    if host in {"api", "db", "web", "ui", "auth", "mq", "svc"}:
-        return True
-    if key is not None and _key_is_service_context(key):
-        return len(host) <= 20 and host not in {"utc", "gmt", "local", "timezone", "america", "sao", "paulo"}
-    return False
-
-
-def _config_value_service_names(value: str, *, key: str | None = None) -> tuple[str, ...]:
-    text = str(value or "").strip()
-    if not text:
-        return ()
-
-    if key is not None and not _key_is_service_context(key):
-        return ()
-
-    if "/" in text and "://" not in text and ".svc" not in text.lower() and key is not None and not _key_is_service_context(key):
-        return ()
-
-    candidates: set[str] = set()
-    for host in re.findall(r"(?:https?:\/\/|\/\/)?([A-Za-z0-9][A-Za-z0-9.-]*)(?::\d+)?(?:\/|$)", text):
-        host = host.strip().lower().split(":", 1)[0]
-        if _looks_like_service_instance(host, key=key):
-            candidates.add(host.split(".", 1)[0])
-
-    if not candidates:
-        for token in re.findall(r"(?<![A-Za-z0-9])([A-Za-z0-9][A-Za-z0-9.-]*)(?::\d+)?", text):
-            token = token.strip().lower().split(":", 1)[0]
-            if _looks_like_service_instance(token, key=key):
-                candidates.add(token.split(".", 1)[0])
-
-    return tuple(sorted(candidates))
-
-
-def _expected_internal_dependencies_by_app(bundle) -> dict[str, set[str]]:
-    by_app: dict[str, set[str]] = defaultdict(set)
-    configmap_by_name = {cm.name: cm for cm in bundle.configmaps}
-    for workload in bundle.workloads:
-        for configmap_name in workload.referenced_configmaps:
-            configmap = configmap_by_name.get(configmap_name)
-            if configmap is None:
-                continue
-            for key, value in configmap.data.items():
-                by_app[workload.app_group].update(_config_value_service_names(value, key=key))
-    return by_app
-
-
-def build_service_dependency_graph(bundle) -> tuple[tuple[str, str, str], ...]:
+def build_service_dependency_graph(bundle: NamespaceWorkloadBundle) -> tuple[tuple[str, str, str], ...]:
     """Retorna arestas workload → serviço, extraídas de env/config e do inventário."""
-    edges: list[tuple[str, str, str]] = []
-    seen: set[tuple[str, str, str]] = set()
-    by_name = {svc.name.lower(): svc.name for svc in bundle.services}
-    configmap_by_name = {cm.name: cm for cm in bundle.configmaps}
-
+    edges: set[tuple[str, str, str]] = set()
     for workload in bundle.workloads:
-        env_refs = extract_service_calls(
-            workload,
-            {svc.name for svc in bundle.services},
-            bundle.configmaps,
-        )
-        for service_name, _, env_name in env_refs:
-            key = (workload.name, service_name, f"env:{env_name}")
-            if key not in seen:
-                seen.add(key)
-                edges.append(key)
-
-        for configmap_name in workload.referenced_configmaps:
-            configmap = configmap_by_name.get(configmap_name)
-            if configmap is None:
-                continue
-            for config_key, value in configmap.data.items():
-                for candidate in _config_value_service_names(value, key=config_key):
-                    target_name = by_name.get(candidate.lower(), candidate)
-                    key = (workload.name, target_name, f"config:{configmap.name}")
-                    if key not in seen:
-                        seen.add(key)
-                        edges.append(key)
-
-    return tuple(sorted(edges, key=lambda item: (item[0], item[1], item[2])))
+        own_services = {svc.name for svc in services_for_workload(workload, bundle.services)}
+        for ref in declared_service_references(workload, bundle.configmaps):
+            if ref.name not in own_services:
+                reason = f"config:{ref.configmap}" if ref.configmap else f"env:{ref.key}"
+                edges.add((workload.name, ref.name, reason))
+    return tuple(sorted(edges))
 
 
-def _service_dependency_gap_findings(bundle, builder, namespace: str) -> None:
-    expected_by_app = _expected_internal_dependencies_by_app(bundle)
+def _service_dependency_gap_findings(
+    bundle: NamespaceWorkloadBundle,
+    builder: FindingBuilder,
+    namespace: str,
+    expected_by_workload: dict[str, set[str]],
+    graph: tuple[tuple[str, str, str], ...],
+) -> None:
     service_names = {svc.name.lower() for svc in bundle.services}
     for workload in bundle.workloads:
-        expected = sorted(expected_by_app.get(workload.app_group, set()))
+        expected = sorted(expected_by_workload.get(workload.name, set()))
         if not expected:
             continue
         missing = sorted({service for service in expected if service.lower() not in service_names})
@@ -232,7 +123,7 @@ def _service_dependency_gap_findings(bundle, builder, namespace: str) -> None:
             severity=Severity.MEDIUM,
             confidence=Confidence.MEDIUM,
             namespace=namespace,
-            workload=workload.app_group,
+            workload=workload.name,
             evidence=(
                 EvidenceItem(
                     description="Dependências internas esperadas mas não presentes no namespace",
@@ -241,7 +132,7 @@ def _service_dependency_gap_findings(bundle, builder, namespace: str) -> None:
                 ),
             ),
             analysis=(
-                f"O workload `{workload.app_group}` referencia serviços internos `{', '.join(missing)}` "
+                f"O workload `{workload.name}` referencia serviços internos `{', '.join(missing)}` "
                 "em ConfigMaps/ambientes, mas nenhum `Service` correspondente está disponível no namespace."
             ),
             impact=(
@@ -255,7 +146,6 @@ def _service_dependency_gap_findings(bundle, builder, namespace: str) -> None:
             sources=(workload.source,),
         )
 
-    graph = build_service_dependency_graph(bundle)
     for source, target, reason in graph:
         if source == target:
             continue
@@ -291,11 +181,15 @@ def _service_dependency_gap_findings(bundle, builder, namespace: str) -> None:
         )
 
 
-def _startup_guard_findings(bundle, builder, namespace: str) -> None:
-    expected_by_app = _expected_internal_dependencies_by_app(bundle)
+def _startup_guard_findings(
+    bundle: NamespaceWorkloadBundle,
+    builder: FindingBuilder,
+    namespace: str,
+    expected_by_workload: dict[str, set[str]],
+) -> None:
     for workload in bundle.workloads:
-        expected = expected_by_app.get(workload.app_group, set())
-        if not expected:
+        expected = expected_by_workload.get(workload.name, set())
+        if not expected or workload.kind in {"Job", "CronJob"}:
             continue
         missing_guards = [
             container.name
@@ -309,27 +203,26 @@ def _startup_guard_findings(bundle, builder, namespace: str) -> None:
             severity=Severity.MEDIUM,
             confidence=Confidence.MEDIUM,
             namespace=namespace,
-            workload=workload.app_group,
+            workload=workload.name,
             evidence=(
                 EvidenceItem(
-                    description="Workload com dependência interna e sem readiness/startup guard",
-                    value=f"services={', '.join(sorted(expected))}, missing_guards={', '.join(missing_guards)}",
+                    description=message("dependency_services"),
+                    value=", ".join(sorted(expected)),
+                    file_path=workload.source.file_path,
+                ),
+                EvidenceItem(
+                    description=message("dependency_containers"),
+                    value=", ".join(missing_guards),
                     file_path=workload.source.file_path,
                 ),
             ),
-            analysis=(
-                f"O workload `{workload.app_group}` depende de serviços internos `{', '.join(sorted(expected))}` "
-                "mas alguns containers não possuem `readinessProbe`/`startupProbe`, "
-                "o que aumenta risco de ordem de startup e falha de dependência."
+            analysis=message(
+                "dependency_analysis", workload=workload.name,
+                services=", ".join(f"`Service/{name}`" for name in sorted(expected)),
             ),
-            impact=(
-                "A app pode entrar em serviço antes que o backend esteja pronto, resultando em "
-                "DNS, timeout ou 5xx em transições de deploy."
-            ),
-            recommendation=(
-                "Adicionar `readinessProbe` e, quando necessário, `startupProbe` para garantir que o "
-                "container só receba tráfego após a dependência interna estar pronta."
-            ),
+            impact=message("dependency_impact"),
+            recommendation=message("dependency_action"),
+            limitation=message("dependency_limitation"),
             sources=(workload.source,),
         )
 
@@ -482,11 +375,17 @@ def analyze_inventory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             if only_debug and log.levels.get("DEBUG", 0) > 0:
                 debug_by_app[log.app_group].append(log)
 
-    _service_dependency_gap_findings(bundle, builder, namespace)
-    _startup_guard_findings(bundle, builder, namespace)
+    graph = build_service_dependency_graph(bundle)
+    expected_by_workload: dict[str, set[str]] = defaultdict(set)
+    for source, target, _ in graph:
+        expected_by_workload[source].add(target)
+    _service_dependency_gap_findings(bundle, builder, namespace, expected_by_workload, graph)
+    _startup_guard_findings(bundle, builder, namespace, expected_by_workload)
 
     if signal_hits.get("dns_lookup_failure"):
-        expected_by_app = _expected_internal_dependencies_by_app(bundle)
+        expected_by_app: dict[str, set[str]] = defaultdict(set)
+        for workload in bundle.workloads:
+            expected_by_app[workload.app_group].update(expected_by_workload.get(workload.name, ()))
         seen_dns: set[tuple[str, str]] = set()
         dns_logs: list = []
         for log in signal_hits["dns_lookup_failure"]:

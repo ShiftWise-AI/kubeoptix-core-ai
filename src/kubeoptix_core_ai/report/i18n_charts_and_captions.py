@@ -76,14 +76,12 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                           'Categorias no topo concentram o maior esforço de '
                                                           'remediação do namespace.'},
                        'fig_workload_scorecard': {'alt': 'Matriz de maturidade operacional dos workloads',
-                                                  'caption': 'Cada linha avalia um workload nos controles '
-                                                             'essenciais de operabilidade e segurança '
-                                                             '(requests/limits, probes, réplicas, PDB, '
-                                                             'contexto de segurança e rede). Células verdes '
-                                                             'indicam conformidade declarada, âmbar alerta '
-                                                             'configuração parcial, laranja/vermelho aponta '
-                                                             'lacuna de risco e cinza indica critério não '
-                                                             'aplicável.'},
+                                                  'caption': 'A pontuação considera QoS, readiness, liveness, '
+                                                             'NetworkPolicy, SecurityContext e antiafinidade '
+                                                             'de Pods. Verde indica conformidade, âmbar indica '
+                                                             'configuração parcial e laranja indica ausência. '
+                                                             'Critérios em cinza (N/A) não entram na pontuação; '
+                                                             'workloads sem critérios aplicáveis não entram na média.'},
                        'fig_capacity': {'alt': 'Requests do namespace versus capacidade alocável do pool',
                                         'caption': 'As barras normalizadas (0% a 100%) mostram a fração da '
                                                    'capacidade alocável total dos worker nodes reservada '
@@ -218,14 +216,12 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                           'Top-ranked categories concentrate the highest '
                                                           'remediation effort in the namespace.'},
                        'fig_workload_scorecard': {'alt': 'Workload operational maturity matrix',
-                                                  'caption': 'Each row scores a workload across core '
-                                                             'operability and security controls '
-                                                             '(requests/limits, probes, replicas, PDB, '
-                                                             'security context, and network isolation). '
-                                                             'Green cells indicate declared compliance, '
-                                                             'amber denotes partial configuration, '
-                                                             'orange/red highlights risk gaps, and gray '
-                                                             'marks non-applicable checks.'},
+                                                  'caption': 'The score covers QoS, readiness, liveness, '
+                                                             'NetworkPolicy, SecurityContext and pod anti-affinity. '
+                                                             'Green means compliant, amber means partially configured '
+                                                             'and orange means missing. Gray checks (N/A) do not '
+                                                             'count toward the score; workloads with no applicable '
+                                                             'checks do not count toward the average.'},
                        'fig_capacity': {'alt': 'Namespace requests versus allocatable pool capacity',
                                         'caption': 'Normalized bars (0% to 100%) show the share of total '
                                                    'allocatable worker node capacity reserved by aggregate '
@@ -358,14 +354,12 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                           'categorías superiores concentran la mayor '
                                                           'prioridad de remediación en el namespace.'},
                        'fig_workload_scorecard': {'alt': 'Matriz de madurez operativa de los workloads',
-                                                  'caption': 'Cada fila evalúa un workload frente a '
-                                                             'controles esenciales de operabilidad y '
-                                                             'seguridad (requests/limits, probes, réplicas, '
-                                                             'PDB, contexto de seguridad y aislamiento de '
-                                                             'red). Las celdas verdes indican cumplimiento '
-                                                             'declarado, ámbar señala configuración parcial, '
-                                                             'naranja/rojo destaca brechas de riesgo y gris '
-                                                             'indica criterio no aplicable.'},
+                                                  'caption': 'La puntuación evalúa QoS, readiness, liveness, '
+                                                             'NetworkPolicy, SecurityContext y antiafinidad de pods. '
+                                                             'Verde indica conformidad, ámbar indica configuración '
+                                                             'parcial y naranja indica ausencia. Los controles en '
+                                                             'gris (N/A) no puntúan; los workloads sin controles '
+                                                             'aplicables no cuentan para la media.'},
                        'fig_capacity': {'alt': 'Requests del namespace frente a la capacidad asignable del '
                                                'pool',
                                         'caption': 'Las barras normalizadas (0% a 100%) muestran la '
@@ -507,15 +501,12 @@ CHARTS_AND_CAPTIONS: dict[str, ChartsAndCaptions] = {'pt-BR': {'common': {'capti
                                                           'categorie in alto concentrano la priorità '
                                                           'maggiore di mitigazione nel namespace.'},
                        'fig_workload_scorecard': {'alt': 'Matrice di maturità operativa dei workload',
-                                                  'caption': 'Ogni riga valuta un workload rispetto ai '
-                                                             'controlli essenziali di operabilità e '
-                                                             'sicurezza (request/limit, probe, repliche, '
-                                                             'PDB, contesto di sicurezza e isolamento di '
-                                                             'rete). Le celle verdi indicano conformità '
-                                                             'dichiarata, ambra segnala configurazione '
-                                                             'parziale, arancione/rosso evidenzia lacune di '
-                                                             'rischio e grigio indica criterio non '
-                                                             'applicabile.'},
+                                                  'caption': 'Il punteggio valuta QoS, readiness, liveness, '
+                                                             'NetworkPolicy, SecurityContext e anti-affinità dei pod. '
+                                                             'Verde indica conformità, ambra indica configurazione '
+                                                             'parziale e arancione indica assenza. I controlli in '
+                                                             'grigio (N/A) non concorrono al punteggio; i workload '
+                                                             'senza controlli applicabili non concorrono alla media.'},
                        'fig_capacity': {'alt': 'Request del namespace rispetto alla capacità allocabile del '
                                                'pool',
                                         'caption': 'Le barre normalizzate (da 0% a 100%) mostrano la quota '

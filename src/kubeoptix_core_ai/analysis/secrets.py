@@ -10,7 +10,7 @@ from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 from kubeoptix_core_ai.models.inventory import DependencyStatus
-from kubeoptix_core_ai.models.source import FieldRef
+from kubeoptix_core_ai.models.source import DataSourceRef, FieldRef
 
 _COMPLETE_STATES = {
     CollectionState.COLLECTED,
@@ -48,19 +48,29 @@ def _secret_inventory_complete(ctx: AnalysisContext) -> bool:
 
 
 def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
+    secret_sources: dict[str, list[DataSourceRef]] = defaultdict(list)
+    for secret in ctx.secrets:
+        secret_sources[secret.name].append(secret.source)
+    for certificate in ctx.certificates:
+        if certificate.namespace in {"", ctx.namespace} and certificate.source.resource_kind == "Secret":
+            secret_sources[certificate.secret_name].append(certificate.source)
     references: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    workload_sources: dict[str, list[DataSourceRef]] = defaultdict(list)
     for workload in ctx.workloads:
         for reference in workload.resource_references:
             if reference.resource_kind == "Secret":
                 references[reference.name].append((workload.name, reference.usage))
+                workload_sources[reference.name].append(workload.source)
 
     platform_secret_refs: dict[str, set[str]] = defaultdict(set)
+    platform_sources: dict[str, list[DataSourceRef]] = defaultdict(list)
     for service_account in ctx.service_accounts:
         for secret_name in service_account.image_pull_secret_names:
             if _is_platform_managed_secret(secret_name):
                 platform_secret_refs[secret_name].add(
                     f"ServiceAccount/{service_account.name}"
                 )
+                platform_sources[secret_name].append(service_account.source)
     for edge in ctx.dependencies:
         if (
             edge.target_kind == "Secret"
@@ -70,6 +80,7 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
             platform_secret_refs[edge.target_name].add(
                 f"{edge.source_kind}/{edge.source_name}"
             )
+            platform_sources[edge.target_name].extend(edge.sources)
 
     for secret in ctx.secrets:
         if secret.name in platform_secret_refs:
@@ -103,24 +114,14 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 "Somente nomes de chaves, tipo e referências foram preservados; "
                 "nenhum valor de data/stringData é coletado ou exibido."
             ),
-            sources=(secret.source,)
-            + tuple(
-                workload.source
-                for workload in ctx.workloads
-                if any(
-                    ref.resource_kind == "Secret" and ref.name == secret.name
-                    for ref in workload.resource_references
-                )
+            affected_resources=(
+                f"Secret/{secret.name}",
+                *(f"{src.resource_kind}/{src.resource_name}" for src in workload_sources[secret.name]),
             ),
+            sources=tuple(dict.fromkeys((secret.source, *workload_sources[secret.name]))),
         )
 
-    known_secrets = {secret.name for secret in ctx.secrets}
-    known_secrets.update(
-        certificate.secret_name
-        for certificate in ctx.certificates
-        if certificate.namespace in {"", ctx.namespace}
-        and certificate.source.resource_kind == "Secret"
-    )
+    known_secrets = set(secret_sources)
     for service_account in ctx.service_accounts:
         for relation, names in (
             ("imagePullSecrets", service_account.image_pull_secret_names),
@@ -161,10 +162,11 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                         "A referência não confirma que a ServiceAccount foi usada "
                         "por um workload nem que o conteúdo do Secret é válido."
                     ),
-                    sources=(service_account.source,),
+                    affected_resources=(f"ServiceAccount/{service_account.name}", f"Secret/{secret_name}"),
+                    sources=tuple(dict.fromkeys((service_account.source, *secret_sources.get(secret_name, ())))),
                 )
 
-    for secret_name, references in sorted(platform_secret_refs.items()):
+    for secret_name, referrers in sorted(platform_secret_refs.items()):
         builder.add(
             category="SECRET",
             severity=Severity.INFO,
@@ -175,18 +177,20 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     description="Secret de plataforma gerenciado automaticamente",
                     value=(
                         f"Secret={secret_name}, referências="
-                        f"{','.join(sorted(references))}"
+                        f"{','.join(sorted(referrers))}"
                     ),
                 ),
             ),
             analysis=(
                 f"Secret automático de registry/token `{secret_name}` referenciado "
-                f"por {len(references)} origem(ns) do OpenShift."
+                f"por {len(referrers)} origem(ns) do OpenShift."
             ),
             limitation=(
                 "Referências automáticas gerenciadas pela plataforma são registradas "
                 "informativamente, sem alerta de falha de correlação."
             ),
+            affected_resources=(f"Secret/{secret_name}", *sorted(referrers)),
+            sources=tuple(dict.fromkeys((*platform_sources[secret_name], *secret_sources.get(secret_name, ())))),
         )
 
     for external in ctx.external_secrets:
@@ -247,8 +251,8 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 "O status externo não comprova que todos os campos remotos foram "
                 "sincronizados; mensagens potencialmente sensíveis não são persistidas."
             ),
-            sources=(external.source,)
-            + tuple(secret.source for secret in ctx.secrets if secret.name == target),
+            affected_resources=(f"ExternalSecret/{external.name}", f"Secret/{target}"),
+            sources=tuple(dict.fromkeys((external.source, *secret_sources.get(target, ())))),
         )
 
     inventory_complete = _secret_inventory_complete(ctx)
@@ -290,5 +294,6 @@ def analyze_secrets(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                 "O Secret pode estar ausente ou não ter sido coletado; "
                 "a análise não afirma conteúdo nem validade."
             ),
-            sources=edge.sources,
+            affected_resources=(f"{edge.source_kind}/{edge.source_name}", f"Secret/{edge.target_name}"),
+            sources=tuple(dict.fromkeys(edge.sources)),
         )

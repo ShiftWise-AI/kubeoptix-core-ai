@@ -29,6 +29,7 @@ from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, Workload
 from kubeoptix_core_ai.normalize.quantities import parse_cpu_quantity, parse_memory_quantity
 from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS, SUPPORTED_LOCALES
+from kubeoptix_core_ai.report.markdown import _workload_scorecard_summary, _workloads_tables
 from kubeoptix_core_ai.report.certificate_dashboard import (
     CertificateDashboard,
     render_certificate_dashboard,
@@ -601,7 +602,8 @@ def test_report_charts_png_renderers(
 def test_workload_maturity_score_and_status_palette() -> None:
     assert report_charts._maturity_score(("OK", "OK", "OK", "OK", "OK", "OK")) == 100
     assert report_charts._maturity_score(("OK", "OK", "OK", "OK", "OK", "Parcial")) == 92
-    assert report_charts._maturity_score(("N/A",) * 6) == 0
+    assert report_charts._maturity_score(("N/A",) * 6) is None
+    assert report_charts._maturity_score(("OK", "N/A", "Parcial", "OK", "Ausente", "N/A")) == 62
     assert report_charts._MATURITY_COLORS == {
         "OK": ("#DCFCE7", "#15803D"),
         "Parcial": ("#FEF3C7", "#B45309"),
@@ -829,6 +831,30 @@ def test_completed_job_scorecard_shows_completed_state(locale: str, expected: st
     })
 
     assert report_charts._workload_status(job, (), "REPLICA", locale) == expected
+
+
+@pytest.mark.parametrize(("locale", "average_label"), [
+    ("pt-BR", "Média Global"), ("en-US", "Overall average"),
+    ("es-ES", "Media global"), ("it-IT", "Media globale"),
+])
+def test_batch_controls_are_not_scored_as_failures(tmp_path: Path, locale: str, average_label: str) -> None:
+    job = _workload("finished", "Job").model_copy(update={"job_completed": True})
+    cron = _workload("nightly", "CronJob").model_copy(update={"qos_class": "Guaranteed"})
+    bundle = _bundle(workloads=(job, cron))
+    bundle.context.bundle = SimpleNamespace(network_policies=())
+
+    path = tmp_path / "scorecard.png"
+    report_charts.render_workload_scorecard_png(bundle, path, locale=locale)
+    labels = [element.text for element in _elements(path, "text")]
+    assert f"{average_label}: 25%" in labels
+    assert sum(bool(label and label.startswith("HPA, PDB,") and label.endswith("N/A")) for label in labels) == 2
+    assert "1/4" in labels and "0/6" not in labels and "0%" not in labels
+    assert "25%" in _workload_scorecard_summary(bundle, locale)
+    assert "N/A" in _workload_scorecard_summary(_bundle(workloads=(job,)), locale)
+
+    compute, placement = _workloads_tables((job, cron))
+    assert compute.count("⚪ R: N/A") == 2 and compute.count(" · ⚪ N/A") == 1
+    assert placement.count("⚪ N/A / ⚪ N/A") == 2
 
 
 @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)

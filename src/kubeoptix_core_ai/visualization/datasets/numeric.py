@@ -323,7 +323,7 @@ def build_namespace_requests_vs_allocatable(bundle: AssessmentBundle) -> ChartDa
     nodes = bundle.context.nodes
     wl_diag = bundle.diagnostic.workloads
 
-    selector = derive_scheduling_pool_selector(workloads)
+    selector = derive_scheduling_pool_selector(tuple(w for w in workloads if w.in_active_reservation_scope))
     pool_nodes = matching_nodes(nodes, selector)
     unmatched_pool = bool(nodes) and not any(
         node.cpu_allocatable is not None or node.memory_allocatable is not None

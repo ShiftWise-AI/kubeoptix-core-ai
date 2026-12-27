@@ -7,15 +7,13 @@ from dataclasses import dataclass
 
 from kubeoptix_core_ai.analysis.namespace_partition import ProposedNamespace
 from kubeoptix_core_ai.analysis.workload_refs import (
+    application_objects,
+    declared_service_references,
     extract_cross_namespace_service_refs,
     extract_database_refs,
     extract_service_calls,
 )
-from kubeoptix_core_ai.models.inventory import (
-    PLATFORM_CA_CONFIGMAPS,
-    RouteSpec,
-    ServiceSpec,
-)
+from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
 from kubeoptix_core_ai.models.source import DataSourceRef, source_from_document
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.report.i18n import translate_report
@@ -36,7 +34,7 @@ from kubeoptix_core_ai.visualization.provenance import from_source, matched
 from kubeoptix_core_ai.visualization.route_labels import (
     tls_edge_label as _tls_edge_label,
 )
-from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
+from kubeoptix_core_ai.visualization.topology.matcher import services_for_workload, workloads_for_service
 
 _SUBGRAPH_CURRENT = "ns_current"
 _SUBGRAPH_OTHER = "ns_other"
@@ -126,10 +124,6 @@ def build_report_architecture_diagram(
     }
 
     def add_reference(owner: str, kind: str, name: str, evidence: DataSourceRef) -> None:
-        if kind == "ConfigMap" and name in PLATFORM_CA_CONFIGMAPS:
-            return
-        if kind == "Secret" and ("-dockercfg-" in name or "-token-" in name):
-            return
         config_id = f"{kind}:{name}"
         source = configs.get((kind, name))
         details: tuple[str, ...] = ()
@@ -178,20 +172,20 @@ def build_report_architecture_diagram(
             subgraph=_SUBGRAPH_CURRENT, details=tuple(details),
             provenance=tuple(from_source(source) for source in (workload.source, *linked_sources)),
         )
-        refs = {
-            ("ConfigMap", name) for name in workload.referenced_configmaps
-        } | {
-            ("Secret", name) for name in workload.referenced_secrets
-        } | {
-            ("PVC", volume.claim_name) for volume in workload.volumes if volume.claim_name
-        }
-        for kind, name in sorted(refs):
+        for kind, name in application_objects(workload):
             add_reference(node_id, kind, name, workload.source)
 
     backends = {service.name: workloads_for_service(service, ctx.workloads) for service in ctx.services}
+    calls = {
+        wl.name: extract_service_calls(
+            wl, {name for name, targets in backends.items() if wl not in targets}, ctx.configmaps
+        )
+        for wl in workloads
+    }
+    referenced_services = {name for refs in calls.values() for name, _, _ in refs}
     for service in ctx.services:
         targets = tuple(wl for wl in backends[service.name] if selected is None or wl.name in selected)
-        if proposal and not targets:
+        if proposal and not targets and (backends[service.name] or service.name not in referenced_services):
             continue
         service_id = f"service:{service.name}"
         ports = tuple(
@@ -235,10 +229,9 @@ def build_report_architecture_diagram(
         for name in dict.fromkeys(entry.secrets):
             add_reference(route_id, "Secret", name, entry.source)
 
-    service_names = set(backends)
     selected_workload_names = {workload.name for workload in workloads}
     for workload in workloads:
-        for service_name, field, _ in extract_service_calls(workload, service_names, ctx.configmaps):
+        for service_name, field, _ in calls[workload.name]:
             service_id = f"service:{service_name}"
             targets = [service_id] if service_id in nodes else []
             for target_workload in backends[service_name]:
@@ -557,9 +550,13 @@ def build_namespace_architecture_diagram(
 
     for wl in focus:
         # Pod → Service interno (variáveis de ambiente)
-        for service_name, field_path, env_name in extract_service_calls(wl, service_names, bundle.context.configmaps):
+        own_services = {svc.name for svc in services_for_workload(wl, services)}
+        for ref in declared_service_references(wl, bundle.context.configmaps):
+            service_name = ref.name
+            if service_name not in service_names or service_name in own_services:
+                continue
             svc = service_map[service_name]
-            detail = f"env {env_name}" if env_name else "env"
+            detail = f"ConfigMap/{ref.configmap}" if ref.configmap else f"env {ref.key}"
             outside = is_subset and service_name not in in_group_services
             subgraph = _SUBGRAPH_OTHER if outside else None
             scope = "cross_namespace" if outside else "internal"
@@ -570,7 +567,7 @@ def build_namespace_architecture_diagram(
                 edge_type="http_call",
                 scope=scope,
                 label=detail,
-                evidence=(from_source(wl.source, field_path=field_path),),
+                evidence=(from_source(wl.source, field_path=ref.field_path),),
             )
 
         # Pod → Banco de dados (credencial nomeada no YAML)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 from pathlib import Path
+from string import Formatter
 
 import pytest
 
 from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.i18n_messages import MESSAGES
 from kubeoptix_core_ai.report.i18n import (
     CHARTS_AND_CAPTIONS,
     SUPPORTED_LOCALES,
@@ -157,6 +161,101 @@ LOCALE_VALID_MARKER_OVERLAPS = {
 }
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def applications_lab_2(tmp_path: Path) -> Path:
+    root = tmp_path / "assessment"
+    namespace = "applications-lab-2"
+    app = root / namespace / "apps" / "__no_app__"
+
+    def manifest(directory: Path, version: str, kind: str, name: str, **fields: object) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        obj = {"apiVersion": version, "kind": kind, "metadata": {"name": name, "namespace": namespace}, **fields}
+        (directory / f"{name}.yaml").write_text(json.dumps(obj), encoding="utf-8")
+
+    for name in ("application-api", "application-worker", "application-guaranteed"):
+        labels = {"component": name}
+        container: dict[str, object] = {
+            "name": name, "image": "example:1",
+            "resources": {"requests": {"cpu": "100m", "memory": "64Mi"}},
+        }
+        pod_spec: dict[str, object] = {"containers": [container]}
+        if name != "application-guaranteed":
+            container["envFrom"] = [{"configMapRef": {"name": "assessment-config"}}]
+        else:
+            pod_spec["volumes"] = [{"name": "data", "persistentVolumeClaim": {"claimName": "missing-data"}}]
+        template = {"metadata": {"labels": labels}, "spec": pod_spec}
+        manifest(app / "deployments", "apps/v1", "Deployment", name, spec={
+            "replicas": 2, "selector": {"matchLabels": labels}, "template": template,
+        })
+    manifest(app / "configmaps", "v1", "ConfigMap", "assessment-config", data={"API_URL": "http://application-api:8080"})
+    manifest(app / "services", "v1", "Service", "application-api", spec={
+        "selector": {"component": "application-api"}, "ports": [{"port": 8080}],
+    })
+    manifest(app / "cronjobs", "batch/v1", "CronJob", "application-cron", spec={
+        "schedule": "0 * * * *", "jobTemplate": {"spec": {"template": {"spec": {
+            "restartPolicy": "Never", "containers": [{"name": "batch", "image": "example:1"}],
+        }}}},
+    })
+    manifest(app / "jobs", "batch/v1", "Job", "application-job", spec={
+        "completions": 1, "template": {"spec": {"restartPolicy": "Never", "containers": [{
+            "name": "batch", "image": "example:1", "resources": {"requests": {"cpu": "4", "memory": "2Gi"}},
+        }]}},
+    }, status={"succeeded": 1})
+    manifest(app / "statefulsets", "apps/v1", "StatefulSet", "application-stateful", spec={
+        "replicas": 1, "serviceName": "stateful", "selector": {"matchLabels": {"component": "db"}},
+        "template": {"metadata": {"labels": {"component": "db"}}, "spec": {"containers": [{
+            "name": "db", "image": "example:1", "resources": {"requests": {"cpu": "50m", "memory": "32Mi"}},
+        }]}},
+    })
+    manifest(root / namespace / "resources" / "serviceaccounts", "v1", "ServiceAccount", "default",
+             imagePullSecrets=[{"name": "default-dockercfg-example"}])
+    (root / "worknodes").mkdir()
+    shutil.copy(FIXTURES / "node_osc3dv0117.yaml", root / "worknodes" / "worker.yaml")
+    return root
+
+
+@pytest.mark.parametrize("external", [None, *filter(None, [os.environ.get("KUBEOPTIX_TEST_ASSESSMENT")])])
+def test_applications_lab_2_english_report_and_source_registry(applications_lab_2: Path, external: str | None) -> None:
+    root = Path(external) if external else applications_lab_2
+    config = AnalyzerConfig(workloads_base=root, worknodes_path=root / "worknodes")
+    bundle = AssessmentPipeline(config).run("applications-lab-2", enable_ml=True)
+    report_md, appendix_md = MarkdownReportGenerator("en-US").generate_parts(bundle)
+    for marker in (
+        "Grupos com um único workload", "PVC referenciado", "possui 2 pods", "dependência interna",
+        "Adicionar ", "| ML local |", "Diagrama de arquitetura", "Prefixo dos IDs",
+    ):
+        assert marker not in report_md and marker not in appendix_md, marker
+    assert "| Local ML |" in report_md
+    assert "CPU unavailable: replicas unavailable" not in report_md
+    assert "apps/unlabeled workloads/" not in appendix_md
+    assert re.search(r"^\| `S-\d+` [^\n]+/apps/__no_app__/", appendix_md, re.MULTILINE)
+    row = next(line for line in report_md.splitlines() if line.startswith("| `RES-SECRET-001`"))
+    _, _, _, affected, _, sources, _ = row.split("|")
+    assert "Secret/" in affected and "—" not in affected
+    source_ids = re.findall(r"`S-\d+`", sources)
+    assert source_ids and all(f"| {source_id} |" in appendix_md for source_id in source_ids)
+    if external is None:
+        assert "Volume `data` references PVC `missing-data`" in report_md
+        assert "Referenced PVC not found in collection: `missing-data`" in appendix_md
+        assert {f.workload for f in bundle.analysis.by_category("WORKLOAD")} == {"application-worker"}
+        assert "Dependencies declared by `application-worker`: `Service/application-api`" in report_md
+        assert "| CPU request (namespace total) | 650m |" in report_md
+        assert "| Memory request (namespace total) | 416Mi |" in report_md
+        assert "0 CRITICAL findings" in report_md
+
+
+def test_shared_message_catalog_has_identical_fields_in_all_four_locales() -> None:
+    formatter = Formatter()
+    for key, texts in MESSAGES.items():
+        translations = dict(zip(SUPPORTED_LOCALES, texts, strict=True))
+        assert set(translations) == {"pt-BR", "en-US", "es-ES", "it-IT"}
+        placeholders = [
+            {name for _, name, _, _ in formatter.parse(text) if name is not None}
+            for text in translations.values()
+        ]
+        assert all(texts) and all(fields == placeholders[0] for fields in placeholders), key
 
 
 @pytest.fixture
@@ -471,7 +570,7 @@ def test_pending_finding_and_limitation_phrases_are_localized(locale: str) -> No
         "Quota `compute` usa `90` de `100` para `requests.cpu`; saturação efetiva de 90.0%.",
         "Previsão omitida: nenhuma série temporal atingiu o mínimo configurável de 6 amostras válidas. CPU/memória/storage continuam avaliados pelas regras determinísticas e por snapshots quando disponíveis.",
         "Baseline de frota omitida: namespaces/workloads insuficientes fora do namespace analisado.",
-        "Baseline de frota: 3 workload(s) em 2 namespace(s) do dump (percentis e Isolation Forest excluem `ns`).",
+        "Baseline de frota: 3 workloads em 2 namespaces do dump (percentis e Isolation Forest excluem `ns`).",
         "Feature: cpu_request; valor=250m, P10=100m, P50=200m, P90=500m",
         "Baseline: 3 workloads / 2 namespaces, papel=app, ambiente=production",
     ))

@@ -23,6 +23,7 @@ from lucide.icons.triangle_alert import TriangleAlert
 from PIL import ImageFont
 from tagflow import document
 
+from kubeoptix_core_ai.i18n_messages import message
 from kubeoptix_core_ai.models.finding import Severity
 from kubeoptix_core_ai.models.security import (
     LabelSelectorSpec,
@@ -243,9 +244,13 @@ def render_workload_scorecard_png(
     statuses = [
         _workload_maturity_statuses(workload, findings, bundle)
         for workload in workloads
-    ] if workloads else [("Ausente",) * 6]
+    ] if workloads else [("N/A",) * 6]
     scores = [_maturity_score(row) for row in statuses]
-    average = round(sum(scores) / len(scores)) if scores else 0
+    applicable_scores = [score for score in scores if score is not None]
+    average = (
+        f"{round(sum(applicable_scores) / len(applicable_scores))}%"
+        if applicable_scores else "N/A"
+    )
 
     table_x, table_y = 36, 146
     table_w = 1328
@@ -263,9 +268,9 @@ def render_workload_scorecard_png(
     ))
 
     badges = (
-        (f"{len(names)} {_t('Workloads', locale)}", 104),
+        (f"{len(workloads)} {_t('Workloads', locale)}", 104),
         ("6 " + _t("Critérios", locale), 104),
-        (f"{_t('Média Global', locale)}: {average}%", 154),
+        (f"{_t('Média Global', locale)}: {average}", 154),
     )
     badge_right = WIDTH - 36
     for label, badge_w in reversed(badges):
@@ -325,11 +330,17 @@ def render_workload_scorecard_png(
             table_x + 24, y + row_h / 2 - 8, 16, 16, rx=4,
             fill="#FFFFFF", stroke="#94A3B8", stroke_width=1,
         ))
+        batch = bool(workloads) and workloads[row].kind in {"Job", "CronJob"}
         drawing.append(drawsvg.Text(
             ellipsize(name, 28), 14, table_x + 58,
-            centered_text_y(y, row_h, 14),
+            centered_text_y(y, row_h, 14) - (9 if batch else 0),
             fill="#0F172A", font_family="DejaVu Sans Mono",
         ))
+        if batch:
+            drawing.append(drawsvg.Text(
+                message("batch_ha_na", locale), 11, table_x + 58, y + row_h / 2 + 16,
+                fill=_MATURITY_COLORS["N/A"][1], font_family="DejaVu Sans",
+            ))
 
         row_statuses = statuses[row]
         for column, status in enumerate(row_statuses):
@@ -350,17 +361,19 @@ def render_workload_scorecard_png(
         score = scores[row]
         score_x = table_x + workload_w + criteria_w * 6
         drawing.append(drawsvg.Text(
-            f"{score}%", 16, score_x + 28,
-            y + row_h / 2 - 3, fill="#0F172A",
+            "N/A" if score is None else f"{score}%", 16, score_x + 28,
+            y + row_h / 2 - 3, fill=_MATURITY_COLORS["N/A"][1] if score is None else "#0F172A",
             font_family="DejaVu Sans", font_weight="bold", text_anchor="start",
         ))
+        if score is None:
+            continue
         points = sum(
             1.0 if status == "OK" else 0.5 if status == "Parcial" else 0.0
             for status in row_statuses
         )
-        completed_count = sum(status == "N/A" for status in row_statuses)
+        applicable_count = sum(status != "N/A" for status in row_statuses)
         points_text = str(int(points)) if points.is_integer() else f"{points:.1f}"
-        fraction_text = f"{points_text}/{6}" if completed_count == 0 else f"0/{6}"
+        fraction_text = f"{points_text}/{applicable_count}"
         drawing.append(drawsvg.Text(
             fraction_text, 12, score_x + score_w - 16,
             y + row_h / 2 - 3, fill="#64748B",
@@ -391,7 +404,7 @@ def render_workload_scorecard_png(
             legend_x, legend_y - 18, 86, 24, rx=12, fill=fill,
         ))
         drawing.append(drawsvg.Text(
-            status, 12, legend_x + 43, legend_y - 2,
+            _t(status, locale), 12, legend_x + 43, legend_y - 2,
             fill=text_fill, font_family="DejaVu Sans", font_weight="bold",
             text_anchor="middle",
         ))

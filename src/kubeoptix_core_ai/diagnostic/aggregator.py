@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from kubeoptix_core_ai.i18n_messages import message
 from kubeoptix_core_ai.models.diagnostic import (
     ContainerResourceEntry,
     ResourceTotals,
@@ -130,9 +131,15 @@ def _resource_totals(
     attr: str,
     *,
     resource_kind: str,
+    exclusion_note: str | None,
 ) -> ResourceTotals:
     entries = _entries_from_workloads(workloads, attr)
-    total, note, complete = _sum_per_pod_times_replicas(workloads, attr)
+    if not workloads and exclusion_note:
+        total, note, complete = 0.0, exclusion_note, True
+    else:
+        total, note, complete = _sum_per_pod_times_replicas(workloads, attr)
+        if exclusion_note:
+            note = f"{note}; {exclusion_note}" if note else exclusion_note
 
     if total is None:
         return ResourceTotals(
@@ -165,8 +172,17 @@ def _resource_totals(
     )
 
 
+def active_reservation_exclusion_note(workloads: tuple[Workload, ...]) -> str | None:
+    excluded = sorted(w.name for w in workloads if not w.in_active_reservation_scope)
+    if not excluded:
+        return None
+    return message("reservation_exclusions") + " " + ", ".join(f"`{name}`" for name in excluded)
+
+
 def summarize_workloads(workloads: tuple[Workload, ...]) -> WorkloadDiagnosticSummary:
     container_count = sum(len(w.containers) for w in workloads)
+    active = tuple(w for w in workloads if w.in_active_reservation_scope)
+    exclusion_note = active_reservation_exclusion_note(workloads)
 
     missing_replicas = [w for w in workloads if w.replicas_desired is None]
     if missing_replicas:
@@ -179,10 +195,10 @@ def summarize_workloads(workloads: tuple[Workload, ...]) -> WorkloadDiagnosticSu
         container_count=container_count,
         replicas_desired_total=replicas_total,
         replicas_unavailable_count=len(missing_replicas),
-        cpu_requests=_resource_totals(workloads, "cpu_request", resource_kind="cpu"),
-        cpu_limits=_resource_totals(workloads, "cpu_limit", resource_kind="cpu"),
-        memory_requests=_resource_totals(workloads, "memory_request", resource_kind="memory"),
-        memory_limits=_resource_totals(workloads, "memory_limit", resource_kind="memory"),
+        cpu_requests=_resource_totals(active, "cpu_request", resource_kind="cpu", exclusion_note=exclusion_note),
+        cpu_limits=_resource_totals(active, "cpu_limit", resource_kind="cpu", exclusion_note=exclusion_note),
+        memory_requests=_resource_totals(active, "memory_request", resource_kind="memory", exclusion_note=exclusion_note),
+        memory_limits=_resource_totals(active, "memory_limit", resource_kind="memory", exclusion_note=exclusion_note),
     )
 
 
