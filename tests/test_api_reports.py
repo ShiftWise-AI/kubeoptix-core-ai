@@ -17,6 +17,10 @@ import api
 from kubeoptix_core_ai.api.assessment import AnalysisRunResult, AssessmentService
 from kubeoptix_core_ai.api.progress import ExecutionStatus, ExecutionStore
 from kubeoptix_core_ai.errors import AnalyzerError
+from kubeoptix_core_ai.report.package import (
+    ComponentInput,
+    build_document_package,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 EXAMPLE_NAMESPACE = "example-ns-prd"
@@ -253,6 +257,57 @@ def test_download_reports_includes_standalone_appendix(
                 "ml-example-ns-prd_appendix.md",
             }
             assert package.read("ml-example-ns-prd_appendix.md") == "# Apêndices\n".encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/api/reports/versions/version-1/download",
+        "/api/reports/download?versionId=version-1",
+    ],
+)
+def test_download_version_uses_persisted_package_not_current_files(
+    reports_client: TestClient,
+    endpoint: str,
+) -> None:
+    service = api._get_assessment_service()
+    package = build_document_package(
+        [
+            ComponentInput("report", "ml-sample.md", b"# original\n"),
+            ComponentInput("appendix", "ml-sample_appendix.md", b"# appendix\n"),
+            ComponentInput("asset", "ml-sample_assets/chart.png", b"png"),
+        ],
+        package_id="package-1",
+        version_id="version-1",
+    )
+    service.package_store.persist(package)
+    service.reports_dir.mkdir(parents=True, exist_ok=True)
+    (service.reports_dir / "ml-sample.md").write_bytes(b"# changed\n")
+
+    response = reports_client.get(endpoint)
+
+    assert response.status_code == 200
+    with zipfile.ZipFile(BytesIO(response.content)) as archive:
+        assert archive.read("ml-sample.md") == b"# original\n"
+        assert archive.read("ml-sample_appendix.md") == b"# appendix\n"
+        assert archive.read("ml-sample_assets/chart.png") == b"png"
+        assert "manifest.json" in archive.namelist()
+
+
+def test_download_version_rejects_missing_component(reports_client: TestClient) -> None:
+    service = api._get_assessment_service()
+    package = build_document_package(
+        [ComponentInput("report", "ml-sample.md", b"# report\n")],
+        package_id="package-1",
+        version_id="version-1",
+    )
+    target = service.package_store.persist(package)
+    (target / "components" / "ml-sample.md").unlink()
+
+    response = reports_client.get("/api/reports/versions/version-1/download")
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "COMPONENT_MISSING"
 
 
 @pytest.mark.parametrize("directory_exists", [False, True])

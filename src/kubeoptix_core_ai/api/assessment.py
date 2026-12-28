@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +25,16 @@ from kubeoptix_core_ai.report.markdown import (
     build_appendix_filename,
     build_package_filename,
 )
+from kubeoptix_core_ai.report.package import (
+    ComponentInput,
+    DocumentPackage,
+    HttpPackageUploader,
+    PackagePersistenceError,
+    PackageReader,
+    PackageUploader,
+    VersionedPackageStore,
+    build_document_package,
+)
 from kubeoptix_core_ai.report.i18n import resolve_system_locale
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
@@ -34,6 +43,7 @@ from kubeoptix_core_ai.models.evidence import CollectionMetadata
 
 DEFAULT_ASSESSMENT_DIR = Path("/app/data/assessment")
 DEFAULT_REPORTS_DIR = Path("/app/data/reports")
+PACKAGE_UPLOAD_URL_ENV = "KUBEOPTIX_CONFIGURATIONS_PACKAGE_URL"
 
 
 class NamespaceNotFoundError(Exception):
@@ -54,6 +64,10 @@ class NamespaceReportResult:
     finding_count: int
     evidence_status_counts: dict[str, int]
     collection_metadata: tuple[CollectionMetadata, ...]
+    version_id: str = ""
+    package_id: str = ""
+    manifest_path: Path | None = None
+    compatibility_mode: str = "legacy-files-adapter"
 
 
 @dataclass(frozen=True)
@@ -97,9 +111,26 @@ class AssessmentService:
         self,
         assessment_dir: Path | None = None,
         reports_dir: Path | None = None,
+        package_uploader: PackageUploader | None = None,
+        package_reader: PackageReader | None = None,
     ) -> None:
         self._assessment_dir = (assessment_dir or resolve_assessment_dir()).resolve()
         self._reports_dir = (reports_dir or resolve_reports_dir()).resolve()
+        self._package_store = VersionedPackageStore(
+            self._reports_dir / ".document-packages"
+        )
+        upload_url = os.getenv(PACKAGE_UPLOAD_URL_ENV, "").strip()
+        configured_uploader = HttpPackageUploader(upload_url) if upload_url else None
+        self._package_uploader = package_uploader or configured_uploader
+        self._package_reader = (
+            package_reader
+            or configured_uploader
+            or (
+                package_uploader
+                if isinstance(package_uploader, HttpPackageUploader)
+                else None
+            )
+        )
 
     @property
     def assessment_dir(self) -> Path:
@@ -108,6 +139,19 @@ class AssessmentService:
     @property
     def reports_dir(self) -> Path:
         return self._reports_dir
+
+    @property
+    def package_store(self) -> VersionedPackageStore:
+        return self._package_store
+
+    @property
+    def compatibility_mode(self) -> str:
+        return "legacy-files-adapter"
+
+    def load_package_version(self, version_id: str) -> DocumentPackage:
+        if self._package_reader is not None:
+            return self._package_reader.load(version_id)
+        return self._package_store.load(version_id)
 
     def validate_namespaces(self, namespaces: list[str]) -> None:
         if not self._assessment_dir.is_dir():
@@ -191,14 +235,29 @@ class AssessmentService:
                 reference_dir=assets_dir,
             )
             appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
+            components = [
+                ComponentInput(
+                    component_type="report",
+                    logical_path=report_path.name,
+                    content=report_path.read_bytes(),
+                ),
+                ComponentInput(
+                    component_type="appendix",
+                    logical_path=appendix_path.name,
+                    content=appendix_path.read_bytes(),
+                ),
+            ]
+            components.extend(_asset_components(assets_dir, self._reports_dir))
+            package = build_document_package(components)
+            manifest_dir = self._package_store.persist(package)
+            if self._package_uploader is not None:
+                persisted_version_id = self._package_uploader.publish(package)
+                if persisted_version_id != package.version_id:
+                    raise PackagePersistenceError(
+                        "A API de persistência retornou um versionId divergente."
+                    )
             package_path = self._reports_dir / build_package_filename(namespace)
-            with zipfile.ZipFile(
-                package_path,
-                mode="w",
-                compression=zipfile.ZIP_DEFLATED,
-            ) as archive:
-                archive.write(report_path, arcname=report_path.name)
-                archive.write(appendix_path, arcname=appendix_path.name)
+            package_path.write_bytes(package.zip_bytes())
             if progress is not None:
                 progress.namespace_report_written(str(package_path))
 
@@ -215,6 +274,10 @@ class AssessmentService:
                         )
                     ),
                     collection_metadata=bundle.analysis.collection_metadata,
+                    version_id=package.version_id,
+                    package_id=package.package_id,
+                    manifest_path=manifest_dir / "manifest.json",
+                    compatibility_mode=self.compatibility_mode,
                 )
             )
 
@@ -223,3 +286,27 @@ class AssessmentService:
             last_report = str(reports[-1].report_path) if reports else None
             progress.completed(last_report)
         return result
+
+
+def _asset_components(
+    assets_dir: Path,
+    reports_dir: Path,
+) -> list[ComponentInput]:
+    if not assets_dir.exists():
+        return []
+    components: list[ComponentInput] = []
+    for asset in sorted(assets_dir.rglob("*")):
+        if asset.is_symlink():
+            raise PackagePersistenceError(
+                f"Asset simbólico não permitido: {asset.name}"
+            )
+        if not asset.is_file():
+            continue
+        components.append(
+            ComponentInput(
+                component_type="asset",
+                logical_path=asset.relative_to(reports_dir).as_posix(),
+                content=asset.read_bytes(),
+            )
+        )
+    return components

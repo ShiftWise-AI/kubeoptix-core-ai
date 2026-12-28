@@ -135,10 +135,11 @@ change. The reduced-collection integration coverage is in
 | `KUBEOPTIX_ML_SEED` | No | `42` | Seed stochastic algorithms for reproducibility |
 | `KUBEOPTIX_METADATA_DIR` | No | `/app/data/assessment` in container | HTTP API input directory |
 | `KUBEOPTIX_OUTPUT_DIR` | No | `/app/data/reports` in container | HTTP API report output directory |
+| `KUBEOPTIX_CONFIGURATIONS_PACKAGE_URL` | No | Unset | Base URL for idempotent versioned document package uploads |
 | `KUBEOPTIX_API_HOST` | No | `0.0.0.0` in container | HTTP API bind address |
 | `KUBEOPTIX_API_PORT` | No | `8000` in container | HTTP API port |
 
-Use `--metadata-dir` or the CLI-specific `--workloads-base` and `--worknodes-path` options when configuring the CLI. The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR`.
+Use `--metadata-dir` or the CLI-specific `--workloads-base` and `--worknodes-path` options when configuring the CLI. The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR`. Versioned packages are persisted under `<KUBEOPTIX_OUTPUT_DIR>/.document-packages/<versionId>` for transition downloads and are uploaded component-by-component when `KUBEOPTIX_CONFIGURATIONS_PACKAGE_URL` is configured. Legacy filename-based downloads remain available in compatibility mode.
 
 ## Usage & Examples
 
