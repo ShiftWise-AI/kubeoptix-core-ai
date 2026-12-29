@@ -87,6 +87,12 @@ from kubeoptix_core_ai.report.i18n import (
     translate_report,
     validate_locale,
 )
+from kubeoptix_core_ai.report.package import (
+    ComponentInput,
+    DocumentPackage,
+    VersionedPackageStore,
+    build_document_package,
+)
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.builders import has_network_exposure
 from kubeoptix_core_ai.visualization.datasets.architecture import (
@@ -4825,7 +4831,7 @@ def write_assessment_package(
     inline_images: bool = True,
     locale: str | None = None,
 ) -> Path:
-    """Gera o relatório, o apêndice e o pacote ZIP de entrega."""
+    """Legacy compatibility adapter for report ZIP generation from current files."""
     output_dir.mkdir(parents=True, exist_ok=True)
     clean_namespace = bundle.analysis.namespace.removeprefix("ml-")
     assets_prefix = report_assets_prefix(bundle.analysis.namespace)
@@ -4852,6 +4858,64 @@ def write_assessment_package(
                 if asset.is_file() and not asset.is_symlink():
                     archive.write(asset, arcname=asset.relative_to(output_dir).as_posix())
     return package_path
+
+
+def write_versioned_assessment_package(
+    bundle: AssessmentBundle,
+    output_dir: Path,
+    *,
+    inline_images: bool = True,
+    locale: str | None = None,
+    package_id: str | None = None,
+    version_id: str | None = None,
+) -> tuple[Path, DocumentPackage]:
+    """Generate and persist an immutable package with its complete manifest."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    clean_namespace = bundle.analysis.namespace.removeprefix("ml-")
+    assets_prefix = report_assets_prefix(bundle.analysis.namespace)
+    assets_dir = output_dir / assets_prefix
+    report_path = output_dir / f"ml-{clean_namespace}.md"
+    appendix_path = output_dir / build_appendix_filename(bundle.analysis.namespace)
+    generator = MarkdownReportGenerator(locale)
+    content, appendix = generator.generate_parts(bundle, assets_dir=assets_dir)
+    if inline_images:
+        content = embed_markdown_images(
+            content,
+            markdown_dir=output_dir,
+            reference_dir=assets_dir,
+        )
+        appendix = embed_markdown_images(
+            appendix,
+            markdown_dir=output_dir,
+            reference_dir=assets_dir,
+        )
+    report_path.write_bytes(content.encode(REPORT_FILE_ENCODING))
+    appendix_path.write_bytes(appendix.encode(REPORT_FILE_ENCODING))
+    components = [
+        ComponentInput("report", report_path.name, report_path.read_bytes()),
+        ComponentInput("appendix", appendix_path.name, appendix_path.read_bytes()),
+    ]
+    if assets_dir.exists():
+        for asset in sorted(assets_dir.rglob("*")):
+            if asset.is_symlink():
+                raise ValueError(f"Asset simbólico não permitido: {asset.name}")
+            if asset.is_file():
+                components.append(
+                    ComponentInput(
+                        "asset",
+                        asset.relative_to(output_dir).as_posix(),
+                        asset.read_bytes(),
+                    )
+                )
+    package = build_document_package(
+        components,
+        package_id=package_id,
+        version_id=version_id,
+    )
+    VersionedPackageStore(output_dir / ".document-packages").persist(package)
+    package_path = output_dir / build_package_filename(bundle.analysis.namespace)
+    package_path.write_bytes(package.zip_bytes())
+    return package_path, package
 
 
 def write_assessment_pdf(

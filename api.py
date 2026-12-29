@@ -47,6 +47,13 @@ from kubeoptix_core_ai.report.markdown import (
     build_appendix_filename,
     build_package_filename,
 )
+from kubeoptix_core_ai.report.package import (
+    ArtifactPackageError,
+    ChecksumMismatchError,
+    ComponentMissingError,
+    IncompleteVersionError,
+    InvalidManifestError,
+)
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -161,6 +168,10 @@ class NamespaceReportResponse(BaseModel):
     finding_count: int = Field(ge=0)
     evidence_status_counts: dict[str, int] = Field(default_factory=dict)
     collection_metadata: list[CollectionMetadata] = Field(default_factory=list)
+    version_id: str = ""
+    package_id: str = ""
+    manifest_path: str | None = None
+    compatibility_mode: str = "legacy-files-adapter"
 
 
 class AnalysisResponse(BaseModel):
@@ -1008,6 +1019,8 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"message": str(exc)},
         ) from exc
+    except ArtifactPackageError as exc:
+        raise _package_http_error(exc) from exc
     except AnalyzerError as exc:
         logger.exception(
             "Falha na análise de namespaces",
@@ -1033,6 +1046,14 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
                 finding_count=report.finding_count,
                 evidence_status_counts=report.evidence_status_counts,
                 collection_metadata=list(report.collection_metadata),
+                version_id=report.version_id,
+                package_id=report.package_id,
+                manifest_path=(
+                    str(report.manifest_path)
+                    if report.manifest_path is not None
+                    else None
+                ),
+                compatibility_mode=report.compatibility_mode,
             )
             for report in result.reports
         ],
@@ -1116,7 +1137,11 @@ async def start_report(request: AnalysisRequest) -> ReportAcceptedResponse:
     },
 )
 @app.get("/reports/download", include_in_schema=False)
-def download_reports() -> StreamingResponse:
+def download_reports(
+    version_id: str | None = Query(default=None, alias="versionId"),
+) -> StreamingResponse:
+    if version_id is not None:
+        return _download_version_package(version_id)
     with _get_execution_store().archive_guard() as active:
         if active:
             raise HTTPException(
@@ -1194,6 +1219,56 @@ def _download_report_package(filename: str) -> StreamingResponse:
             headers={"Content-Disposition": f'attachment; filename="{package_name}"'},
             background=BackgroundTask(archive.close),
         )
+
+
+def _download_version_package(version_id: str) -> StreamingResponse:
+    try:
+        package = _get_assessment_service().load_package_version(version_id)
+    except ArtifactPackageError as exc:
+        raise _package_http_error(exc) from exc
+    content = package.zip_bytes()
+    report = next(
+        component
+        for component in package.manifest.components
+        if component.component_type == "report"
+    )
+    package_name = build_package_filename(Path(report.logical_path).stem)
+    archive = tempfile.SpooledTemporaryFile(
+        max_size=8 * 1024 * 1024,
+        mode="w+b",
+    )
+    archive.write(content)
+    archive.seek(0)
+    return StreamingResponse(
+        archive,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{package_name}"'},
+        background=BackgroundTask(archive.close),
+    )
+
+
+def _package_http_error(exc: ArtifactPackageError) -> HTTPException:
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    if isinstance(exc, ComponentMissingError):
+        status_code = status.HTTP_404_NOT_FOUND
+    elif isinstance(exc, (ChecksumMismatchError, IncompleteVersionError)):
+        status_code = status.HTTP_409_CONFLICT
+    elif isinstance(exc, InvalidManifestError):
+        status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    else:
+        status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": exc.code, "message": str(exc)},
+    )
+
+
+@app.get(
+    "/api/reports/versions/{version_id}/download",
+    summary="Baixar um pacote documental persistido por versionId",
+)
+def download_report_version(version_id: str) -> StreamingResponse:
+    return _download_version_package(version_id)
 
 
 @app.get(

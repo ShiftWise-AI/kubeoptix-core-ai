@@ -145,7 +145,13 @@ def test_assessment_service_run_single_namespace(
         names = archive.namelist()
         assert f"ml-{EXAMPLE_NAMESPACE}.md" in names
         assert f"ml-{EXAMPLE_NAMESPACE}_appendix.md" in names
-        assert all(not name.startswith(f"ml-{EXAMPLE_NAMESPACE}_assets/") for name in names)
+        assert "manifest.json" in names
+        assert any(name.startswith(f"ml-{EXAMPLE_NAMESPACE}_assets/") for name in names)
+    assert report.version_id
+    assert report.package_id
+    assert report.manifest_path is not None
+    assert report.manifest_path.is_file()
+    assert report.compatibility_mode == "legacy-files-adapter"
 
 
 def test_assessment_service_run_reports_progress_until_markdown_exists(
