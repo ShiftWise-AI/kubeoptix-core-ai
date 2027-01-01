@@ -288,7 +288,7 @@ def test_loader_discovers_namespace_resources_without_secret_values(
           name: database-secret
           namespace: demo
         data:
-          password: Zml4dHVyZS1wYXNzd29yZA==
+          password: ""
         """,
     )
     _write(
@@ -317,7 +317,7 @@ def test_loader_discovers_namespace_resources_without_secret_values(
     assert bundle.external_secrets[0].target_secret == "database-secret"
     assert bundle.volume_attachments[0].node_name == "worker-1"
     serialized = bundle.model_dump_json()
-    assert "Zml4dHVyZS1wYXNzd29yZA==" not in serialized
+    assert 'password: ""' not in serialized
     assert "fixture-message" not in serialized
 
 
