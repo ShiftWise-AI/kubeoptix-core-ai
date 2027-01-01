@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +17,10 @@ class DataSourceRef(BaseModel):
     resource_kind: str
     resource_name: str
     namespace: str | None = None
+    uid: str | None = None
+    resource_version: str | None = None
+    generation: int | None = None
+    checksum: str | None = None
 
 
 class FieldRef(BaseModel):
@@ -44,9 +49,15 @@ def source_from_document(
 ) -> DataSourceRef:
     """Cria DataSourceRef a partir de um documento YAML carregado."""
     metadata = document.get("metadata") or {}
+    checksum = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    generation = metadata.get("generation")
     return DataSourceRef(
         file_path=str(file_path),
         resource_kind=str(document.get("kind", "Unknown")),
         resource_name=str(metadata.get("name", file_path.stem)),
         namespace=metadata.get("namespace"),
+        uid=metadata.get("uid"),
+        resource_version=metadata.get("resourceVersion"),
+        generation=int(generation) if generation is not None else None,
+        checksum=checksum,
     )

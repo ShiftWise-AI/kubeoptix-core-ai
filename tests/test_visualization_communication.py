@@ -16,6 +16,7 @@ from kubeoptix_core_ai.analysis.inventory import (
 )
 from kubeoptix_core_ai.config import AnalyzerConfig
 from scripts.benchmark_log_signals import benchmark
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.inventory import ConfigMapSpec, ServicePortSpec, ServiceSpec
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import ContainerSpec, NamespaceWorkloadBundle, Workload
@@ -122,6 +123,38 @@ def test_parse_pod_log_detects_oracle_jdbc(tmp_path: Path) -> None:
     )
     summary = parse_pod_log(log_file, app_group="backend-acesso-app")
     assert "oracle.jdbc" in summary.runtime_signals
+
+
+def test_parse_pod_log_distinguishes_empty_and_failed(tmp_path: Path) -> None:
+    empty_path = tmp_path / "empty.log"
+    empty_path.write_text("", encoding="utf-8")
+
+    empty = parse_pod_log(empty_path)
+    failed = parse_pod_log(tmp_path / "missing.log")
+
+    assert empty.collection_state is CollectionState.EMPTY
+    assert empty.empty is True
+    assert failed.collection_state is CollectionState.FAILED
+    assert failed.empty is False
+    assert failed.collection_error
+
+
+def test_empty_log_does_not_generate_operational_finding(tmp_path: Path) -> None:
+    path = tmp_path / "empty.log"
+    path.write_text("", encoding="utf-8")
+    ctx = AnalysisContext(
+        bundle=NamespaceWorkloadBundle(
+            namespace="ns-test",
+            workloads=(),
+            pod_logs=(parse_pod_log(path, app_group="api"),),
+        ),
+        nodes=(),
+    )
+    builder = FindingBuilder()
+
+    analyze_inventory(ctx, builder)
+
+    assert not builder.findings
 
 
 def test_parse_pod_log_detects_operational_failures(tmp_path: Path) -> None:

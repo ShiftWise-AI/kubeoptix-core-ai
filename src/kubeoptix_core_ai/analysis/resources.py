@@ -25,7 +25,7 @@ def analyze_resources(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     container.cpu_limit.normalized_value
                     / container.cpu_request.normalized_value
                 )
-                if ratio < _LOW_HEADROOM_RATIO:
+                if 1 <= ratio < _LOW_HEADROOM_RATIO:
                     builder.add(
                         category="RES",
                         severity=Severity.LOW,
@@ -67,7 +67,7 @@ def analyze_resources(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     container.memory_limit.normalized_value
                     / container.memory_request.normalized_value
                 )
-                if ratio < _LOW_HEADROOM_RATIO:
+                if 1 <= ratio < _LOW_HEADROOM_RATIO:
                     builder.add(
                         category="RES",
                         severity=Severity.MEDIUM,
@@ -92,13 +92,50 @@ def analyze_resources(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                             f"{_LOW_HEADROOM_RATIO}x o request ({container.memory_request.raw})."
                         ),
                         impact=(
-                            "Risco de throttling/OOM do container em picos de memória "
-                            "(não comprovado sem eventos de runtime)."
+                            "Picos próximos ao limit têm pouca margem antes de atingir "
+                            "o teto de memória declarado."
                         ),
                         recommendation="Revisar limit de memória considerando picos esperados.",
-                        limitation="OOMKilled não inferido sem evidência de eventos.",
+                        limitation=(
+                            "Relação estática de configuração; não comprova falha "
+                            "em runtime nem ocorrência de picos."
+                        ),
                         sources=(workload.source,),
                     )
+
+            if (
+                container.memory_request is not None
+                and container.memory_limit is not None
+                and container.memory_request.normalized_value
+                > container.memory_limit.normalized_value
+            ):
+                builder.add(
+                    category="MEM",
+                    severity=Severity.HIGH,
+                    confidence=Confidence.HIGH,
+                    namespace=namespace,
+                    workload=workload.name,
+                    container=container.name,
+                    evidence=(
+                        EvidenceItem(
+                            description="Memory request maior que limit",
+                            value=(
+                                f"request={container.memory_request.raw}, "
+                                f"limit={container.memory_limit.raw}"
+                            ),
+                            field_path=container.memory_request.source.field_path,
+                            file_path=container.memory_request.source.file_path,
+                            container=container.name,
+                        ),
+                    ),
+                    analysis=(
+                        f"Memory request ({container.memory_request.raw}) excede "
+                        f"memory limit ({container.memory_limit.raw})."
+                    ),
+                    impact="Configuração inválida ou inconsistente para o scheduler/kubelet.",
+                    recommendation="Ajustar request para ser menor ou igual ao limit.",
+                    sources=(workload.source,),
+                )
 
             # Request sem limit ou limit sem request
             has_cpu_req = container.cpu_request is not None

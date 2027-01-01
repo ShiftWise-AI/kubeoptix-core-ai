@@ -6,7 +6,7 @@ comparações de right-sizing dentro do mesmo grupo.
 
 K-Means (scikit-learn):
 - inicialização determinística para manter resposta estável entre execuções;
-- k escolhido automaticamente entre 2 e min(4, n-1);
+- k escolhido automaticamente entre 2 e min(4, amostras, perfis distintos);
 - sem depender de RNG aleatório para definir centroides iniciais.
 
 Não substitui labels ou nomes de aplicação — apenas agrupa por números.
@@ -24,10 +24,15 @@ from kubeoptix_core_ai.ml.findings_builder import MLFindingBuilder
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 
 
-def _choose_k(workload_count: int) -> int | None:
-    if workload_count < 3:
+def _choose_k(workload_count: int, distinct_profile_count: int) -> int | None:
+    if workload_count < 3 or distinct_profile_count < 2:
         return None
-    return min(4, max(2, workload_count // 2))
+    return min(
+        4,
+        max(2, workload_count // 2),
+        workload_count,
+        distinct_profile_count,
+    )
 
 
 def _deterministic_kmeans_init(data: np.ndarray, n_clusters: int) -> np.ndarray:
@@ -36,14 +41,14 @@ def _deterministic_kmeans_init(data: np.ndarray, n_clusters: int) -> np.ndarray:
     O ``KMeans`` padrão usa ``k-means++`` e pode convergir para diferentes
     partições equivalentes para o mesmo conjunto de dados, dependendo do estado
     aleatório do processo. Para manter a análise estável, partimos de centroides
-    extraídos em posições espaçadas da ordenação canônica das features.
+    distintos extraídos em posições espaçadas da ordenação canônica dos perfis.
     """
-    if len(data) < n_clusters:
+    distinct_profiles = np.unique(data, axis=0)
+    if len(distinct_profiles) < n_clusters:
         raise ValueError("Dados insuficientes para inicializar KMeans determinístico")
 
-    order = np.lexsort(tuple(data[:, idx] for idx in range(data.shape[1] - 1, -1, -1)))
-    indices = np.linspace(0, len(order) - 1, n_clusters, dtype=int)
-    return data[order[indices]]
+    indices = np.linspace(0, len(distinct_profiles) - 1, n_clusters, dtype=int)
+    return distinct_profiles[indices]
 
 
 def analyze_clustering(
@@ -51,18 +56,24 @@ def analyze_clustering(
     namespace: str,
     config: MLConfig,
     builder: MLFindingBuilder,
+    *,
+    total_workloads: int | None = None,
+    excluded_batch: int = 0,
+    excluded_without_profile: int = 0,
 ) -> None:
     n = features.workload_count
+    namespace_total = total_workloads if total_workloads is not None else n
     if n < config.min_workloads_cluster:
-        return
-
-    k = _choose_k(n)
-    if k is None or k >= n:
         return
 
     imputed = impute_nan_with_column_median(features.matrix)
     scaler = StandardScaler()
     scaled = scaler.fit_transform(imputed)
+
+    distinct_profile_count = len(np.unique(scaled, axis=0))
+    k = _choose_k(n, distinct_profile_count)
+    if k is None or k >= n:
+        return
 
     model = KMeans(
         n_clusters=k,
@@ -72,6 +83,9 @@ def analyze_clustering(
         algorithm="lloyd",
     )
     labels = model.fit_predict(scaled)
+
+    if len(np.unique(labels)) != k:
+        return
 
     clusters: dict[int, list[str]] = {}
     for workload, label in zip(features.workload_names, labels, strict=True):
@@ -83,6 +97,20 @@ def analyze_clustering(
         for _, names in sorted(clusters.items(), key=lambda item: min(item[1]))
     ]
     cluster_summary = "; ".join(f"[{group}]" for group in canonical_groups)
+    role = features.role_at(0)
+    filtered_types = []
+    if excluded_batch:
+        filtered_types.append(f"{excluded_batch} Job/CronJob")
+    if excluded_without_profile:
+        filtered_types.append(
+            f"{excluded_without_profile} workload(s) sem requests/limits numéricos "
+            "(inclui BestEffort)"
+        )
+    filtered_summary = (
+        f" Excluídos: {', '.join(filtered_types)}."
+        if filtered_types
+        else ""
+    )
     builder.add(
         category="MLCLUST",
         severity=Severity.INFO,
@@ -99,8 +127,9 @@ def analyze_clustering(
             ),
         ),
         analysis=(
-            f"K-Means (k={k}) agrupou os {n} workloads do namespace em "
-            f"perfis numéricos: {cluster_summary}."
+            f"K-Means (k={k}) agrupou {n} workload(s) com perfil numérico "
+            f"elegível de {namespace_total} workloads do namespace, no papel `{role}`: "
+            f"{cluster_summary}.{filtered_summary}"
         ),
         impact=(
             "Facilita comparar right-sizing entre workloads do mesmo grupo "

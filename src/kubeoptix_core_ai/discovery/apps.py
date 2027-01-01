@@ -23,12 +23,24 @@ APPS_SUBDIR_CATEGORIES: dict[str, str] = {
     "persistentvolumeclaims": "pvc",
     "pvc": "pvc",
     "secrets": "secret",
+    "externalsecrets": "external_secret",
+    "externalsecrets.external-secrets.io": "external_secret",
+    "resourcequotas": "resource_quota",
+    "limitranges": "limit_range",
+    "volumeattachments": "volume_attachment",
     "services": "service",
     "routes": "route",
     "configmaps": "configmap",
     "hpa": "hpa",
     "vpa": "vpa",
     "pdb": "pdb",
+    "serviceaccounts": "service_account",
+    "networkpolicies": "network_policy",
+    "roles": "rbac_role",
+    "clusterroles": "rbac_role",
+    "rolebindings": "role_binding",
+    "clusterrolebindings": "role_binding",
+    "securitycontextconstraints": "scc",
 }
 
 # kind YAML → categoria (fallback para arquivos fora de subdir conhecido)
@@ -46,10 +58,21 @@ KIND_TO_CATEGORY: dict[str, str] = {
     "Route": "route",
     "ConfigMap": "configmap",
     "Secret": "secret",
+    "ExternalSecret": "external_secret",
+    "ResourceQuota": "resource_quota",
+    "LimitRange": "limit_range",
+    "VolumeAttachment": "volume_attachment",
     "PersistentVolumeClaim": "pvc",
     "HorizontalPodAutoscaler": "hpa",
     "VerticalPodAutoscaler": "vpa",
     "PodDisruptionBudget": "pdb",
+    "ServiceAccount": "service_account",
+    "NetworkPolicy": "network_policy",
+    "Role": "rbac_role",
+    "ClusterRole": "rbac_role",
+    "RoleBinding": "role_binding",
+    "ClusterRoleBinding": "role_binding",
+    "SecurityContextConstraints": "scc",
 }
 
 
@@ -116,7 +139,7 @@ def discover_apps_tree(namespace_root: Path) -> dict[str, tuple[Path, ...]]:
             if category is None:
                 continue
 
-            dedupe_key = f"{app_dir.name}/{file_path.name}"
+            dedupe_key = f"{app_dir.name}/{file_path.relative_to(app_dir)}"
             if dedupe_key in seen[category]:
                 continue
             seen[category].add(dedupe_key)

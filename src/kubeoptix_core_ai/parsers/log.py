@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.models.inventory import PodLogSummary
 
 _LOG_LEVEL_RE = re.compile(r"\b(DEBUG|INFO|WARN|WARNING|ERROR|FATAL|TRACE)\b")
@@ -43,13 +44,26 @@ def _detect_runtime_signals(text: str) -> tuple[str, ...]:
 
 
 def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSummary:
-    group = app_group or file_path.parent.parent.name
-    pod_name = file_path.stem
+    pod_dir = file_path.parent
+    per_container = pod_dir.parent.name == "pod-logs"
+    group = app_group or (pod_dir.parent.parent.name if per_container else pod_dir.parent.name)
+    pod_name = pod_dir.name if per_container else file_path.stem
+    container_name = file_path.stem.removesuffix(".previous") if per_container else None
 
     try:
         text = file_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
+    except OSError as exc:
+        return PodLogSummary(
+            app_group=group,
+            pod_name=pod_name,
+            container_name=container_name,
+            file_path=str(file_path),
+            line_count=0,
+            levels={},
+            empty=False,
+            collection_state=CollectionState.FAILED,
+            collection_error=f"{type(exc).__name__}: {exc}",
+        )
 
     lines = text.splitlines()
     if len(lines) > _MAX_LINES:
@@ -59,10 +73,12 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
         return PodLogSummary(
             app_group=group,
             pod_name=pod_name,
+            container_name=container_name,
             file_path=str(file_path),
             line_count=0,
             levels={},
             empty=True,
+            collection_state=CollectionState.EMPTY,
         )
 
     levels: dict[str, int] = {}
@@ -76,6 +92,7 @@ def parse_pod_log(file_path: Path, *, app_group: str | None = None) -> PodLogSum
     return PodLogSummary(
         app_group=group,
         pod_name=pod_name,
+        container_name=container_name,
         file_path=str(file_path),
         line_count=len(lines),
         levels=levels,

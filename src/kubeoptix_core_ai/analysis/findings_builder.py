@@ -36,6 +36,7 @@ class FindingBuilder:
         impact: str | None = None,
         recommendation: str | None = None,
         limitation: str | None = None,
+        affected_resources: tuple[str, ...] = (),
         sources: tuple[DataSourceRef, ...] = (),
     ) -> Finding:
         finding = Finding(
@@ -56,6 +57,7 @@ class FindingBuilder:
             impact=impact,
             recommendation=recommendation,
             limitation=limitation,
+            affected_resources=tuple(dict.fromkeys(affected_resources)),
             sources=sources,
         )
         self._findings.append(finding)

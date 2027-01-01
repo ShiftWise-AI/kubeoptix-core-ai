@@ -170,3 +170,58 @@ def catalog_keys_for_packagemanifest(
         if prefix and prefix not in keys:
             keys.append(prefix)
     return tuple(keys)
+
+
+def _semver_key(value: str | None) -> tuple | None:
+    if not value:
+        return None
+    candidate = value.rsplit(".v", 1)[-1].removeprefix("v")
+    match = re.fullmatch(
+        r"(?P<core>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\."
+        r"(?P<patch>0|[1-9]\d*)"
+        r"(?:-(?P<prerelease>[0-9A-Za-z.-]+))?"
+        r"(?:\+(?P<build>[0-9A-Za-z.-]+))?",
+        candidate,
+    )
+    if match is None:
+        return None
+
+    build = match.group("build")
+    if build is not None and any(not identifier for identifier in build.split(".")):
+        return None
+    prerelease = match.group("prerelease")
+    if prerelease is None:
+        prerelease_key = (1,)
+    else:
+        identifiers = prerelease.split(".")
+        if any(not identifier for identifier in identifiers):
+            return None
+        parsed_identifiers: list[tuple[int, int | str]] = []
+        for identifier in identifiers:
+            if identifier.isdigit():
+                if len(identifier) > 1 and identifier.startswith("0"):
+                    return None
+                parsed_identifiers.append((0, int(identifier)))
+            else:
+                parsed_identifiers.append((1, identifier))
+        prerelease_key = (0, *parsed_identifiers)
+
+    return (
+        int(match.group("core")),
+        int(match.group("minor")),
+        int(match.group("patch")),
+        prerelease_key,
+    )
+
+
+def operator_upgrade_status(
+    installed_csv: str,
+    installed_version: str | None,
+    catalog_csv: str | None,
+) -> str:
+    """Compare installed and default-channel CSV versions using SemVer precedence."""
+    installed = _semver_key(installed_version) or _semver_key(installed_csv)
+    catalog = _semver_key(catalog_csv)
+    if installed is None or catalog is None:
+        return "Unknown"
+    return "UpgradeAvailable" if installed < catalog else "AtLatestKnown"

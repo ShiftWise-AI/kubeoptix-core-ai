@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import re
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,7 @@ from kubeoptix_core_ai.api.assessment import (
     NamespaceNotFoundError,
     build_report_filename,
     dedupe_namespaces,
+    list_available_namespaces,
 )
 from kubeoptix_core_ai.api.progress import ExecutionStore, RunProgress
 from kubeoptix_core_ai.errors import ConfigurationError
@@ -43,6 +47,8 @@ def analysis_tree(tmp_path: Path) -> Path:
     nodes = base / "worknodes"
     nodes.mkdir()
     shutil.copy(FIXTURES / "node_osc3dv0117.yaml", nodes / "osc3dv0117.yaml")
+    (base / "_cluster").mkdir()
+    (base / "_collection-metadata").mkdir()
     return base
 
 
@@ -52,6 +58,37 @@ def test_dedupe_namespaces_preserves_order() -> None:
 
 def test_build_report_filename() -> None:
     assert build_report_filename("example-ns-prd") == "ml-example-ns-prd.md"
+
+
+def test_list_available_namespaces_excludes_internal_directories(
+    analysis_tree: Path,
+) -> None:
+    (analysis_tree / "_cluster").mkdir(exist_ok=True)
+    (analysis_tree / "_collection-metadata").mkdir(exist_ok=True)
+
+    namespaces = list_available_namespaces(analysis_tree)
+
+    assert namespaces == frozenset({EXAMPLE_NAMESPACE, OTHER_NAMESPACE})
+
+
+def test_list_available_namespaces_returns_empty_without_namespaces(
+    tmp_path: Path,
+) -> None:
+    assessment = tmp_path / "assessment"
+    (assessment / "_cluster").mkdir(parents=True)
+    (assessment / "_collection-metadata").mkdir()
+    (assessment / "worknodes").mkdir()
+
+    assert list_available_namespaces(assessment) == frozenset()
+
+
+def test_list_available_namespaces_rejects_invalid_directory(
+    analysis_tree: Path,
+) -> None:
+    (analysis_tree / "INVALID_NAMESPACE").mkdir()
+
+    with pytest.raises(ConfigurationError, match="namespace válido"):
+        list_available_namespaces(analysis_tree)
 
 
 def test_assessment_service_rejects_missing_namespace(
@@ -102,8 +139,19 @@ def test_assessment_service_run_single_namespace(
     assert report.report_path.is_file()
     assert report.workloads_analyzed >= 1
     assert report.finding_count > 0
-    assert report.report_path.name == f"ml-{EXAMPLE_NAMESPACE}.md"
-    assert report.report_path.read_text(encoding="utf-8").startswith("---")
+    assert report.report_path.name == f"ml-{EXAMPLE_NAMESPACE}.zip"
+    assert report.report_path.is_file()
+    with zipfile.ZipFile(report.report_path) as archive:
+        names = archive.namelist()
+        assert f"ml-{EXAMPLE_NAMESPACE}.md" in names
+        assert f"ml-{EXAMPLE_NAMESPACE}_appendix.md" in names
+        assert "manifest.json" in names
+        assert any(name.startswith(f"ml-{EXAMPLE_NAMESPACE}_assets/") for name in names)
+    assert report.version_id
+    assert report.package_id
+    assert report.manifest_path is not None
+    assert report.manifest_path.is_file()
+    assert report.compatibility_mode == "legacy-files-adapter"
 
 
 def test_assessment_service_run_reports_progress_until_markdown_exists(
@@ -150,4 +198,34 @@ def test_assessment_service_run_multiple_namespaces(
     assert namespaces == {EXAMPLE_NAMESPACE, OTHER_NAMESPACE}
     for item in result.reports:
         assert item.report_path.is_file()
-        assert item.report_path.name == f"ml-{item.namespace}.md"
+        assert item.report_path.name == f"ml-{item.namespace}.zip"
+
+
+def test_batch_report_references_each_namespaces_own_images(
+    analysis_tree: Path, tmp_path: Path,
+) -> None:
+    for path in (analysis_tree / OTHER_NAMESPACE).rglob("*.yaml"):
+        content = path.read_text(encoding="utf-8")
+        path.write_text(
+            content.replace(EXAMPLE_NAMESPACE, OTHER_NAMESPACE).replace(
+                "backend-acesso-app", "backend-other-app",
+            ),
+            encoding="utf-8",
+        )
+    reports = tmp_path / "reports"
+    service = AssessmentService(assessment_dir=analysis_tree, reports_dir=reports)
+
+    service.run([EXAMPLE_NAMESPACE, OTHER_NAMESPACE], enable_ml=False)
+
+    images = []
+    for namespace in (EXAMPLE_NAMESPACE, OTHER_NAMESPACE):
+        markdown = (reports / f"ml-{namespace}.md").read_text(encoding="utf-8")
+        match = re.search(
+            r"(?m)^\[fig-workload-scorecard\]: data:image/png;base64,(\S+)$",
+            markdown,
+        )
+        assert match is not None
+        image = base64.b64decode(match.group(1))
+        assert image == (reports / f"ml-{namespace}_assets" / "workload_scorecard.png").read_bytes()
+        images.append(image)
+    assert images[0] != images[1]

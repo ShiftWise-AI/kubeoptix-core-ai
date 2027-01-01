@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kubeoptix_core_ai.report.i18n import translate_report, validate_locale
+from kubeoptix_core_ai.report.i18n import app_group_label, translate_report, validate_locale
 from kubeoptix_core_ai.report.pipeline import AssessmentBundle
 from kubeoptix_core_ai.visualization.datasets import communication, composition, numeric, workload
+from kubeoptix_core_ai.visualization.datasets.architecture import architecture_entry_points
 from kubeoptix_core_ai.visualization.diagram_renderer import DiagramRenderer
 from kubeoptix_core_ai.visualization.interpretation import interpret_visualization
 from kubeoptix_core_ai.visualization.manifest_sources.mapping import (
@@ -27,6 +28,10 @@ from kubeoptix_core_ai.visualization.models import (
     VisualizationBundle,
 )
 from kubeoptix_core_ai.visualization.png import PngRenderer
+from kubeoptix_core_ai.visualization.png.report_charts import (
+    has_declared_workload_resources,
+    warning_reason_counts,
+)
 
 
 def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
@@ -35,6 +40,7 @@ def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
             "locale": locale,
             "title": translate_report(dataset.title, locale),
             "question": translate_report(dataset.question, locale),
+            "note": translate_report(dataset.note, locale) if dataset.note else None,
             "x_labels": tuple(translate_report(label, locale) for label in dataset.x_labels),
             "x_axis_label": translate_report(dataset.x_axis_label, locale),
             "y_axis_label": translate_report(dataset.y_axis_label, locale),
@@ -57,8 +63,9 @@ def _localize_numeric(dataset: ChartDataset, locale: str) -> ChartDataset:
 
 
 def _localize_composition(
-    dataset: CompositionDataset, locale: str
+    dataset: CompositionDataset, locale: str, *, app_groups: bool = False,
 ) -> CompositionDataset:
+    label = app_group_label if app_groups else translate_report
     return dataset.model_copy(
         update={
             "locale": locale,
@@ -66,7 +73,7 @@ def _localize_composition(
             "question": translate_report(dataset.question, locale),
             "slices": tuple(
                 slice_.model_copy(
-                    update={"label": translate_report(slice_.label, locale)}
+                    update={"label": label(slice_.label, locale)}
                 )
                 for slice_ in dataset.slices
             ),
@@ -163,7 +170,7 @@ def _spec_from_composition(
     renderer: PngRenderer | None,
     locale: str,
 ) -> VisualizationSpec:
-    dataset = _localize_composition(dataset, locale)
+    dataset = _localize_composition(dataset, locale, app_groups=viz_id == "workloads_app_group")
     image_relpath = renderer.render_composition(viz_id, dataset) if renderer else None
     provenance = _collect_provenance_composition(dataset)
     interpretation = interpret_visualization(dataset)
@@ -243,6 +250,11 @@ def _unavailable(
     )
 
 
+def has_network_exposure(bundle: AssessmentBundle) -> bool:
+    ctx = bundle.context
+    return bool(ctx.workloads or ctx.services or ctx.routes or architecture_entry_points(bundle))
+
+
 def build_all_visualizations(
     bundle: AssessmentBundle,
     renderer: PngRenderer | None = None,
@@ -253,21 +265,37 @@ def build_all_visualizations(
     specs: list[VisualizationSpec] = []
     index = manifest_index_for(bundle) if diagram_renderer is not None else None
 
+    if renderer is not None:
+        renderer.render_findings_pareto(locale, bundle=bundle)
+        if bundle.context.workloads:
+            renderer.render_workload_scorecard(locale, bundle=bundle)
+        if has_declared_workload_resources(bundle):
+            renderer.render_workload_sizing(locale, bundle=bundle)
+        if bundle.context.resource_quotas:
+            renderer.render_quota_saturation(locale, bundle=bundle)
+        if has_network_exposure(bundle):
+            renderer.render_network_exposure(locale, bundle=bundle)
+        if warning_reason_counts(bundle):
+            renderer.render_event_chain(locale, bundle=bundle)
+        if bundle.context.workloads and any(finding.id.startswith("ML-") for finding in bundle.analysis.findings):
+            renderer.render_ml_insights(locale, bundle=bundle)
+
     # §4 — visão geral
     ns_chart = numeric.build_namespace_requests_vs_allocatable(bundle)
-    if ns_chart:
-        specs.append(_spec_from_numeric("ns_requests_allocatable", "namespace_overview", ns_chart, renderer, locale))
-    else:
-        specs.append(
-            _unavailable(
-                "ns_requests_allocatable",
-                "Requests do namespace × capacidade allocatable",
-                "Os requests agregados cabem no pool de scheduling?",
-                "namespace_overview",
-                "Dados de request do namespace ou capacidade allocatable do pool indisponíveis.",
-                locale=locale,
+    if bundle.context.workloads:
+        if ns_chart:
+            specs.append(_spec_from_numeric("ns_requests_allocatable", "namespace_overview", ns_chart, renderer, locale))
+        else:
+            specs.append(
+                _unavailable(
+                    "ns_requests_allocatable",
+                    "Requests do namespace × capacidade allocatable",
+                    "Os requests agregados cabem no pool de scheduling?",
+                    "namespace_overview",
+                    "Dados de request do namespace ou capacidade allocatable do pool indisponíveis.",
+                    locale=locale,
+                )
             )
-        )
 
     qos_chart = composition.build_qos_distribution(bundle)
     if qos_chart:

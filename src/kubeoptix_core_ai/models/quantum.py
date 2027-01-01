@@ -6,12 +6,17 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class Observation(BaseModel):
+class TLSProbeObservation(BaseModel):
     status: str
     protocol: str | None = None
     cipher: str | None = None
     key_exchange: str | None = None
     verification_error: str | None = None
+    failure_reason: str | None = None
+
+
+class Observation(TLSProbeObservation):
+    unverified_observation: TLSProbeObservation | None = None
 
 
 class DeclarationValues(BaseModel):

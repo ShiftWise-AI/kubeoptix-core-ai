@@ -275,7 +275,7 @@ def _parse_pem(pem: bytes | None) -> dict[str, Any]:
 
 def parse_certificate_secret(file_path: Path) -> CertificateSpec | None:
     """Parse a Secret and return public certificate metadata, if identifiable."""
-    document = load_yaml_file(file_path)
+    document = load_yaml_file(file_path, include_yaml_error_details=False)
     metadata = document.get("metadata") or {}
     name = str(metadata.get("name") or file_path.stem)
     namespace = str(metadata.get("namespace") or "unknown")

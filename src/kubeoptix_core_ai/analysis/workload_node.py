@@ -7,43 +7,68 @@ from collections import Counter, defaultdict
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.helpers import (
+    compatible_nodes_for_workload,
     derive_scheduling_pool_selector,
     format_cpu_millicores,
     format_memory_bytes,
+    has_pod_anti_affinity,
+    has_required_node_affinity,
     matching_nodes,
-    node_matches_selector,
+    node_matches_workload,
     pool_cpu_allocatable_millicores,
     pool_memory_allocatable_bytes,
 )
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
+from kubeoptix_core_ai.diagnostic.aggregator import active_reservation_exclusion_note, summarize_workloads
+from kubeoptix_core_ai.i18n_messages import message
 
 
 def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None:
     namespace = ctx.namespace
 
     if not ctx.nodes:
-        builder.add(
-            category="WNODE",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            analysis="Nenhum worknode disponível para correlação.",
-            limitation="Informação não disponível nos dados coletados.",
-        )
         return
 
     node_by_name = {n.name: n for n in ctx.nodes}
+    explicitly_marked_workers = tuple(
+        node
+        for node in ctx.nodes
+        if node.role == "worker" or "node-role.kubernetes.io/worker" in node.labels
+    )
+    worker_node_count = len(explicitly_marked_workers)
+    if not explicitly_marked_workers:
+        non_control_plane_nodes = tuple(
+            node
+            for node in ctx.nodes
+            if not any(
+                marker in node.labels
+                for marker in (
+                    "node-role.kubernetes.io/control-plane",
+                    "node-role.kubernetes.io/master",
+                )
+            )
+        )
+        worker_node_count = len(non_control_plane_nodes) or (
+            1 if len(ctx.nodes) == 1 else 0
+        )
 
     # Request por pod vs allocatable do nó
     for workload in ctx.workloads:
-        if workload.total_cpu_request_per_pod_millicores is None:
+        if (
+            workload.total_cpu_request_per_pod_millicores is None
+            and workload.total_memory_request_per_pod_bytes is None
+        ):
             continue
         cpu_per_pod = workload.total_cpu_request_per_pod_millicores
         mem_per_pod = workload.total_memory_request_per_pod_bytes
 
-        candidate_nodes = matching_nodes(ctx.nodes, workload.node_selector)
+        candidate_nodes = compatible_nodes_for_workload(ctx.nodes, workload)
         for node in candidate_nodes:
-            if node.cpu_allocatable and cpu_per_pod > node.cpu_allocatable.normalized_value:
+            if (
+                cpu_per_pod is not None
+                and node.cpu_allocatable
+                and cpu_per_pod > node.cpu_allocatable.normalized_value
+            ):
                 builder.add(
                     category="WNODE",
                     severity=Severity.CRITICAL,
@@ -105,6 +130,7 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                         f"Memory request por pod excede allocatable do nó `{node.name}`."
                     ),
                     impact="Pod pode não ser agendado neste nó.",
+                    recommendation="Reduzir o memory request ou usar nós com maior capacidade.",
                     sources=(workload.source, node.source),
                 )
 
@@ -121,8 +147,33 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
         if workload.replicas_desired and workload.replicas_desired >= 2:
             for node_name, count in by_node.items():
                 if count >= 2:
+                    placement_constraints = (
+                        has_pod_anti_affinity(workload)
+                        or bool(workload.topology_spread_constraints)
+                    )
+                    single_worker_cluster = worker_node_count == 1
+                    single_worker_limited = (
+                        single_worker_cluster and placement_constraints
+                    )
+                    concentration_analysis = message(
+                        "wnode_concentration", workload=workload.name, count=count, node=node_name,
+                    )
+                    if single_worker_cluster:
+                        concentration_analysis += " " + message(
+                            "wnode_rules_declared" if placement_constraints else "wnode_rules_missing",
+                        )
+                        recommendation = message("wnode_single_action")
+                    elif placement_constraints:
+                        recommendation = (
+                            "Verificar a efetividade das regras de distribuição."
+                        )
+                    else:
+                        recommendation = (
+                            "Configurar podAntiAffinity ou topologySpread."
+                        )
                     builder.add(
                         category="WNODE",
+                        rule_id="WNODE-SINGLE-WORKER-CONCENTRATION" if single_worker_cluster else None,
                         severity=Severity.MEDIUM,
                         confidence=Confidence.HIGH,
                         namespace=namespace,
@@ -136,21 +187,36 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                                 description="Placements observados",
                                 value=str(dict(by_node)),
                             ),
+                            EvidenceItem(
+                                description="Worker nodes considerados",
+                                value=str(worker_node_count),
+                            ),
                         ),
-                        analysis=(
-                            f"`{workload.name}` possui {count} pod(s) no nó `{node_name}`."
+                        analysis=concentration_analysis,
+                        impact=(
+                            "A distribuição entre falhas de nó é fisicamente limitada "
+                            "pela existência de um único worker."
+                            if single_worker_cluster
+                            else "Reduz resiliência a falha de nó único."
                         ),
-                        impact="Reduz resiliência a falha de nó único.",
-                        recommendation="Configurar podAntiAffinity ou topologySpread.",
+                        recommendation=recommendation,
+                        limitation=(
+                            "As regras declaradas não criam um segundo domínio de falha; "
+                            "seriam necessários mais worker nodes."
+                            if single_worker_limited
+                            else None
+                        ),
                         sources=(workload.source,),
                     )
 
-        # Pod em nó fora do nodeSelector
+        # Pod em nó explicitamente incompatível com os critérios declarados.
         for placement in workload.placements:
-            if not placement.node_name or not workload.node_selector:
+            if not placement.node_name or not (
+                workload.node_selector or has_required_node_affinity(workload)
+            ):
                 continue
             node = node_by_name.get(placement.node_name)
-            if node and not node_matches_selector(node, workload.node_selector):
+            if node and not node_matches_workload(node, workload):
                 builder.add(
                     category="WNODE",
                     severity=Severity.MEDIUM,
@@ -159,19 +225,24 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     workload=workload.name,
                     evidence=(
                         EvidenceItem(
-                            description="Pod em nó fora do nodeSelector",
+                            description="Pod em nó incompatível com o scheduling declarado",
                             value=(
                                 f"pod={placement.pod_name}, nó={placement.node_name}, "
-                                f"selector={workload.node_selector}"
+                                f"selector={workload.node_selector}, required nodeAffinity="
+                                f"{has_required_node_affinity(workload)}"
                             ),
                             file_path=placement.source.file_path,
                         ),
                     ),
                     analysis=(
                         f"Pod `{placement.pod_name}` está em `{placement.node_name}`, "
-                        "que não satisfaz o nodeSelector do workload."
+                        "que contradiz nodeSelector/required nodeAffinity do workload."
                     ),
-                    impact="Pode indicar agendamento em pool inadequado.",
+                    impact="Pode indicar mudança de labels/manifesto após o agendamento.",
+                    limitation=(
+                        "Labels ausentes não são tratados como incompatibilidade. "
+                        "Placement é somente o snapshot observado."
+                    ),
                     sources=(placement.source, workload.source),
                 )
 
@@ -201,29 +272,89 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     f"{', '.join(sorted(unique))}."
                 ),
                 impact="Concentração de carga de múltiplas aplicações no mesmo nó.",
-                sources=(),
+                affected_resources=(f"Node/{node_name}",),
+                sources=tuple(dict.fromkeys(
+                    (
+                        *((node_by_name[node_name].source,) if node_name in node_by_name else ()),
+                        *(workload.source for workload in ctx.workloads if workload.name in unique),
+                        *(
+                            placement.source
+                            for workload in ctx.workloads
+                            for placement in workload.placements
+                            if placement.node_name == node_name
+                        ),
+                    )
+                )),
             )
 
     # Resumo pool vs namespace (pool derivado do nodeSelector majoritário)
-    selector = derive_scheduling_pool_selector(ctx.workloads)
+    active = tuple(w for w in ctx.workloads if w.in_active_reservation_scope)
+    selector = derive_scheduling_pool_selector(active)
     pool_nodes = matching_nodes(ctx.nodes, selector)
     pool_cpu = pool_cpu_allocatable_millicores(pool_nodes)
     pool_mem = pool_memory_allocatable_bytes(pool_nodes)
 
-    if pool_cpu and pool_mem:
-        ns_cpu = sum(
-            (w.total_cpu_request_per_pod_millicores or 0) * (w.replicas_desired or 0)
-            for w in ctx.workloads
+    if ctx.workloads and pool_cpu and pool_mem:
+        workload_summary = summarize_workloads(ctx.workloads)
+        cpu_requests = workload_summary.cpu_requests
+        memory_requests = workload_summary.memory_requests
+        cpu_complete = (
+            cpu_requests.available
+            and cpu_requests.total_normalized is not None
         )
-        ns_mem = sum(
-            (w.total_memory_request_per_pod_bytes or 0) * (w.replicas_desired or 0)
-            for w in ctx.workloads
+        memory_complete = (
+            memory_requests.available
+            and memory_requests.total_normalized is not None
         )
+        ns_cpu = cpu_requests.total_normalized if cpu_complete else None
+        ns_mem = memory_requests.total_normalized if memory_complete else None
         selector_desc = (
             ", ".join(f"{k}={v}" for k, v in sorted(selector.items()))
             if selector
             else "todos os nós coletados"
         )
+
+        analysis_parts: list[str] = []
+        if ns_cpu is not None:
+            analysis_parts.append(
+                f"CPU disponível: {ns_cpu / pool_cpu * 100:.2f}% "
+                f"({format_cpu_millicores(ns_cpu)} de "
+                f"{format_cpu_millicores(pool_cpu)})"
+            )
+        else:
+            analysis_parts.append(
+                f"CPU indisponível: {cpu_requests.note or 'cobertura incompleta'}"
+            )
+        if ns_mem is not None:
+            analysis_parts.append(
+                f"memória disponível: {ns_mem / pool_mem * 100:.2f}% "
+                f"({format_memory_bytes(ns_mem)} de "
+                f"{format_memory_bytes(pool_mem)})"
+            )
+        else:
+            analysis_parts.append(
+                f"memória indisponível: "
+                f"{memory_requests.note or 'cobertura incompleta'}"
+            )
+
+        nodes_display = f"{len(pool_nodes)} {'nó' if len(pool_nodes) == 1 else 'nós'}"
+        if ns_cpu is not None and ns_mem is not None:
+            finding_analysis = (
+                f"Requests do namespace representam "
+                f"{ns_cpu / pool_cpu * 100:.2f}% CPU e "
+                f"{ns_mem / pool_mem * 100:.2f}% memória do pool allocatable "
+                f"({nodes_display}, pool `{selector_desc}`)."
+            )
+            if exclusion_note := active_reservation_exclusion_note(ctx.workloads):
+                finding_analysis += f" {exclusion_note}."
+        else:
+            finding_analysis = (
+                "Cobertura de requests do namespace × pool allocatable "
+                f"({nodes_display}, pool `{selector_desc}`): "
+                + "; ".join(analysis_parts)
+                + "."
+            )
+
         builder.add(
             category="WNODE",
             severity=Severity.INFO,
@@ -233,14 +364,14 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                 EvidenceItem(
                     description="CPU request namespace vs pool allocatable",
                     value=(
-                        f"namespace={format_cpu_millicores(ns_cpu)}, "
+                        f"namespace={format_cpu_millicores(ns_cpu) if ns_cpu is not None else 'indisponível'}, "
                         f"pool={format_cpu_millicores(pool_cpu)}"
                     ),
                 ),
                 EvidenceItem(
                     description="Memory request namespace vs pool allocatable",
                     value=(
-                        f"namespace={format_memory_bytes(ns_mem)}, "
+                        f"namespace={format_memory_bytes(ns_mem) if ns_mem is not None else 'indisponível'}, "
                         f"pool={format_memory_bytes(pool_mem)}"
                     ),
                 ),
@@ -249,16 +380,19 @@ def analyze_workload_node(ctx: AnalysisContext, builder: FindingBuilder) -> None
                     value=f"selector={selector_desc}, nós={len(pool_nodes)}",
                 ),
             ),
-            analysis=(
-                f"Requests do namespace representam "
-                f"{ns_cpu / pool_cpu * 100:.2f}% CPU e "
-                f"{ns_mem / pool_mem * 100:.2f}% memória do pool allocatable "
-                f"({len(pool_nodes)} nós, pool `{selector_desc}`)."
-            ),
+            analysis=finding_analysis,
             limitation=(
                 "Capacidade reservada (requests), não consumo real. "
                 "Pool compartilhado entre namespaces."
             ),
+            affected_resources=(
+                f"Namespace/{namespace}",
+                *(f"Node/{node.name}" for node in pool_nodes),
+            ),
+            sources=tuple(dict.fromkeys((
+                *(workload.source for workload in ctx.workloads),
+                *(node.source for node in pool_nodes),
+            ))),
         )
 
     _analyze_datacenter_placement(ctx, builder)
@@ -305,7 +439,10 @@ def _analyze_datacenter_placement(
                 + ", ".join(f"{dc}={count}" for dc, count in sorted(dc_counts.items()))
                 + ("." if not unknown else f" ({unknown} sem label datacenter).")
             ),
-            limitation="Baseado em label `datacenter` dos worknodes e placement dos pods.",
+            limitation=(
+                "Baseado somente na label `datacenter` dos worknodes e no placement "
+                "observado dos pods; não representa alocação cluster-wide."
+            ),
         )
 
     for workload in ctx.workloads:
@@ -345,6 +482,10 @@ def _analyze_datacenter_placement(
                 recommendation=(
                     "Distribuir réplicas entre datacenters (labels `datacenter`) "
                     "via topologySpreadConstraints ou afinidade."
+                ),
+                limitation=(
+                    "Concentração restrita aos pods presentes no snapshot; não "
+                    "representa placement cluster-wide."
                 ),
                 sources=(workload.source,),
             )

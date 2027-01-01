@@ -74,6 +74,12 @@ Certificates from the platform ConfigMaps `openshift-service-ca.crt` and
 findings, risk indicators, and the certificate inventory. Other ConfigMaps and
 Secrets remain in scope, even when their names are similar.
 
+For Route TLS probes, report the original verification result and failure reason.
+Show any additional unverified handshake separately, including its available
+protocol, cipher and key exchange. State that it does not authenticate the
+server and may reach a different backend. A missing handshake alone is not
+evidence of a weak key; assess certificate metadata independently.
+
 The PDF export uses Pandoc's GFM reader. The report tests validate localized
 heading identifiers, internal links, and local assets using that reader when
 Pandoc is installed. External documentation destinations are checked for

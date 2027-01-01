@@ -43,7 +43,20 @@ class PipelineTests(unittest.TestCase):
                 validation,
             )
         self.assertIn("Scan exact release image", release_job)
+        self.assertIn("Verify exact release version", release_job)
         self.assertIn("steps.published.outputs.current == 'true'", release_job)
+        self.assertIn("KUBEOPTIX_VERSION=${{ steps.release.outputs.version }}", release_job)
+        self.assertIn("KUBEOPTIX_BUILD_REVISION=${{ steps.release.outputs.source }}", release_job)
+        self.assertIn("KUBEOPTIX_VERSION=0.0.0-dev", validation)
+
+    def test_container_version_and_revision_metadata_share_build_args(self):
+        containerfile = (
+            Path(__file__).resolve().parents[1] / "Containerfile"
+        ).read_text()
+        self.assertIn("ARG KUBEOPTIX_VERSION=0.0.0-dev", containerfile)
+        self.assertIn("ARG KUBEOPTIX_BUILD_REVISION=development", containerfile)
+        self.assertIn("org.opencontainers.image.version=$KUBEOPTIX_VERSION", containerfile)
+        self.assertIn("org.opencontainers.image.revision=$KUBEOPTIX_BUILD_REVISION", containerfile)
 
     def test_workflow_dependency_and_queue_contract(self):
         root = Path(__file__).resolve().parents[1]

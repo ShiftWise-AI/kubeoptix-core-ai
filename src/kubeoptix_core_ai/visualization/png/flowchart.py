@@ -10,7 +10,14 @@ import drawsvg
 
 from kubeoptix_core_ai.visualization.chart_theme import KUBEOPTIX_THEME as THEME
 from kubeoptix_core_ai.visualization.models import FlowchartDataset
-from kubeoptix_core_ai.visualization.png._drawsvg import REPORT_HEIGHT, REPORT_WIDTH, report_canvas, save_drawing
+from kubeoptix_core_ai.visualization.png._drawsvg import (
+    EMPTY_HEIGHT,
+    OUTER_PADDING,
+    REPORT_HEIGHT,
+    REPORT_WIDTH,
+    report_canvas,
+    save_drawing,
+)
 
 _NODE_COLORS = {
     "route": ("route_fill", "route_border"),
@@ -27,13 +34,13 @@ _LINE_HEIGHT = 22
 def _empty_chart(output_path: Path, title: str, locale: str) -> None:
     from kubeoptix_core_ai.report.i18n import translate_report
 
-    drawing = report_canvas()
-    drawing.append(drawsvg.Text(title, x=50, y=65, font_size=36, fill="#0F172A", font_weight="bold"))
+    drawing = report_canvas(EMPTY_HEIGHT)
+    drawing.append(drawsvg.Text(title, x=OUTER_PADDING, y=46, font_size=28, fill="#0F172A", font_weight="bold"))
     drawing.append(drawsvg.Text(
         translate_report("Sem dados para exibir", locale),
-        x=50,
-        y=450,
-        font_size=28,
+        x=OUTER_PADDING,
+        y=EMPTY_HEIGHT / 2 + 24,
+        font_size=22,
         fill="#64748B",
     ))
     save_drawing(drawing, output_path)
@@ -75,7 +82,7 @@ def render_flowchart_png(dataset: FlowchartDataset, output_path: Path) -> None:
 
     title = wrap(dataset.title.replace("`", ""), width=68)
     question = wrap(dataset.question, width=110)
-    header_height = 104 + 40 * len(title) + 26 * len(question)
+    header_height = 96 + 34 * len(title) + 24 * len(question)
     column_count = max(columns.values()) + 1
     column_width = min(390, REPORT_WIDTH / column_count)
     positions: dict[str, tuple[float, float, float]] = {}
@@ -137,8 +144,8 @@ def render_flowchart_png(dataset: FlowchartDataset, output_path: Path) -> None:
 
     legend = [line for number, label in enumerate(labels, 1) for line in wrap(f"{number}. {label}", width=120)]
     drawing = report_canvas(max(REPORT_HEIGHT, edge_bottom + 66 + _LINE_HEIGHT * len(legend)))
-    y = 68
-    for lines, size, step in ((title, 36, 40), (question, 22, 26)):
+    y = 52
+    for lines, size, step in ((title, 28, 34), (question, 18, 24)):
         for line in lines:
             drawing.append(drawsvg.Text(
                 line, x=REPORT_WIDTH / 2, y=y, text_anchor="middle",

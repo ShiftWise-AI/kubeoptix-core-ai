@@ -3,21 +3,101 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from kubeoptix_core_ai.errors import ConfigurationError
-from kubeoptix_core_ai.models.finding import Confidence, Finding, Severity
+from kubeoptix_core_ai.i18n_messages import MESSAGES
+from kubeoptix_core_ai.models.finding import (
+    Confidence,
+    EvidenceItem,
+    Finding,
+    Severity,
+)
 from kubeoptix_core_ai.report import i18n
 from kubeoptix_core_ai.report.markdown import (
     _acceptance_criterion,
     _action_plan_table,
+    _ml_insights_section,
+    _ml_scope_labels,
     _recommendations_list,
     generate_markdown_slug,
 )
 from kubeoptix_core_ai.visualization.builders import _localize_numeric
 from kubeoptix_core_ai.visualization.models import ChartDataset, ChartPoint, ChartSeries
+
+
+def test_chart_catalog_has_all_keys_in_every_locale() -> None:
+    catalog = i18n.CHARTS_AND_CAPTIONS
+    assert set(catalog) == set(i18n.SUPPORTED_LOCALES)
+    expected_keys = {
+        "common": {
+            "caption_prefix", "not_applicable_no_workloads", "not_applicable_no_quota",
+        },
+        "severity_legend": {"critical", "high", "medium", "low", "info"},
+        "event_chain_svg": {
+            "subtitle", "critical_badge", "warning_badge", "info_badge",
+        },
+        "section5_svg": {
+            "sizing_title", "sizing_subtitle", "cpu_panel_title", "mem_panel_title",
+            "legend_request", "legend_limit", "no_req_lim_badge", "quota_title",
+            "quota_subtitle", "quota_leg_normal", "quota_leg_warn", "quota_leg_crit",
+            "quota_leg_threshold",
+        },
+        "section14": {
+            "s14_title", "sub_ml_title", "sub_ml_intro", "sub_findings_title", "ml_svg_title",
+            "ml_svg_subtitle", "kmeans_title", "kmeans_leg_group",
+            "kmeans_leg_singleton", "kmeans_leg_outside", "kmeans_features_note", "fleet_title",
+            "fleet_leg_band", "fleet_leg_median", "fleet_leg_outlier",
+            "fleet_leg_deviation",
+        },
+        "figures": {
+            "fig_findings_pareto", "fig_workload_scorecard", "fig_capacity",
+            "fig_qos", "fig_workload_sizing", "fig_quota_saturation",
+            "fig_network_exposure", "fig_certificate_dashboard", "fig_event_chain",
+            "fig_arch", "fig_proposed_ns", "fig_ml_insights",
+            "fig_ml_insights_local_only",
+        },
+    }
+    for messages in catalog.values():
+        assert set(messages) == set(expected_keys)
+        assert set(messages["common"]) == expected_keys["common"]
+        assert set(messages["severity_legend"]) == expected_keys["severity_legend"]
+        assert set(messages["event_chain_svg"]) == expected_keys["event_chain_svg"]
+        assert set(messages["section5_svg"]) == expected_keys["section5_svg"]
+        assert set(messages["section14"]) == expected_keys["section14"]
+        assert set(messages["figures"]) == expected_keys["figures"]
+        for section in (
+            messages["common"], messages["severity_legend"], messages["event_chain_svg"],
+            messages["section5_svg"], messages["section14"],
+        ):
+            assert all(section.values())
+        for figure in messages["figures"].values():
+            assert set(figure) == {"alt", "caption"}
+            assert all(figure.values())
+
+
+def test_report_message_catalog_has_strict_locale_parity() -> None:
+    for key, translations in MESSAGES.items():
+        assert isinstance(key, str) and key
+        assert len(translations) == len(i18n.SUPPORTED_LOCALES)
+        assert all(isinstance(target, str) and target for target in translations)
+
+    for source, translations in i18n.REPORT_MESSAGES.items():
+        assert isinstance(source, str) and source
+        assert isinstance(translations, tuple)
+        assert len(translations) == 3
+        assert all(isinstance(target, str) and target for target in translations)
+
+    for source, translations in i18n.REPORT_PATTERNS:
+        assert isinstance(source, str) and source
+        assert len(translations) == 3
+        assert all(isinstance(target, str) and target for target in translations)
+
+    for locale_catalog in i18n._REPORT_CATALOGS.values():
+        assert set(locale_catalog) == set(i18n.REPORT_MESSAGES)
 
 
 @pytest.mark.parametrize(
@@ -43,6 +123,18 @@ def test_locale_formatting_and_semantic_labels(
     assert i18n.semantic_label("missing", locale).startswith("⚪ ")
 
 
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en-US", "environment=unspecified"),
+        ("es-ES", "ambiente=no especificado"),
+        ("it-IT", "ambiente=non specificato"),
+    ],
+)
+def test_unspecified_fleet_environment_is_localized(locale: str, expected: str) -> None:
+    assert i18n.translate_report("ambiente=unspecified", locale) == expected
+
+
 def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
     with pytest.raises(ValueError):
         i18n.format_locale_datetime(datetime(2026, 1, 1), "en-US")
@@ -55,7 +147,7 @@ def test_locale_formatting_rejects_ambiguous_time_and_unknown_locale() -> None:
     [
         ("en-US", ("🔴 CRITICAL", "🟠 HIGH", "🟡 MEDIUM", "🔵 LOW", "🟢 Enabled", "🟢 Ready", "⚪ Unavailable")),
         ("pt-BR", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MÉDIO", "🔵 BAIXO", "🟢 Ativo", "🟢 Pronto", "⚪ Indisponível")),
-        ("es-ES", ("🔴 CRÍTICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
+        ("es-ES", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BAJO", "🟢 Activo", "🟢 Listo", "⚪ No disponible")),
         ("it-IT", ("🔴 CRITICO", "🟠 ALTO", "🟡 MEDIO", "🔵 BASSO", "🟢 Attivo", "🟢 Pronto", "⚪ Non disponibile")),
     ],
 )
@@ -69,6 +161,82 @@ def test_markdown_slug_matches_pandoc_for_report_headings() -> None:
     assert generate_markdown_slug("  9.  Detalles técnicos  ") == "9-detalles-técnicos"
     assert generate_markdown_slug("Café — già / Niño (CPU_1)") == "café--già--niño-cpu_1"
 
+
+@pytest.mark.parametrize(
+    ("locale", "title", "scope", "prioritized"),
+    [
+        ("pt-BR", "Panorama estatístico e insights de ML", "Escopo estatístico", "Lista priorizada de findings"),
+        ("en-US", "Statistical overview and ML insights", "Statistical scope", "Prioritized findings"),
+        ("es-ES", "Panorama estadístico e insights de ML", "Alcance estadístico", "Lista priorizada de hallazgos"),
+        ("it-IT", "Panoramica statistica e insight ML", "Ambito statistico", "Elenco prioritizzato dei risultati"),
+    ],
+)
+def test_ml_insights_section_is_dynamic_pure_markdown_and_localized(
+    locale: str,
+    title: str,
+    scope: str,
+    prioritized: str,
+) -> None:
+    findings = (
+        Finding(
+            id="ML-MLANOM-001",
+            category="MLANOM",
+            severity=Severity.LOW,
+            confidence=Confidence.MEDIUM,
+            namespace="ns-a",
+            workload="StatefulSet/dashboard",
+            evidence=(
+                EvidenceItem(description="Isolation Forest", value="decision_function=-0.047, contamination=0.1"),
+                EvidenceItem(description="Features analisadas", value="cpu_request_m, replicas"),
+            ),
+            analysis="Anomaly",
+        ),
+        Finding(
+            id="ML-MLCLUST-001",
+            category="MLCLUST",
+            severity=Severity.INFO,
+            confidence=Confidence.MEDIUM,
+            namespace="ns-a",
+            evidence=(
+                EvidenceItem(description="K-Means", value="k=3, seed=42"),
+                EvidenceItem(description="Composição dos grupos", value="[api, web]; [worker]"),
+            ),
+            analysis="Clusters",
+        ),
+        Finding(
+            id="ML-MLSIM-001",
+            category="MLSIM",
+            severity=Severity.INFO,
+            confidence=Confidence.MEDIUM,
+            namespace="ns-a",
+            evidence=(
+                EvidenceItem(description="Par de workloads", value="core ↔ reporter"),
+                EvidenceItem(description="Similaridade de cosseno", value="1.000 (limiar 0.90)"),
+            ),
+            analysis="Similar",
+        ),
+    )
+    workloads = (
+        SimpleNamespace(metrics=()),
+        SimpleNamespace(metrics=()),
+        SimpleNamespace(metrics=()),
+    )
+    rendered = _ml_insights_section(findings, workloads, locale)
+
+    chart_text = i18n.CHARTS_AND_CAPTIONS[locale]
+    figure = chart_text["figures"]["fig_ml_insights_local_only"]
+    assert rendered.startswith(f"### {chart_text['section14']['sub_ml_title']}\n")
+    assert chart_text["section14"]["sub_ml_intro"] in rendered
+    assert f"![{figure['alt']}][fig-ml-insights]" in rendered
+    assert f"_*{chart_text['common']['caption_prefix']}:* {figure['caption']}_" in rendered
+    assert scope in rendered
+    assert "PodMetrics" in rendered
+    assert "[`ML-MLANOM-001`](#ml-mlanom-001)" in rendered
+    assert "[`ML-MLCLUST-001`](#ml-mlclust-001)" in rendered
+    assert "[`ML-MLSIM-001`](#ml-mlsim-001)" in rendered
+    assert "-0,047" in rendered if locale in ("pt-BR", "es-ES", "it-IT") else "-0.047" in rendered
+    assert _ml_scope_labels(locale)["prioritized"] == prioritized
+    assert "<div" not in rendered
 
 @pytest.mark.parametrize(
     ("locale", "event", "port", "role", "no_edges", "analysis"),
@@ -182,6 +350,170 @@ def test_translation_does_not_replace_singular_terms_inside_plurals() -> None:
     assert "Riferimentos" not in translated
 
 
+@pytest.mark.parametrize(
+    ("locale", "label"),
+    [
+        ("pt-BR", "workloads sem label de aplicação"),
+        ("en-US", "unlabeled workloads"),
+        ("es-ES", "cargas sin etiqueta de aplicación"),
+        ("it-IT", "workload senza etichetta applicazione"),
+    ],
+)
+def test_only_logical_group_labels_translate_the_no_app_token(locale: str, label: str) -> None:
+    path = "assessment/apps/__no_app__/deployments/api.yaml"
+    assert i18n.app_group_label("__no_app__", locale) == label
+    assert i18n.translate_report(f"`{path}`", locale) == f"`{path}`"
+
+
+@pytest.mark.parametrize(
+    ("locale", "localized"),
+    [
+        ("pt-BR", "CRÍTICO"),
+        ("es-ES", "CRITICO"),
+        ("it-IT", "CRITICO"),
+        ("en-US", "CRITICAL"),
+    ],
+)
+def test_severity_labels_have_no_duplicated_constants(locale: str, localized: str) -> None:
+    text = "0 CRITICAL, 15 HIGH, 45 MEDIUM"
+    result = i18n.translate_report(text, locale)
+    assert "CRITICAL" not in result if locale != "en-US" else "CRITICAL" in result
+    assert localized in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "suffix"),
+    [
+        ("pt-BR", "ocorrências"),
+        ("en-US", "occurrences"),
+        ("es-ES", "ocurrencias"),
+        ("it-IT", "occorrenze"),
+    ],
+)
+def test_grouped_occurrence_suffix_is_idempotent(locale: str, suffix: str) -> None:
+    text = f"Containers sem livenessProbe ({8} {suffix}) ({8} {suffix})"
+    result = i18n.translate_report(text, locale)
+    assert f"(8 {suffix}) (8 {suffix})" not in result
+    assert f"(8 {suffix})" in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "O certificado digital `tls-mldsa44` foi classificado com risco CRÍTICO"),
+        ("es-ES", "El certificado digital `tls-mldsa44` se clasificó con riesgo CRITICO"),
+        ("it-IT", "Il certificato digitale `tls-mldsa44` è stato classificato con rischio CRITICO"),
+        ("en-US", "Digital certificate"),
+    ],
+)
+def test_certificate_summary_is_localized(locale: str, expected: str) -> None:
+    text = (
+        "Digital certificate `tls-mldsa44` was classified as CRITICAL risk, "
+        "with quantum resistance WEAK."
+    )
+    result = i18n.translate_report(text, locale)
+    if locale == "en-US":
+        assert "Digital certificate" in result
+    else:
+        assert expected in result
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "K-Means (k=3) agrupou 1 workload do namespace"),
+        ("en-US", "K-Means (k=3) grouped 1 namespace workload"),
+        ("es-ES", "K-Means (k=3) agrupó 1 workload del namespace"),
+        ("it-IT", "K-Means (k=3) ha raggruppato 1 workload del namespace"),
+    ],
+)
+def test_single_workload_kmeans_summary_uses_singular_form(locale: str, expected: str) -> None:
+    text = "K-Means (k=3) agrupou os 1 workloads do namespace em perfis numéricos: cluster 0: 1."
+    translated = i18n.translate_report(text, locale)
+    assert translated.startswith(expected)
+    assert "1 workloads" not in translated
+
+
+@pytest.mark.parametrize("locale", i18n.SUPPORTED_LOCALES)
+def test_informational_certificate_summary_does_not_mix_languages(locale: str) -> None:
+    text = (
+        "Digital certificate `secret-a` was classified as LOW risk, "
+        "with quantum resistance QUANTUM_SAFE."
+    )
+    translated = i18n.translate_report(text, locale)
+
+    if locale != "en-US":
+        assert "risk, with" not in translated
+        assert "BAIXO risk" not in translated
+        assert "BAJO risk" not in translated
+        assert "BASSO risk" not in translated
+
+
+@pytest.mark.parametrize(
+    ("locale", "scope"),
+    [
+        ("pt-BR", "53 workloads em 15 namespaces"),
+        ("en-US", "53 workloads in 15 namespaces"),
+        ("es-ES", "53 workloads en 15 namespaces"),
+        ("it-IT", "53 workload in 15 namespace"),
+    ],
+)
+def test_fleet_scope_uses_localized_count_connector(locale: str, scope: str) -> None:
+    finding = Finding(
+        id="ML-MLFLEET-001",
+        category="MLFLEET",
+        severity=Severity.INFO,
+        confidence=Confidence.MEDIUM,
+        namespace="ns",
+        workload="api",
+        evidence=(
+            EvidenceItem(description="Baseline", value="53 workloads / 15 namespaces, papel=service"),
+            EvidenceItem(
+                description="Feature: cpu_request_m",
+                value="valor=900m, P10=100m, P50=300m, P90=700m",
+            ),
+        ),
+        analysis="Fleet comparison",
+    )
+
+    rendered = _ml_insights_section((finding,), (SimpleNamespace(metrics=()),), locale)
+
+    assert scope in rendered
+
+
+def test_fleet_deviations_keep_their_own_baselines_and_replica_counts() -> None:
+    findings = tuple(
+        Finding(
+            id=f"ML-MLFLEET-00{i}", category="MLFLEET", severity=Severity.INFO,
+            confidence=Confidence.MEDIUM, namespace="lab", workload=name,
+            evidence=(
+                EvidenceItem(description="Baseline", value=f"{n} workloads / 2 namespaces, papel={role}"),
+                EvidenceItem(description="Feature: replicas", value="valor=2, P10=1, P50=1, P90=1"),
+            ), analysis="Fleet comparison",
+        )
+        for i, (name, role, n) in enumerate((("api", "service", 8), ("db", "stateful", 3)), start=1)
+    )
+    rendered = _ml_insights_section(findings, (), "en-US")
+    lines = [line for line in rendered.splitlines() if "**Fleet percentiles" in line]
+    assert len(lines) == 2
+    assert "8 workloads in 2 namespaces, role=`service`" in lines[0]
+    assert "api: replicas=2; P90=1;" in lines[0] and "db:" not in lines[0]
+    assert "3 workloads in 2 namespaces, role=`stateful`" in lines[1]
+    assert "db: replicas=2; P90=1;" in lines[1] and "api:" not in lines[1]
+
+
+def test_pluralized_report_fragments_and_probe_legend_are_correct() -> None:
+    assert "1 indício estatístico" in i18n.translate_report("1 indício(s) estatístico(s)", "pt-BR")
+    assert "2 pods no nó" in i18n.translate_report("2 pod(s) no nó", "pt-BR")
+    assert "1 unidade" in i18n.translate_report("1 unidade(s)", "pt-BR")
+    assert "1 coletada" in i18n.translate_report("1 coletadas", "pt-BR")
+    assert "1 indisponível" in i18n.translate_report("1 indisponíveis", "pt-BR")
+    assert "_Legenda de probes" in i18n.translate_report(
+        "_Legenda de probes: R = readiness, L = liveness, S = startup; 🟢 configurada, 🟠 ausente._",
+        "pt-BR",
+    )
+
+
 def test_visualization_dataset_is_localized_before_rendering() -> None:
     dataset = ChartDataset(
         title="Distribuição de QoS",
@@ -222,6 +554,7 @@ def test_action_plan_and_recommendations_are_translated(
         id="PROBE-1", category="PROBE", severity=Severity.HIGH,
         confidence=Confidence.HIGH, namespace="test", analysis="test",
         recommendation="Adicionar livenessProbe para detectar deadlocks.",
+        evidence=(EvidenceItem(description="probe ausente no workload"),),
     )
     other = probe.model_copy(update={
         "id": "OTHER-1", "category": "OTHER",
@@ -238,22 +571,54 @@ def test_action_plan_and_recommendations_are_translated(
     assert "Validar em ambiente não produtivo" not in plan
 
 
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("pt-BR", "Confirmar a referência ao Secret"),
+        ("en-US", "Confirm the Secret reference"),
+        ("es-ES", "Confirmar la referencia al Secret"),
+        ("it-IT", "Verificare il riferimento al Secret"),
+    ],
+)
+def test_missing_secret_action_is_localized(locale: str, expected: str) -> None:
+    finding = Finding(
+        id="RES-SECRET-001", category="SECRET", severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH, namespace="test", analysis="test",
+        recommendation="Validar a evidência antes de definir uma ação.",
+        evidence=(EvidenceItem(description="referência não resolvida"),),
+    )
+
+    plan = i18n.translate_report(_action_plan_table((finding,), {}, locale), locale)
+
+    assert expected in plan
+    assert "| — |" not in plan
+    assert "Validar a evidência antes de definir uma ação." not in plan
+
+
 @pytest.mark.parametrize("locale", ["en-US", "es-ES", "it-IT"])
 @pytest.mark.parametrize(
-    "category", ["MEM", "PROBE", "CPU", "RES", "SCHED", "WNODE", "REPLICA", "EVENT", "OPER", "MLSTAT", "OTHER"]
+    ("category", "rule_id"),
+    [
+        (category, None)
+        for category in ("MEM", "PROBE", "CPU", "RES", "SCHED", "WNODE", "REPLICA", "EVENT", "OPER", "MLSTAT", "OTHER")
+    ] + [("REPLICA", "REPLICA-PDB-BLOCKED"), ("REPLICA", "REPLICA-NODE-CONCENTRATION")],
 )
 def test_action_plan_acceptance_criteria_cover_all_categories(
-    locale: str, category: str
+    locale: str, category: str, rule_id: str | None,
 ) -> None:
     finding = Finding(
-        id="TEST-1", category=category, severity=Severity.HIGH,
+        id="TEST-1", category=category, rule_id=rule_id, severity=Severity.HIGH,
         confidence=Confidence.HIGH, namespace="test", analysis="test",
+        evidence=(EvidenceItem(description="evidência de teste"),),
     )
     criterion = _acceptance_criterion(finding)
     translated = i18n.translate_report(criterion, locale)
     assert translated != criterion
-    if category in ("SCHED", "WNODE", "REPLICA"):
+    if category in ("SCHED", "WNODE") or rule_id == "REPLICA-NODE-CONCENTRATION":
         assert "`oc get pods -o wide`" in translated
+    if rule_id == "REPLICA-PDB-BLOCKED":
+        assert "`disruptionsAllowed >= 1`" in translated
+        assert "`oc get pods -o wide`" not in translated
     if category == "EVENT":
         assert "`oc get events`" in translated
 
@@ -329,7 +694,8 @@ def test_certificate_findings_are_localized_without_changing_classifications(
     result = i18n.translate_report(text, locale)
     assert expected in result
     assert "`secret-a`" in result
-    assert "HIGH" in result and "QUANTUM_VULNERABLE" in result
+    assert "QUANTUM_VULNERABLE" in result
+    assert "HIGH" not in result
     assert "42" in result
     assert "The certificate" not in result
 

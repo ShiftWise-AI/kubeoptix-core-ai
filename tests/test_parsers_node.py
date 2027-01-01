@@ -35,3 +35,28 @@ def test_parse_node_osc3dv0117() -> None:
 
     assert node.source.file_path == str(path)
     assert node.source.resource_kind == "Node"
+
+
+def test_parse_node_normalizes_topology_labels(tmp_path: Path) -> None:
+    path = tmp_path / "node.yaml"
+    path.write_text(
+        """\
+apiVersion: v1
+kind: Node
+metadata:
+  name: worker-1
+  labels:
+    node-pool: applications
+    topology.kubernetes.io/region: region-a
+    failure-domain.beta.kubernetes.io/zone: zone-2
+    datacenter: dc-1
+""",
+        encoding="utf-8",
+    )
+
+    node = parse_node(path)
+
+    assert node.pool == "applications"
+    assert node.region == "region-a"
+    assert node.zone == "zone-2"
+    assert node.datacenter == "dc-1"

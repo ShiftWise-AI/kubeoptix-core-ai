@@ -33,10 +33,12 @@ def test_memory_usage_above_request_finding() -> None:
     builder = FindingBuilder()
     analyze_memory(ctx, builder)
 
-    high_findings = [
+    snapshot_findings = [
         f for f in builder.findings
-        if f.category == "MEM" and f.severity.value == "HIGH"
+        if f.category == "MEM" and "snapshot" in f.analysis.lower()
     ]
-    assert len(high_findings) == 1
-    assert high_findings[0].evidence[0].value is not None
-    assert "841428Ki" in high_findings[0].evidence[0].value
+    assert len(snapshot_findings) == 1
+    assert snapshot_findings[0].severity.value == "INFO"
+    assert snapshot_findings[0].confidence.value == "MEDIUM"
+    assert snapshot_findings[0].evidence[0].value is not None
+    assert "841428Ki" in snapshot_findings[0].evidence[0].value

@@ -5,21 +5,30 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import combinations
 
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
-from kubeoptix_core_ai.analysis.workload_refs import extract_service_calls
+from kubeoptix_core_ai.analysis.workload_refs import application_objects, declared_service_references
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
-from kubeoptix_core_ai.models.inventory import PLATFORM_CA_CONFIGMAPS, RouteSpec, ServiceSpec
+from kubeoptix_core_ai.models.inventory import RouteSpec, ServiceSpec
 from kubeoptix_core_ai.models.workload import Workload
 from kubeoptix_core_ai.visualization.topology.matcher import workloads_for_service
 
 MIN_WORKLOADS_FOR_SPLIT = 6
 MIN_GROUPS_FOR_SPLIT = 2
-MAX_ARCHITECTURE_DIAGRAMS = 6
-_PLATFORM_SECRET_MARKERS = ("-token-", "-dockercfg", "-token")
+_COUPLING_LABELS = {
+    "env_call": "chamada a Service via env",
+    "config_call": "referência a Service em ConfigMap",
+    "service_selector": "seletor de Service compartilhado",
+    "shared_pvc": "PVC compartilhado",
+    "shared_secret": "Secret compartilhado",
+    "shared_configmap": "ConfigMap compartilhado",
+    "shared_service": "Service compartilhado",
+}
 _JOB_KINDS = frozenset({"Job", "CronJob"})
 _STATEFUL_KINDS = frozenset({"StatefulSet"})
+_UNLABELED = frozenset({"", "__no_app__", "_no_app_", "__sem_app__"})
 
 
 @dataclass(frozen=True)
@@ -94,30 +103,7 @@ def _common_name_prefix(names: tuple[str, ...]) -> str | None:
     return prefix
 
 
-def _is_platform_config(name: str) -> bool:
-    if name in PLATFORM_CA_CONFIGMAPS:
-        return True
-    lower = name.lower()
-    return any(marker in lower for marker in _PLATFORM_SECRET_MARKERS)
-
-
-def _shared_resource_is_platform(users: int, workload_count: int) -> bool:
-    if users <= 1:
-        return True
-    if users >= max(4, int(workload_count * 0.4)):
-        return True
-    return False
-
-
-def _app_key(workload: Workload) -> str:
-    group = workload.app_group or workload.name
-    if group == "__sem_app__":
-        return workload.name
-    return group
-
-
 def _pair_key(left: str, right: str) -> tuple[str, str]:
-    return (left, right) if left <= right else (right, left)
     return (left, right) if left <= right else (right, left)
 
 
@@ -139,7 +125,7 @@ def _group_slug(
     used: set[str],
 ) -> str:
     names = tuple(sorted(wl.name for wl in workloads))
-    app_groups = {wl.app_group for wl in workloads if wl.app_group}
+    app_groups = {wl.app_group for wl in workloads if wl.app_group not in _UNLABELED}
     prefix = _common_name_prefix(names)
     role_slugs = {
         "exposição HTTP": "frontend",
@@ -150,10 +136,11 @@ def _group_slug(
     candidates = []
     if len(app_groups) == 1:
         group = next(iter(app_groups))
-        if group and group != "__sem_app__":
-            candidates.append(_dns_slug(group))
+        candidates.append(_dns_slug(group))
     if prefix:
         candidates.append(_dns_slug(prefix))
+    if not app_groups:
+        candidates.append(_dns_slug(names[0]))
     candidates.append(role_slugs.get(role, "app"))
     for candidate in candidates:
         if candidate not in used:
@@ -166,8 +153,7 @@ def _group_slug(
 
 
 def _suggested_name(current: str, slug: str) -> str:
-    name = f"{current}-{slug}"
-    return name[:63].rstrip("-")
+    return f"{current[:62 - len(slug)].rstrip('-')}-{slug}"
 
 
 def _rationale(
@@ -181,31 +167,22 @@ def _rationale(
         for edge in edges
         if edge.left in names and edge.right in names
     ]
-    kinds = sorted({edge.kind for edge in internal})
+    kinds = [_COUPLING_LABELS[kind] for kind in sorted({edge.kind for edge in internal})]
     if internal:
-        return (
-            f"{len(workloads)} workload(s) com papel de {role}; "
-            f"acoplados por {', '.join(kinds)}."
-        )
-    app_groups = sorted({wl.app_group for wl in workloads if wl.app_group})
-    if len(app_groups) == 1 and app_groups[0] != "__sem_app__":
-        return (
-            f"{len(workloads)} workload(s) do grupo `{app_groups[0]}` sem "
-            "chamadas de Service evidenciadas entre si."
-        )
-    return f"{len(workloads)} workload(s) com papel de {role}."
+        return f"Papel: {role}. Vínculos declarados: {', '.join(kinds)}."
+    return f"Papel: {role}."
 
 
 def build_coupling_edges(
     workloads: tuple[Workload, ...],
     services: tuple[ServiceSpec, ...],
+    configmaps: tuple = (),
 ) -> tuple[CouplingEdge, ...]:
     """Arestas de acoplamento comprováveis (selector, env, PVC, Secret/CM dedicado)."""
     if not workloads:
         return ()
 
     by_name = {wl.name: wl for wl in workloads}
-    service_names = {svc.name for svc in services}
     edges: list[CouplingEdge] = []
     seen: set[tuple[str, str, str, str]] = set()
 
@@ -219,68 +196,38 @@ def build_coupling_edges(
         seen.add(key)
         edges.append(CouplingEdge(left=a, right=b, kind=kind, detail=detail, weight=weight))
 
-    for service in services:
-        selected = workloads_for_service(service, workloads)
-        selected_names = [wl.name for wl in selected]
-        for index, left in enumerate(selected_names):
-            for right in selected_names[index + 1 :]:
-                _add(left, right, "service_selector", f"Service/{service.name}", 3)
+    selected_by_service = {
+        svc.name: tuple(wl.name for wl in workloads_for_service(svc, workloads)) for svc in services
+    }
+    for service, selected in selected_by_service.items():
+        for left, right in combinations(selected, 2):
+            _add(left, right, "service_selector", f"Service/{service}", 3)
 
-    service_by_name = {svc.name: svc for svc in services}
+    callers: dict[str, set[str]] = defaultdict(set)
     for workload in workloads:
-        for service_name, _field, env_name in extract_service_calls(workload, service_names):
-            detail = (
-                f"env {env_name} → Service/{service_name}"
-                if env_name
-                else f"Service/{service_name}"
-            )
-            service = service_by_name.get(service_name)
-            if service is None:
+        for ref in declared_service_references(workload, configmaps):
+            if ref.name not in selected_by_service:
                 continue
-            for target in workloads_for_service(service, workloads):
-                _add(workload.name, target.name, "env_call", detail, 3)
+            targets = selected_by_service[ref.name]
+            if workload.name in targets:
+                continue
+            callers[ref.name].add(workload.name)
+            source = f"ConfigMap/{ref.configmap}" if ref.configmap else f"env {ref.key}"
+            kind = "config_call" if ref.configmap else "env_call"
+            for target in targets:
+                _add(workload.name, target, kind, f"{source} → Service/{ref.name}", 3)
+    for service, consumers in callers.items():
+        if not selected_by_service[service]:
+            for left, right in combinations(sorted(consumers), 2):
+                _add(left, right, "shared_service", f"Service/{service}", 2)
 
-    pvc_owners: dict[str, list[str]] = defaultdict(list)
-    secret_owners: dict[str, list[str]] = defaultdict(list)
-    cm_owners: dict[str, list[str]] = defaultdict(list)
+    owners: dict[tuple[str, str], set[str]] = defaultdict(set)
     for workload in workloads:
-        for volume in workload.volumes:
-            if volume.claim_name:
-                pvc_owners[volume.claim_name].append(workload.name)
-        for secret in workload.referenced_secrets:
-            if not _is_platform_config(secret):
-                secret_owners[secret].append(workload.name)
-        for configmap in workload.referenced_configmaps:
-            if not _is_platform_config(configmap):
-                cm_owners[configmap].append(workload.name)
-
-    workload_count = len(workloads)
-    for claim, owners in pvc_owners.items():
-        unique = tuple(sorted(set(owners)))
-        if len(unique) < 2:
-            continue
-        for index, left in enumerate(unique):
-            for right in unique[index + 1 :]:
-                _add(left, right, "shared_pvc", f"PVC/{claim}", 3)
-
-    for resource_kind, owners_map in (
-        ("shared_secret", secret_owners),
-        ("shared_configmap", cm_owners),
-    ):
-        for resource_name, owners in owners_map.items():
-            unique = tuple(sorted(set(owners)))
-            if _shared_resource_is_platform(len(unique), workload_count):
-                continue
-            label = "Secret" if resource_kind == "shared_secret" else "ConfigMap"
-            for index, left in enumerate(unique):
-                for right in unique[index + 1 :]:
-                    _add(
-                        left,
-                        right,
-                        resource_kind,
-                        f"{label}/{resource_name}",
-                        2,
-                    )
+        for resource in application_objects(workload):
+            owners[resource].add(workload.name)
+    for (kind, name), users in owners.items():
+        for left, right in combinations(sorted(users), 2):
+            _add(left, right, f"shared_{kind.lower()}", f"{kind}/{name}", 3 if kind == "PVC" else 2)
 
     return tuple(edges)
 
@@ -290,6 +237,7 @@ def propose_namespace_partition(
     workloads: tuple[Workload, ...],
     services: tuple[ServiceSpec, ...] = (),
     routes: tuple[RouteSpec, ...] = (),
+    configmaps: tuple = (),
     *,
     min_workloads: int = MIN_WORKLOADS_FOR_SPLIT,
 ) -> NamespacePartition:
@@ -303,22 +251,23 @@ def propose_namespace_partition(
             edges=(),
             should_split=False,
             skip_reason=(
-                f"O namespace tem {workload_count} workload(s); a redistribuição "
+                f"O namespace tem {workload_count} {'workload' if workload_count == 1 else 'workloads'}; a redistribuição "
                 f"só é sugerida a partir de {min_workloads} workloads."
             ),
         )
 
-    edges = build_coupling_edges(workloads, services)
-    app_keys = tuple(sorted({_app_key(wl) for wl in workloads}))
-    union = _UnionFind(app_keys)
-    name_to_app = {wl.name: _app_key(wl) for wl in workloads}
+    edges = build_coupling_edges(workloads, services, configmaps)
+    union = _UnionFind(tuple(wl.name for wl in workloads))
+    representative: dict[str, str] = {}
+    for wl in workloads:
+        if wl.app_group not in _UNLABELED:
+            union.union(representative.setdefault(wl.app_group, wl.name), wl.name)
     for edge in edges:
-        if edge.weight >= 2:
-            union.union(name_to_app[edge.left], name_to_app[edge.right])
+        union.union(edge.left, edge.right)
 
     buckets: dict[str, list[str]] = defaultdict(list)
     for workload in workloads:
-        buckets[union.find(name_to_app[workload.name])].append(workload.name)
+        buckets[union.find(workload.name)].append(workload.name)
     grouped = [sorted(members) for members in buckets.values()]
     grouped.sort(key=lambda members: (-len(members), members[0]))
 
@@ -327,8 +276,7 @@ def propose_namespace_partition(
     skip_reason = None
     if not should_split:
         skip_reason = (
-            "Os grupos de aplicação formam um único conjunto acoplado por "
-            "comunicação ou dependências evidenciadas nos YAMLs."
+            "Os rótulos de aplicação e os vínculos declarados resultam em um único grupo."
         )
 
     routed_workloads: set[str] = set()
@@ -347,7 +295,7 @@ def propose_namespace_partition(
         role = _workload_role(group, routed_workloads)
         slug = _group_slug(group, role, used_slugs)
         used_slugs.add(slug)
-        app_groups = tuple(sorted({_app_key(wl) for wl in group}))
+        app_groups = tuple(sorted({wl.app_group for wl in group}))
         proposals.append(
             ProposedNamespace(
                 suggested_name=_suggested_name(namespace, slug),
@@ -414,6 +362,7 @@ def propose_namespace_partition_from_context(
         ctx.workloads,
         ctx.services,
         ctx.routes,
+        ctx.configmaps,
     )
 
 
@@ -426,15 +375,16 @@ def analyze_namespace_partition(
         return
 
     composition = "; ".join(
-        f"`{group.suggested_name}` ({len(group.workload_names)} workloads: "
-        + ", ".join(f"`{name}`" for name in group.workload_names[:8])
-        + ("…" if len(group.workload_names) > 8 else "")
+        f"`{group.suggested_name}` ({len(group.workload_names)} "
+        + ("workload: " if len(group.workload_names) == 1 else "workloads: ")
+        + ", ".join(f"`{name}`" for name in group.workload_names)
         + ")"
         for group in partition.groups
     )
     residual_count = sum(len(group.residual_calls) for group in partition.groups) // 2
     builder.add(
         category="ARCH",
+        affected_resources=(f"Namespace/{ctx.namespace}",),
         severity=Severity.MEDIUM,
         confidence=Confidence.MEDIUM,
         namespace=ctx.namespace,
@@ -458,10 +408,9 @@ def analyze_namespace_partition(
         ),
         analysis=(
             f"O namespace `{ctx.namespace}` concentra {partition.workload_count} "
-            "workloads em grupos de aplicação distintos. Sem comunicação "
-            "comprovável entre os grupos (Service selector, env, PVC ou "
-            "Secret/ConfigMap dedicado), cada grupo é candidato a um namespace "
-            f"próprio: {composition}."
+            "workloads em grupos de aplicação distintos. A composição considera os rótulos "
+            "e os componentes conectados por vínculos declarados; um grupo isolado não "
+            "comprova independência em runtime."
         ),
         impact=(
             "Namespaces superpovoados dificultam RBAC, cotas, NetworkPolicy e "
@@ -473,8 +422,8 @@ def analyze_namespace_partition(
             "workloads que se comunicam ou compartilham dependências dedicadas."
         ),
         limitation=(
-            "A proposta usa evidência estática (selector, env, volumes). "
-            "Tráfego real, service mesh e NetworkPolicies não estão no dump; "
-            "a quebra deve ser validada com o time dono da aplicação."
+            "Os manifests descrevem configuração, não tráfego observado. Valide o recorte "
+            "com telemetria, políticas de rede e responsáveis antes de migrar."
         ),
+        sources=tuple(wl.source for wl in ctx.workloads),
     )

@@ -32,8 +32,9 @@ def _interpret_numeric(dataset: ChartDataset) -> str:
 def _interpret_composition(dataset: CompositionDataset) -> str:
     total = sum(s.value for s in dataset.slices)
     parts = ", ".join(f"{s.label}: {int(s.value)}" for s in dataset.slices)
+    unit_label = "unidade" if int(total) == 1 else "unidades"
     return (
-        f"**Valor calculado:** distribuição entre {int(total)} unidade(s) — {parts}. "
+        f"**Valor calculado:** distribuição entre {int(total)} {unit_label} — {parts}. "
         f"Contagens derivadas dos dados ingeridos, sem inferência adicional."
     )
 
@@ -41,7 +42,7 @@ def _interpret_composition(dataset: CompositionDataset) -> str:
 def _interpret_flowchart(dataset: FlowchartDataset) -> str:
     edge_types = {e.edge_type for e in dataset.edges}
     return (
-        f"**Fato observado:** {len(dataset.nodes)} nó(s) e {len(dataset.edges)} "
+        f"**Fato observado:** {len(dataset.nodes)} {'nó' if len(dataset.nodes) == 1 else 'nós'} e {len(dataset.edges)} "
         f"relação(ões) com evidência nos artefatos YAML. "
         f"Tipos de relação: {', '.join(sorted(edge_types)) or 'nenhum'}. "
         f"Arestas sem evidência não são exibidas. Comunicação Pod→Pod não inferida."

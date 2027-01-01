@@ -95,6 +95,36 @@ Prepare a metadata directory using the [Harvester](https://github.com/ShiftWise-
 kubeoptix-core-ai --help
 ```
 
+### Havaster collection contract
+
+The assessment reads workload and evidence artifacts from namespace directories
+and node manifests from `worknodes/*.yaml`. Namespace inputs include workloads,
+Pods and PodMetrics, metric series, autoscalers, services, endpoints, routes,
+ConfigMaps, storage objects, quotas, policies, certificates, quantum evidence,
+operator CSVs, events and pod logs. `_collection-metadata/run-*/manifest.json`
+is used for source states and provenance; the latest manifest is selected.
+
+The following categories are not consumed by the current assessment and may be
+excluded from an evaluation-only collection when no separate product consumer
+requires them:
+
+- `_cluster/rbac`, `_cluster/security-context` and `_cluster/network-isolation`
+- specialized JSON under namespace `log-sampling`, `capacity`, `storage`,
+  `autoscaling`, `network-isolation` and `security-context`
+- the `events.events.k8s.io` copy when the canonical `events` representation
+  already contains the same event
+- duplicate workload, Service, ConfigMap and Route copies under `apps/`
+- PackageManifest catalog entries outside packages referenced by installed CSVs
+- unconsumed resource directories for controller revisions, ingresses,
+  BuildConfigs, Builds, image streams/tags and OpenShift roles/bindings
+- manifests and snapshots from runs older than the current run
+
+`pods.metrics.k8s.io` must be retained when present and an unavailable source
+must remain `not_available` in the latest manifest. Removing an unavailable
+metrics source or a consumed workload path must be detectable as an assessment
+change. The reduced-collection integration coverage is in
+`tests/test_reduced_collection.py`.
+
 ## Configuration
 
 | Variable | Required | Default | Description |
@@ -105,19 +135,23 @@ kubeoptix-core-ai --help
 | `KUBEOPTIX_ML_SEED` | No | `42` | Seed stochastic algorithms for reproducibility |
 | `KUBEOPTIX_METADATA_DIR` | No | `/app/data/assessment` in container | HTTP API input directory |
 | `KUBEOPTIX_OUTPUT_DIR` | No | `/app/data/reports` in container | HTTP API report output directory |
+| `KUBEOPTIX_CONFIGURATIONS_PACKAGE_URL` | No | Unset | Base URL for idempotent versioned document package uploads |
 | `KUBEOPTIX_API_HOST` | No | `0.0.0.0` in container | HTTP API bind address |
 | `KUBEOPTIX_API_PORT` | No | `8000` in container | HTTP API port |
 
-Use `--metadata-dir` or the CLI-specific `--workloads-base` and `--worknodes-path` options when configuring the CLI. The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR`.
+Use `--metadata-dir` or the CLI-specific `--workloads-base` and `--worknodes-path` options when configuring the CLI. The HTTP API uses `KUBEOPTIX_METADATA_DIR` and `KUBEOPTIX_OUTPUT_DIR`. Versioned packages are persisted under `<KUBEOPTIX_OUTPUT_DIR>/.document-packages/<versionId>` for transition downloads and are uploaded component-by-component when `KUBEOPTIX_CONFIGURATIONS_PACKAGE_URL` is configured. Legacy filename-based downloads remain available in compatibility mode.
 
 ## Usage & Examples
 
 The CLI reads a metadata directory containing one directory per namespace and a
 `worknodes/` directory. A namespace directory may contain workload controllers,
-pods, PodMetrics, services, routes, ConfigMaps, PVCs, autoscalers, PDBs, events,
-pod logs, and OLM resources in the layout produced by the cluster collection
-process. Files that are absent are reported as unavailable; the analyzer does
-not invent runtime data.
+pods, PodMetrics, Services, Endpoints, EndpointSlices, Routes, ConfigMaps,
+Secret metadata, PVCs, PVs, StorageClasses, VolumeSnapshots, backup resources,
+autoscalers, PDBs, events, pod logs, and OLM resources in the layout produced
+by the cluster collection process. Secret values are never retained. Empty,
+disabled, unauthorized, failed, and unavailable collection domains remain
+distinct; the analyzer does not convert missing evidence into operational
+findings or invent runtime data.
 
 ```bash
 # List available namespaces
@@ -156,10 +190,23 @@ support `--json` for machine-readable output. Use `--metadata-dir
 `--metadata-dir` and `--output`; `run.sh` is a convenience wrapper for that
 command.
 
-The Markdown report places the action plan immediately after the executive
-summary. Inventory tables separate compute from placement, and identical declared
-container resources share a single profile. Embedded PNGs are referenced in the
-body and stored as Base64 definitions at the end of the report.
+The Markdown report includes an executive summary and an action plan. Inventory
+tables separate compute from placement, and declared resource profiles list every
+matching workload/container pair. Equivalent findings share a card without
+mixing warning reasons. The cards reference source IDs; source paths stay in the
+companion `*_appendix.md` exactly as collected, including `apps/__no_app__/`.
+The limitations table consolidates pod log and external CRD entries; the appendix
+retains the individual sources.
+Embedded PNGs are referenced in the body and stored as Base64 definitions at the
+end of the report.
+
+Namespace request totals sum declared container requests per pod and multiply by
+desired replicas. Missing container requests contribute zero and partial
+declarations are noted; missing replica counts remain unknown for active workloads.
+Completed Jobs and CronJobs without fixed replicas do not contribute to continuous
+reservations. The scorecard marks inapplicable batch checks as N/A rather than failures. The capacity
+chart uses collected node allocatable values independently of PodMetrics and
+flags incomplete node capacity. Requests represent reservations, not actual usage.
 
 ### Operational log benchmark
 
@@ -191,6 +238,14 @@ python3 scripts/benchmark_report_structure.py
 This check is deterministic and local-only: it measures how close the generated
 Markdown is to the structural reference without relying on any external LLM or
 generative model.
+
+Section 13 uses the same four-column layout for the current namespace and proposed
+groups. It shows declared links, marks referenced resources missing from the
+snapshot, and excludes platform defaults and unused configuration from the diagrams.
+The YAML counts for proposed groups include only collected, linked resources.
+The `__no_app__` directory is not an application label: unlabeled workloads are
+grouped only through declared service relationships or shared application resources.
+Internal Service dependencies are evaluated per workload and exclude its own Service.
 
 Download all Markdown reports in the configured output directory as a ZIP:
 
@@ -233,6 +288,14 @@ usage above request, and missing probes. The ML layer adds relative comparisons
 within the namespace; it **never replaces** simple rules when those are more
 reliable.
 
+Availability findings use collected Pod ownership before name-based fallbacks and
+do not treat completed Jobs as unavailable services. Probe events are attributed
+only to the probe named in the message. HPA events that identify a resource
+metrics API failure point to the cluster's metrics provider, not to resource
+requests. The action plan checks the condition behind each finding (for example,
+PDB disruption headroom), and valid post-quantum certificates receive an
+informational note about end-to-end TLS compatibility.
+
 ### Statistical analysis techniques
 
 > **Important:** this project does **not** use generative AI or external LLMs.
@@ -249,13 +312,30 @@ rules. It is disabled with `--no-ml` or `KUBEOPTIX_ML_ENABLED=false`.
 | Isolation Forest | `ml/anomalies.py` | Multivariate anomalies (unusual feature combinations) |
 | K-Means | `ml/clustering.py` | Natural resource-profile groups for right-sizing comparison |
 | Cosine similarity | `ml/similarity.py` | Similar numeric profiles for in-namespace benchmarking |
+| Temporal forecast | `ml/forecast.py` | Short-horizon CPU, memory, and storage trends with confidence intervals, calibration, drift, and risk guardrails |
 
 **Feature vector:** each workload is encoded as a fixed 14-dimensional vector
 (requests, limits, replicas, probes, scheduling flags, usage/request ratios when
 PodMetrics exist). See `FEATURE_NAMES` in `ml/features.py`.
 
-**Execution order:** statistics → comparison → anomalies → clustering →
-similarity.
+**Execution order:** temporal forecast → statistics → comparison → anomalies →
+clustering → similarity.
+
+Fleet comparisons are restricted to peers with the same inferred workload role
+and environment. Forecasts require `KUBEOPTIX_ML_MIN_SERIES_POINTS` valid
+samples (default: 6), publish MAE/MAPE and interval coverage from rolling
+backtests, and fall back to deterministic findings when the series is absent,
+irregular, or poorly calibrated. `MetricSeries` artifacts from Havaster are
+accepted under `resources/metric-series/`; CPU is normalized to millicores and
+memory/storage to bytes. PodMetrics can also form a series when multiple
+timestamped snapshots are supplied.
+
+Forecast horizon, seasonality, and drift sensitivity are configured with
+`KUBEOPTIX_ML_FORECAST_HORIZON_STEPS`,
+`KUBEOPTIX_ML_SEASONAL_PERIOD`, and
+`KUBEOPTIX_ML_DRIFT_THRESHOLD`. OOM, Pending, rollout, and saturation findings
+remain LOW-confidence signals, never elevate deterministic severity, and
+recommend only small, reversible actions.
 
 **Explicitly not used** (evaluated and rejected for this use case):
 
@@ -264,9 +344,15 @@ similarity.
 - pandas (namespace-scale data fits lists/NumPy)
 - External model APIs or cloud inference
 
-ML findings use IDs `ML-<CATEGORY>-NNN`, categories `MLSTAT`, `MLCOMP`,
-`MLANOM`, `MLCLUST`, `MLSIM`, and are tagged with the standard limitation:
-*statistical outlier ≠ operational defect*.
+ML findings use IDs `ML-<CATEGORY>-NNN`, including categories `MLSTAT`,
+`MLCOMP`, `MLANOM`, `MLCLUST`, `MLSIM`, `MLFLEET`, `MLFORECAST`, `MLDRIFT`,
+and `MLRISK`. They are tagged with the standard limitation: *statistical
+outlier or forecast ≠ confirmed operational defect*.
+
+The report's ML insights figure lists resource-profile clusters and highlights
+Isolation Forest anomalies with their scores. When fleet findings are present,
+it also shows each flagged metric on a linear scale with a P10–P90 band, a P50
+marker, and the workload's value, including values outside the percentile band.
 
 Further detail: [`src/kubeoptix_core_ai/ml/README.md`](src/kubeoptix_core_ai/ml/README.md).
 
@@ -302,10 +388,11 @@ capped at **MEDIUM** or **LOW** and use lower severities (INFO/LOW) by design.
 ### Overall trust boundaries
 
 The produced report is **high confidence for configuration facts** present in
-the dump and **moderate confidence for sizing and optimization advice** that
-depends on a single PodMetrics snapshot without historical series. Validation
-with 7–30 days of metrics before production changes is recommended in the
-report conclusion when runtime data exists.
+the dump and **moderate confidence for sizing and optimization advice** based
+on a single PodMetrics snapshot. Time-series forecasts are published only when
+the configured sample minimum is met and include quality, confidence interval,
+and drift evidence. Validation with 7–30 days of metrics before production
+changes remains recommended when runtime data exists.
 
 Disable the ML layer (`--no-ml`) for a **fully rule-based report** with the
 highest per-item confidence — at the cost of missing relative/statistical signals

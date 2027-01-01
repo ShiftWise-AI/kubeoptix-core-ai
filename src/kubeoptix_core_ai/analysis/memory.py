@@ -5,11 +5,12 @@ from __future__ import annotations
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.analysis.helpers import (
+    derive_scheduling_pool_selector,
     format_memory_bytes,
     matching_nodes,
     pool_memory_allocatable_bytes,
-    workload_total_memory_request_bytes,
 )
+from kubeoptix_core_ai.diagnostic.aggregator import summarize_workloads
 from kubeoptix_core_ai.models.finding import Confidence, EvidenceItem, Severity
 
 _MEMORY_USAGE_ABOVE_REQUEST_RATIO = 1.0
@@ -68,6 +69,52 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     sources=(workload.source,),
                 )
 
+        for placement in workload.placements:
+            for status in placement.container_statuses:
+                termination_reason = status.current_reason or status.last_reason
+                if termination_reason not in {"OOMKilling", "OOMKilled"}:
+                    continue
+                state_path = (
+                    "status.containerStatuses[].state.terminated.reason"
+                    if status.current_reason in {"OOMKilling", "OOMKilled"}
+                    else "status.containerStatuses[].lastState.terminated.reason"
+                )
+                builder.add(
+                    category="MEM",
+                    severity=Severity.CRITICAL,
+                    confidence=Confidence.HIGH,
+                    namespace=namespace,
+                    workload=workload.name,
+                    container=status.name,
+                    evidence=(
+                        EvidenceItem(
+                            description="Terminação de container por falta de memória",
+                            value=(
+                                f"reason={termination_reason}, "
+                                f"restartCount={status.restart_count}"
+                            ),
+                            field_path=state_path,
+                            file_path=placement.source.file_path,
+                            container=status.name,
+                        ),
+                        EvidenceItem(
+                            description="Pod observado",
+                            value=placement.pod_name,
+                            file_path=placement.source.file_path,
+                        ),
+                    ),
+                    analysis=(
+                        f"O container `{status.name}` do pod `{placement.pod_name}` "
+                        f"tem evidência de término por OOM (`{termination_reason}`)."
+                    ),
+                    impact="O processo foi encerrado por falta de memória.",
+                    recommendation=(
+                        "Validar o pico real de memória e ajustar request/limit ou "
+                        "corrigir vazamento após análise do comportamento."
+                    ),
+                    sources=(placement.source, workload.source),
+                )
+
     if ctx.has_runtime_metrics:
         for workload in ctx.workloads:
             for snapshot in workload.metrics:
@@ -88,8 +135,8 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                     if ratio > _MEMORY_USAGE_ABOVE_REQUEST_RATIO:
                         builder.add(
                             category="MEM",
-                            severity=Severity.HIGH,
-                            confidence=Confidence.HIGH,
+                            severity=Severity.INFO,
+                            confidence=Confidence.MEDIUM,
                             namespace=namespace,
                             workload=workload.name,
                             container=cm.container_name,
@@ -125,27 +172,12 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
                                 "observado neste snapshot."
                             ),
                             limitation=(
-                                "Snapshot pontual (PodMetrics); não comprova OOMKilled nem "
-                                "série histórica de picos."
+                                "Snapshot pontual (PodMetrics); não comprova pressão "
+                                "persistente nem série histórica de picos."
                             ),
                             sources=(snapshot.source, workload.source),
                         )
-    else:
-        builder.add(
-            category="MEM",
-            severity=Severity.INFO,
-            confidence=Confidence.HIGH,
-            namespace=namespace,
-            analysis=(
-                "A análise de utilização real de memória não foi realizada devido à "
-                "ausência de métricas de runtime nos dados disponíveis."
-            ),
-            limitation="Informação não disponível nos dados coletados.",
-        )
-
-    selectors = {tuple(sorted(w.node_selector.items())) for w in ctx.workloads if w.node_selector}
-    if not selectors:
-        selectors = {()}
+    selectors = {tuple(sorted(derive_scheduling_pool_selector(ctx.workloads).items()))}
 
     for selector_tuple in selectors:
         selector = dict(selector_tuple)
@@ -154,17 +186,8 @@ def analyze_memory(ctx: AnalysisContext, builder: FindingBuilder) -> None:
         if pool_mem is None:
             continue
 
-        ns_mem = 0.0
-        has_ns_mem = False
-        for workload in ctx.workloads:
-            if selector and workload.node_selector != selector:
-                continue
-            total = workload_total_memory_request_bytes(workload)
-            if total is not None:
-                ns_mem += total
-                has_ns_mem = True
-
-        if not has_ns_mem or pool_mem <= 0:
+        ns_mem = summarize_workloads(ctx.workloads).memory_requests.total_normalized
+        if ns_mem is None or pool_mem <= 0:
             continue
 
         ratio = ns_mem / pool_mem

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -11,7 +12,10 @@ from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.errors import ConfigurationError
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.loaders.worknode_loader import WorknodeLoader
+from kubeoptix_core_ai.models.evidence import CollectionState
 from kubeoptix_core_ai.normalize.qos import QOS_BURSTABLE
+from kubeoptix_core_ai.parsers.hpa import parse_hpa
+from kubeoptix_core_ai.parsers.pod import parse_pod
 
 from tests.conftest import EXAMPLE_NAMESPACE
 
@@ -88,6 +92,44 @@ def test_workload_loader_integrates_placements_and_metrics(
     assert workload.hpa.metrics == ["cpu:70%"]
 
 
+def test_workload_loader_attaches_havaster_collection_metadata(
+    mini_namespace_tree: Path,
+) -> None:
+    manifest_path = (
+        mini_namespace_tree
+        / "_collection-metadata"
+        / "run-current"
+        / "manifest.json"
+    )
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "collection_status": "incomplete",
+                "scope": {
+                    "namespaces": [EXAMPLE_NAMESPACE],
+                    "expected_artifacts": [],
+                },
+                "sources": [
+                    {"namespace": EXAMPLE_NAMESPACE, "status": "collected"},
+                    {"namespace": EXAMPLE_NAMESPACE, "status": "not_available"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    bundle = WorkloadLoader(
+        AnalyzerConfig(workloads_base=mini_namespace_tree)
+    ).load_namespace(EXAMPLE_NAMESPACE)
+    by_domain = {item.domain: item for item in bundle.collection_metadata}
+
+    assert by_domain["collection_run"].state is CollectionState.PARTIAL
+    assert by_domain["namespace"].state is CollectionState.PARTIAL
+    assert by_domain["namespace"].completeness == 0.5
+
+
 def test_workload_loader_reports_file_progress(
     mini_namespace_tree: Path,
 ) -> None:
@@ -131,3 +173,107 @@ def test_namespace_path_rejects_traversal(tmp_path: Path) -> None:
         config.namespace_path("../etc")
     with pytest.raises(ConfigurationError):
         config.namespace_path("foo/bar")
+
+
+def test_hpa_parser_preserves_metrics_status_conditions_and_behavior(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "hpa.yaml"
+    path.write_text(
+        """apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  namespace: example-ns-prd
+spec:
+  minReplicas: 2
+  maxReplicas: 8
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: AverageValue
+        averageValue: 350m
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 70
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+status:
+  observedGeneration: 4
+  lastScaleTime: "2026-12-18T10:00:00Z"
+  currentReplicas: 3
+  desiredReplicas: 4
+  currentMetrics:
+  - type: ""
+  - type: Resource
+    resource:
+      name: cpu
+      current:
+        averageValue: 420m
+  - type: Resource
+    resource:
+      name: memory
+      current:
+        averageValue: 640Mi
+  conditions:
+  - type: ScalingActive
+    status: "True"
+    reason: ValidMetricFound
+""",
+        encoding="utf-8",
+    )
+
+    hpa = parse_hpa(path)
+
+    assert hpa.metrics == ["cpu:350m", "memory:70%"]
+    assert hpa.current_metrics == ["cpu:420m", "memory:640Mi"]
+    assert hpa.current_replicas == 3
+    assert hpa.desired_replicas == 4
+    assert hpa.observed_generation == 4
+    assert hpa.behavior == {
+        "scaleDown": {"stabilizationWindowSeconds": 300}
+    }
+    assert hpa.conditions[0].condition_type == "ScalingActive"
+    assert hpa.conditions[0].status == "True"
+
+
+def test_pod_parser_preserves_oom_termination_and_restart_evidence(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "pod.yaml"
+    path.write_text(
+        """apiVersion: v1
+kind: Pod
+metadata:
+  name: api-123
+  namespace: example-ns-prd
+spec:
+  nodeName: worker-1
+status:
+  containerStatuses:
+  - name: api
+    restartCount: 2
+    lastState:
+      terminated:
+        reason: OOMKilled
+        exitCode: 137
+""",
+        encoding="utf-8",
+    )
+
+    pod = parse_pod(path)
+
+    assert len(pod.container_statuses) == 1
+    assert pod.container_statuses[0].last_reason == "OOMKilled"
+    assert pod.container_statuses[0].last_exit_code == 137
+    assert pod.container_statuses[0].restart_count == 2

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from kubeoptix_core_ai.analysis.autoscaling import analyze_autoscaling
 from kubeoptix_core_ai.analysis.context import AnalysisContext
 from kubeoptix_core_ai.analysis.cpu import analyze_cpu
 from kubeoptix_core_ai.analysis.events import analyze_events
@@ -15,9 +16,12 @@ from kubeoptix_core_ai.analysis.namespace_partition import analyze_namespace_par
 from kubeoptix_core_ai.analysis.memory import analyze_memory
 from kubeoptix_core_ai.analysis.probes import analyze_probes
 from kubeoptix_core_ai.analysis.qos import analyze_qos
+from kubeoptix_core_ai.analysis.quota import analyze_quota
 from kubeoptix_core_ai.analysis.replicas import analyze_replicas
 from kubeoptix_core_ai.analysis.resources import analyze_resources
 from kubeoptix_core_ai.analysis.scheduling import analyze_scheduling
+from kubeoptix_core_ai.analysis.security import analyze_security
+from kubeoptix_core_ai.analysis.secrets import analyze_secrets
 from kubeoptix_core_ai.analysis.storage import analyze_storage
 from kubeoptix_core_ai.analysis.workload_node import analyze_workload_node
 from kubeoptix_core_ai.config import AnalyzerConfig
@@ -26,6 +30,7 @@ from kubeoptix_core_ai.loaders.worknode_loader import WorknodeLoader
 from kubeoptix_core_ai.ml.config import MLConfig
 from kubeoptix_core_ai.ml.engine import MLEngine
 from kubeoptix_core_ai.ml.fleet import FleetBaseline, build_fleet_baseline
+from kubeoptix_core_ai.models.evidence import CollectionMetadata, CollectionState
 from kubeoptix_core_ai.models.finding import AnalysisReport, Finding, Severity
 from kubeoptix_core_ai.models.node import WorkNode
 from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
@@ -44,14 +49,18 @@ _DETERMINISTIC_ANALYZERS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("recursos", analyze_resources),
     ("QoS", analyze_qos),
     ("réplicas", analyze_replicas),
+    ("autoscaling", analyze_autoscaling),
     ("probes", analyze_probes),
     ("scheduling", analyze_scheduling),
+    ("quotas", analyze_quota),
     ("armazenamento", analyze_storage),
+    ("secrets", analyze_secrets),
     ("inventário", analyze_inventory),
     ("events", analyze_events),
     ("workload-node", analyze_workload_node),
     ("arquitetura", analyze_namespace_partition),
     ("certificados", analyze_certificates),
+    ("segurança efetiva", analyze_security),
 )
 
 
@@ -154,9 +163,39 @@ class AnalysisEngine:
                 "Métricas de runtime (PodMetrics) ausentes ou incompletas: "
                 "análise de utilização real limitada."
             )
+        if not nodes:
+            limitations.append(
+                "Worknodes não disponíveis: correlação de capacidade e placement "
+                "não avaliada."
+            )
+        if (
+            not bundle.rbac_roles
+            and not bundle.role_bindings
+            and not bundle.security_context_constraints
+            and not bundle.network_policies
+        ):
+            limitations.append(
+                "RBAC, SCC e NetworkPolicy não disponíveis no snapshot: "
+                "postura efetiva de segurança não confirmada."
+            )
         if bundle.parse_errors:
             limitations.append(
                 f"{len(bundle.parse_errors)} erro(s) de parsing durante ingestão."
+            )
+        if not bundle.resource_quotas:
+            limitations.append(
+                "ResourceQuotas não disponíveis no snapshot: saturação por recurso "
+                "do namespace não avaliada."
+            )
+        if not bundle.limit_ranges:
+            limitations.append(
+                "LimitRanges não disponíveis no snapshot: defaults e restrições "
+                "de admission não avaliados."
+            )
+        if bundle.configmaps and not bundle.workloads:
+            limitations.append(
+                "Workloads não disponíveis: referências a ConfigMaps por envFrom, "
+                "volumes ou env valueFrom não avaliadas."
             )
         limitations.append(
             "Correlação workload × worknode baseada em requests configurados "
@@ -170,6 +209,16 @@ class AnalysisEngine:
             namespace=bundle.namespace,
             findings=_sort_findings(all_findings),
             limitations=tuple(limitations),
+            collection_metadata=bundle.collection_metadata or (
+                CollectionMetadata(
+                    domain="namespace",
+                    state=CollectionState.UNKNOWN,
+                    limitation=(
+                        "A entrada não forneceu metadados de janela, freshness "
+                        "ou completude da coleta."
+                    ),
+                ),
+            ),
             workloads_analyzed=len(bundle.workloads),
             worknodes_considered=len(nodes),
             ml_enabled=ml_enabled,

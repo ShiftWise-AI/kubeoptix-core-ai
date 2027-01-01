@@ -14,7 +14,6 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -35,13 +34,26 @@ from kubeoptix_core_ai.analysis.certificates import (
     build_certificate_readiness,
     normalize_algorithm,
 )
+from kubeoptix_core_ai import __build_revision__, __version__
 from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.models.certificate import (
     CertificateAssessment,
     CertificateReadiness,
 )
+from kubeoptix_core_ai.models.evidence import CollectionMetadata
 from kubeoptix_core_ai.models.finding import Finding
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.markdown import (
+    build_appendix_filename,
+    build_package_filename,
+)
+from kubeoptix_core_ai.report.package import (
+    ArtifactPackageError,
+    ChecksumMismatchError,
+    ComponentMissingError,
+    IncompleteVersionError,
+    InvalidManifestError,
+)
 from kubeoptix_core_ai.api.progress import (
     ExecutionStatus,
     ExecutionStore,
@@ -51,7 +63,6 @@ from kubeoptix_core_ai.errors import AnalyzerError, ConfigurationError
 from kubeoptix_core_ai.visualization.pipeline import report_assets_prefix
 
 DEFAULT_PORT = 8000
-APP_NAME = "kubeoptix-core-ai"
 MARK_DOWN_FILE_ENV = "MARK_DOWN_FILE"
 TMP_DIR = Path("/tmp")
 
@@ -64,14 +75,8 @@ _report_executor = ThreadPoolExecutor(
 )
 
 
-def _resolve_app_version() -> str:
-    try:
-        return version(APP_NAME)
-    except PackageNotFoundError:
-        return os.getenv("APP_VERSION", "0.0.0-dev")
-
-
-APP_VERSION = _resolve_app_version()
+APP_VERSION = __version__
+APP_BUILD_REVISION = __build_revision__
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -123,6 +128,7 @@ class HealthResponse(BaseModel):
     status: str
     timestamp: str
     version: str
+    build_revision: str | None = None
     uptime_seconds: float = Field(ge=0)
     mark_down_file: str | None = None
 
@@ -160,6 +166,12 @@ class NamespaceReportResponse(BaseModel):
     report_path: str
     workloads_analyzed: int = Field(ge=0)
     finding_count: int = Field(ge=0)
+    evidence_status_counts: dict[str, int] = Field(default_factory=dict)
+    collection_metadata: list[CollectionMetadata] = Field(default_factory=list)
+    version_id: str = ""
+    package_id: str = ""
+    manifest_path: str | None = None
+    compatibility_mode: str = "legacy-files-adapter"
 
 
 class AnalysisResponse(BaseModel):
@@ -242,8 +254,8 @@ class DeleteReportRequest(BaseModel):
 
     nome_do_arquivo: str = Field(
         ...,
-        description="Nome do arquivo Markdown gerado em /app/data/reports.",
-        examples=["example-ns-prd.md"],
+        description="Nome do arquivo Markdown ou ZIP gerado em /app/data/reports.",
+        examples=["example-ns-prd.md", "example-ns-prd.zip"],
     )
 
     @field_validator("nome_do_arquivo")
@@ -251,10 +263,10 @@ class DeleteReportRequest(BaseModel):
     def validate_markdown_filename(cls, value: str) -> str:
         filename = value.strip()
         path = Path(filename)
-        if not filename or path.name != filename or path.suffix.lower() != ".md":
-            raise ValueError("Informe apenas o nome de um arquivo .md.")
+        if not filename or path.name != filename or path.suffix.lower() not in {".md", ".zip"}:
+            raise ValueError("Informe apenas o nome de um arquivo .md ou .zip.")
         if not path.stem:
-            raise ValueError("Informe um nome de arquivo .md válido.")
+            raise ValueError("Informe um nome de arquivo .md ou .zip válido.")
         return filename
 
 
@@ -426,6 +438,7 @@ async def health() -> HealthResponse:
         status="UP",
         timestamp=datetime.now(tz=UTC).isoformat(),
         version=APP_VERSION,
+        build_revision=APP_BUILD_REVISION,
         uptime_seconds=_uptime_seconds(),
         mark_down_file=str(_resolve_mark_down_file()) if _resolve_mark_down_file() else None,
     )
@@ -780,7 +793,7 @@ def _validate_report_filename(filename: str) -> str:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"message": "Nome de arquivo inválido."},
         )
-    if not cleaned.lower().endswith(".md"):
+    if not cleaned.lower().endswith((".md", ".zip")):
         cleaned = f"{cleaned}.md"
     return cleaned
 
@@ -801,7 +814,19 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
             detail={"message": "Relatório não encontrado.", "report": str(report_path)},
         )
 
-    assets_path = reports_dir / report_assets_prefix(report_path.stem)
+    namespace_stem = report_path.stem
+    if namespace_stem.endswith("_appendix"):
+        namespace_stem = namespace_stem.removesuffix("_appendix")
+    markdown_path = reports_dir / f"{namespace_stem}.md"
+    package_path = reports_dir / f"{namespace_stem}.zip"
+    appendix_path = reports_dir / build_appendix_filename(namespace_stem)
+    if report_path.suffix.lower() == ".zip":
+        markdown_path = reports_dir / f"{namespace_stem}.md"
+        appendix_path = reports_dir / build_appendix_filename(namespace_stem)
+    elif report_path.suffix.lower() == ".md":
+        package_path = reports_dir / build_package_filename(namespace_stem)
+
+    assets_path = reports_dir / report_assets_prefix(markdown_path.stem)
     if assets_path.exists() and not assets_path.is_dir():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -809,6 +834,12 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
         )
 
     report_path.unlink()
+    if markdown_path != report_path and markdown_path.is_file():
+        markdown_path.unlink()
+    if package_path.is_file():
+        package_path.unlink()
+    if appendix_path.is_file():
+        appendix_path.unlink()
     deleted_assets = False
     if assets_path.is_dir():
         shutil.rmtree(assets_path)
@@ -820,6 +851,71 @@ def _delete_generated_report(filename: str) -> DeleteReportResponse:
         assets=str(assets_path),
         deleted_assets=deleted_assets,
     )
+
+
+def _report_namespace_stem(report_path: Path) -> str:
+    return report_path.stem.removesuffix("_appendix")
+
+
+def _associated_appendices(reports_dir: Path, report_path: Path) -> list[Path]:
+    stem = _report_namespace_stem(report_path)
+    candidates = {
+        reports_dir / build_appendix_filename(stem),
+        reports_dir / f"{stem}_appendix.md",
+    }
+    candidates.update(
+        path
+        for path in reports_dir.glob(f"{stem}*_appendix*.md")
+        if path.is_file()
+    )
+    for appendix in candidates:
+        if appendix.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": "INACCESSIBLE_APPENDIX",
+                    "message": f"Apêndice inacessível: {appendix.name}",
+                },
+            )
+    return sorted(
+        path
+        for path in candidates
+        if path.is_file() and not path.is_symlink()
+    )
+
+
+def _build_report_package(reports_dir: Path, report_path: Path) -> tuple[str, bytes]:
+    if not report_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "REPORT_NOT_FOUND",
+                "message": "Relatório não encontrado.",
+                "report": report_path.name,
+            },
+        )
+    if report_path.is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INACCESSIBLE_REPORT",
+                "message": f"Relatório inacessível: {report_path.name}",
+            },
+        )
+
+    package = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        with zipfile.ZipFile(package, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
+            zipped.write(report_path, arcname=report_path.name)
+            for appendix in _associated_appendices(reports_dir, report_path):
+                zipped.write(appendix, arcname=appendix.name)
+        package.seek(0)
+        content = package.read()
+    finally:
+        package.close()
+
+    stem = _report_namespace_stem(report_path)
+    return build_package_filename(stem), content
 
 
 def _run_report_execution(
@@ -882,7 +978,19 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
           "namespace": "example-ns-prd",
           "report_path": "/app/data/reports/example-ns-prd.md",
           "workloads_analyzed": 3,
-          "finding_count": 12
+          "finding_count": 12,
+          "evidence_status_counts": {
+            "confirmed": 8,
+            "probable": 4
+          },
+          "collection_metadata": [
+            {
+              "domain": "namespace",
+              "state": "unknown",
+              "temporal_scope": "snapshot",
+              "limitation": "Collection window, freshness and completeness were not provided."
+            }
+          ]
         }
       ]
     }
@@ -911,6 +1019,8 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"message": str(exc)},
         ) from exc
+    except ArtifactPackageError as exc:
+        raise _package_http_error(exc) from exc
     except AnalyzerError as exc:
         logger.exception(
             "Falha na análise de namespaces",
@@ -934,6 +1044,16 @@ def run_analysis(request: AnalysisRequest) -> AnalysisResponse:
                 report_path=str(report.report_path),
                 workloads_analyzed=report.workloads_analyzed,
                 finding_count=report.finding_count,
+                evidence_status_counts=report.evidence_status_counts,
+                collection_metadata=list(report.collection_metadata),
+                version_id=report.version_id,
+                package_id=report.package_id,
+                manifest_path=(
+                    str(report.manifest_path)
+                    if report.manifest_path is not None
+                    else None
+                ),
+                compatibility_mode=report.compatibility_mode,
             )
             for report in result.reports
         ],
@@ -1017,7 +1137,11 @@ async def start_report(request: AnalysisRequest) -> ReportAcceptedResponse:
     },
 )
 @app.get("/reports/download", include_in_schema=False)
-def download_reports() -> StreamingResponse:
+def download_reports(
+    version_id: str | None = Query(default=None, alias="versionId"),
+) -> StreamingResponse:
+    if version_id is not None:
+        return _download_version_package(version_id)
     with _get_execution_store().archive_guard() as active:
         if active:
             raise HTTPException(
@@ -1038,7 +1162,10 @@ def download_reports() -> StreamingResponse:
         reports = sorted(
             path
             for path in reports_dir.iterdir()
-            if path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file()
+            if path.suffix.lower() == ".md"
+            and "_appendix" not in path.stem
+            and not path.is_symlink()
+            and path.is_file()
         )
         if not reports:
             raise HTTPException(
@@ -1050,7 +1177,8 @@ def download_reports() -> StreamingResponse:
         try:
             with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
                 for report in reports:
-                    zipped.write(report, arcname=report.name)
+                    package_name, package_content = _build_report_package(reports_dir, report)
+                    zipped.writestr(package_name, package_content)
             archive.seek(0)
         except Exception:
             archive.close()
@@ -1062,6 +1190,101 @@ def download_reports() -> StreamingResponse:
             headers={"Content-Disposition": 'attachment; filename="reports.zip"'},
             background=BackgroundTask(archive.close),
         )
+
+
+def _download_report_package(filename: str) -> StreamingResponse:
+    with _get_execution_store().archive_guard() as active:
+        if active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "REPORTS_IN_PROGRESS",
+                    "message": "Há geração de relatório em andamento.",
+                },
+            )
+
+        validated = _validate_report_filename(filename)
+        reports_dir = _get_assessment_service().reports_dir
+        report_path = reports_dir / validated
+        if report_path.suffix.lower() == ".zip":
+            report_path = reports_dir / f"{report_path.stem}.md"
+        package_name, package_content = _build_report_package(reports_dir, report_path)
+
+        archive = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+        archive.write(package_content)
+        archive.seek(0)
+        return StreamingResponse(
+            archive,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{package_name}"'},
+            background=BackgroundTask(archive.close),
+        )
+
+
+def _download_version_package(version_id: str) -> StreamingResponse:
+    try:
+        package = _get_assessment_service().load_package_version(version_id)
+    except ArtifactPackageError as exc:
+        raise _package_http_error(exc) from exc
+    content = package.zip_bytes()
+    report = next(
+        component
+        for component in package.manifest.components
+        if component.component_type == "report"
+    )
+    package_name = build_package_filename(Path(report.logical_path).stem)
+    archive = tempfile.SpooledTemporaryFile(
+        max_size=8 * 1024 * 1024,
+        mode="w+b",
+    )
+    archive.write(content)
+    archive.seek(0)
+    return StreamingResponse(
+        archive,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{package_name}"'},
+        background=BackgroundTask(archive.close),
+    )
+
+
+def _package_http_error(exc: ArtifactPackageError) -> HTTPException:
+    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    if isinstance(exc, ComponentMissingError):
+        status_code = status.HTTP_404_NOT_FOUND
+    elif isinstance(exc, (ChecksumMismatchError, IncompleteVersionError)):
+        status_code = status.HTTP_409_CONFLICT
+    elif isinstance(exc, InvalidManifestError):
+        status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    else:
+        status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": exc.code, "message": str(exc)},
+    )
+
+
+@app.get(
+    "/api/reports/versions/{version_id}/download",
+    summary="Baixar um pacote documental persistido por versionId",
+)
+def download_report_version(version_id: str) -> StreamingResponse:
+    return _download_version_package(version_id)
+
+
+@app.get(
+    "/api/reports/{filename}/download",
+    summary="Baixar um relatório completo em ZIP",
+)
+@app.get(
+    "/reports/{filename}/download",
+    include_in_schema=False,
+)
+@app.get(
+    "/api/reports/download/{filename}",
+    include_in_schema=False,
+)
+def download_report(filename: str) -> StreamingResponse:
+    return _download_report_package(filename)
 
 
 @app.get(

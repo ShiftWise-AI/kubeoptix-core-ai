@@ -110,6 +110,7 @@ def test_health_returns_version_timestamp_and_uptime(client: TestClient) -> None
     body = response.json()
     assert body["status"] == "UP"
     assert body["version"] == api.APP_VERSION
+    assert body["build_revision"] == api.APP_BUILD_REVISION
     assert "timestamp" in body
     assert body["uptime_seconds"] >= 0
     assert "mark_down_file" in body
@@ -225,8 +226,10 @@ def test_analysis_single_namespace_success(assessment_client: TestClient) -> Non
     assert report["namespace"] == EXAMPLE_NAMESPACE
     assert report["workloads_analyzed"] >= 1
     assert report["finding_count"] > 0
+    assert report["collection_metadata"][0]["state"] == "absent_in_manifest"
+    assert report["evidence_status_counts"]
     assert Path(report["report_path"]).is_file()
-    assert report["report_path"].endswith(f"ml-{EXAMPLE_NAMESPACE}.md")
+    assert report["report_path"].endswith(f"ml-{EXAMPLE_NAMESPACE}.zip")
 
 
 def test_analysis_multiple_namespaces_success(assessment_client: TestClient) -> None:

@@ -11,13 +11,16 @@ from kubeoptix_core_ai.config import AnalyzerConfig
 from kubeoptix_core_ai.discovery.inventory import scan_namespace_files
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.models.certificate import QuantumResistance
+from kubeoptix_core_ai.models.quantum import Observation, QuantumEvidence, RouteEvidence, TLSProbeObservation
+from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.report.markdown import MarkdownReportGenerator
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
+from kubeoptix_core_ai.report.quantum import render_route_tls_observations
 
 
-def snapshot(collected_at: str, *, algorithm: str = "rsaEncryption") -> dict:
+def snapshot(collected_at: str, *, algorithm: str = "rsaEncryption", schema_version: int = 2) -> dict:
     return {
-        "schema_version": 2, "namespace": "sample", "collected_at": collected_at,
+        "schema_version": schema_version, "namespace": "sample", "collected_at": collected_at,
         "tls_client": "OpenSSL 3.2.0",
         "certificate_evidence": {"status": "collected", "certificates": [{
             "namespace": "sample", "resource": "secrets/web", "key": "tls.crt",
@@ -85,6 +88,63 @@ def test_latest_snapshot_not_random_id_and_no_cross_run_mixing(tmp_path: Path) -
     assert not is_legacy_algorithm(cert)
 
 
+def test_schema_v4_accepts_verified_unverified_and_failed(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z", schema_version=4)
+    data["tls_probe_summary"] = {
+        "status": "incomplete",
+        "eligible": 3,
+        "attempted": 3,
+        "verified": 1,
+        "failed": 2,
+    }
+    data["routes"][0]["tls_observation"] = {
+        "status": "failed",
+        "verification_error": None,
+        "failure_reason": "connection refused",
+        "unverified_observation": {
+            "status": "unverified",
+            "protocol": "TLSv1.3",
+            "cipher": "TLS_AES_256_GCM_SHA384",
+        },
+    }
+    path = write_run(tmp_path, "run-v4", data)
+
+    evidence, certificates = parse_quantum_evidence(path, "sample")
+
+    assert evidence.schema_version == 4
+    assert evidence.tls_probe_summary is not None
+    assert evidence.tls_probe_summary.verified == 1
+    assert evidence.tls_probe_summary.failed == 2
+    assert evidence.routes[0].tls_observation.status == "failed"
+    assert evidence.routes[0].tls_observation.unverified_observation.status == "unverified"
+    assert len(certificates) == 1
+
+
+def test_quantum_snapshot_is_selected_from_latest_manifest_index(tmp_path: Path) -> None:
+    stale = write_run(tmp_path, "run-old", snapshot("2025-01-01T00:00:00Z"))
+    latest = write_run(tmp_path, "run-new", snapshot("2026-01-01T00:00:00Z"))
+    manifest_dir = tmp_path / "_collection-metadata" / "run-current"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.json").write_text(json.dumps({
+        "schema_version": 1,
+        "collected_at": "2026-01-01T00:00:00Z",
+        "collection_status": "collected",
+        "scope": {"namespaces": ["sample"], "expected_artifacts": []},
+        "sources": [],
+        "artifacts": [{
+            "namespace": "sample",
+            "path": latest.relative_to(tmp_path).as_posix(),
+            "collection_status": "collected",
+        }],
+    }), encoding="utf-8")
+
+    bundle = WorkloadLoader(config_for(tmp_path)).load_namespace("sample")
+
+    assert bundle.quantum_evidence is not None
+    assert bundle.quantum_evidence.source_path == str(latest)
+    assert bundle.quantum_evidence.source_path != str(stale)
+
+
 def test_snapshot_excludes_known_platform_configmaps_only(tmp_path: Path) -> None:
     data = snapshot("2026-01-01T00:00:00Z")
     certificates = data["certificate_evidence"]["certificates"]
@@ -106,7 +166,7 @@ def test_snapshot_excludes_known_platform_configmaps_only(tmp_path: Path) -> Non
     assert len(findings) == 3
     assert {finding.sources[0].resource_kind for finding in findings} == {"ConfigMap", "Secret"}
     report = MarkdownReportGenerator("en-US").generate(bundle)
-    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = report.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "**Certificates identified:** 3" in section
     assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
     assert "configmaps/app-openshift-service-ca.crt/ca.crt#1" in section
@@ -118,7 +178,7 @@ def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: P
     write_run(tmp_path, "run-a", snapshot("2026-01-01T00:00:00Z", algorithm="id-ecPublicKey"))
     bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     report = MarkdownReportGenerator(locale).generate(bundle)
-    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = report.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "secrets/web/tls.crt#1" in section
     assert "id-ecPublicKey" in section and "ecdsa-with-SHA256" in section
     assert {
@@ -131,6 +191,148 @@ def test_report_realistic_snapshot_does_not_claim_verified_readiness(tmp_path: P
         "pt-BR": "validação independente", "en-US": "independent validation",
         "es-ES": "validación independiente", "it-IT": "verifica indipendente",
     }[locale] in section
+
+
+@pytest.mark.parametrize(
+    ("additional", "expected_status", "protocol", "cipher", "key_exchange", "failure_reason"),
+    [
+        (None, None, None, None, None, None),
+        ({"status": "handshake_or_verification_failed", "failure_reason": "connection refused"},
+         "handshake_or_verification_failed", None, None, None, "connection refused"),
+        ({"status": "unverified", "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384",
+          "key_exchange": "X25519", "verification_error": "self-signed certificate"},
+         "unverified", "TLSv1.3", "TLS_AES_256_GCM_SHA384", "X25519", None),
+    ],
+)
+def test_route_tls_failures_and_additional_observation(
+    tmp_path: Path, additional: dict | None, expected_status: str | None,
+    protocol: str | None, cipher: str | None, key_exchange: str | None,
+    failure_reason: str | None,
+) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    observation = {
+        "status": "handshake_or_verification_failed",
+        "verification_error": "certificate expired",
+        "failure_reason": "original probe failed",
+    }
+    if additional is not None:
+        observation["unverified_observation"] = additional
+    data["routes"][0]["tls_observation"] = observation
+    write_run(tmp_path, "run-a", data)
+
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    evidence = bundle.context.quantum_evidence
+    assert evidence is not None
+    parsed = evidence.routes[0].tls_observation
+    assert parsed is not None
+    assert parsed.status == "handshake_or_verification_failed"
+    assert parsed.verification_error == "certificate expired"
+    assert parsed.failure_reason == "original probe failed"
+    if additional is None:
+        assert parsed.unverified_observation is None
+    else:
+        fallback = parsed.unverified_observation
+        assert fallback is not None
+        assert (fallback.status, fallback.protocol, fallback.cipher, fallback.key_exchange, fallback.failure_reason) == (
+            expected_status, protocol, cipher, key_exchange, failure_reason,
+        )
+
+    report = MarkdownReportGenerator("en-US").generate(bundle)
+    section = report.split("#### Routes and TLS observations", 1)[1].split("\n---", 1)[0]
+    assert "certificate expired" in section
+    assert "original probe failed" in section
+    assert section.count("certificate expired") == 1
+    assert section.count("| Route | Host | Termination | Status |") == 1
+    assert "| Route | Protocol | Cipher | Key exchange | Certificate signature |" in section
+    assert "| web | unknown | unknown | unknown | unknown | unknown | certificate expired | original probe failed |" in section
+    assert "weak key" not in section.lower()
+    if additional is None:
+        assert "Additional unverified observations" not in section
+    else:
+        fallback_section = section.split("Additional unverified observations", 1)[1]
+        assert "does not authenticate the server" in fallback_section
+        assert expected_status in fallback_section
+        for value in (protocol, cipher, key_exchange, failure_reason, additional.get("verification_error")):
+            if value:
+                assert value in fallback_section
+
+
+@pytest.mark.parametrize(
+    ("locale", "disclaimer"),
+    [
+        ("en-US", "does not authenticate the server"),
+        ("pt-BR", "não autentica o servidor"),
+        ("es-ES", "no autentica al servidor"),
+        ("it-IT", "non autentica il server"),
+    ],
+)
+def test_unverified_tls_observation_disclaimer_is_localized(
+    tmp_path: Path, locale: str, disclaimer: str,
+) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    data["routes"][0]["tls_observation"] = {
+        "status": "handshake_or_verification_failed",
+        "unverified_observation": {"status": "unverified", "protocol": "TLSv1.3"},
+    }
+    write_run(tmp_path, "run-a", data)
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    assert disclaimer in MarkdownReportGenerator(locale).generate(bundle)
+
+
+@pytest.mark.parametrize("locale", ["pt-BR", "en-US", "es-ES", "it-IT"])
+def test_route_table_only_shows_distinct_diagnostic_fields_and_rows(locale: str) -> None:
+    observation = TLSProbeObservation(status="failed", verification_error="timeout", failure_reason="timeout")
+    repeated = Observation(**observation.model_dump(), unverified_observation=observation)
+    evidence = QuantumEvidence.model_validate({
+        "namespace": "demo", "collected_at": "2026-01-01T00:00:00Z", "schema_version": 2,
+        "source_path": "snapshot.json", "certificate_status": "not_collected",
+        "routes": (RouteEvidence(name="route-a", tls_observation=repeated),),
+    })
+    section = render_route_tls_observations(evidence, locale)
+    assert section.count("timeout") == 1
+    assert "| timeout | — |" in section
+    assert section.count("| route-a |") == 2  # status and diagnostics, no additional table
+
+    changed = repeated.model_copy(update={"unverified_observation": observation.model_copy(
+        update={"failure_reason": "different reason"},
+    )})
+    mixed = evidence.model_copy(update={"routes": (*evidence.routes, RouteEvidence(name="route-b", tls_observation=changed))})
+    section = render_route_tls_observations(mixed, locale)
+    assert section.count("| route-a |") == 2 and section.count("| route-b |") == 3
+    assert "| timeout | different reason |" in section
+
+
+def test_route_without_tls_observation_is_unknown(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    data["routes"][0]["tls_observation"] = None
+    write_run(tmp_path, "run-a", data)
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    assert bundle.context.quantum_evidence.routes[0].tls_observation is None
+    report = MarkdownReportGenerator("en-US").generate(bundle)
+    section = report.split("#### Routes and TLS observations", 1)[1].split("\n---", 1)[0]
+    assert "unknown" in section
+    assert "weak key" not in section.lower()
+    assert "Additional unverified observations" not in section
+
+
+def test_route_timeout_reason_is_reported_without_certificate_metadata(tmp_path: Path) -> None:
+    data = snapshot("2026-01-01T00:00:00Z")
+    data["certificate_evidence"] = {"status": "not_collected", "certificates": []}
+    data["routes"][0]["tls_observation"] = {
+        "status": "timeout", "verification_error": None, "failure_reason": "TLS probe timed out",
+    }
+    write_run(tmp_path, "run-a", data)
+    bundle = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
+    evidence = bundle.context.quantum_evidence
+    assert evidence is not None
+    observation = evidence.routes[0].tls_observation
+    assert observation is not None
+    assert observation.failure_reason == "TLS probe timed out"
+    section = MarkdownReportGenerator("en-US").generate(bundle).split(
+        "#### Routes and TLS observations", 1,
+    )[1].split("\n---", 1)[0]
+    assert "timeout" in section and "TLS probe timed out" in section
+    assert "weak key" not in section.lower()
 
 
 def test_harvester_schema_v3_nested_certificate_metadata_is_ingested(tmp_path: Path) -> None:
@@ -262,7 +464,7 @@ def test_uncollected_certificates_are_not_replaced_by_old_files(tmp_path: Path) 
     assert not bundle.certificates
     assessment = AssessmentPipeline(config_for(tmp_path)).run("sample", enable_ml=False)
     report = MarkdownReportGenerator("pt-BR").generate(assessment)
-    section = report.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = report.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "**Estado da coleta de certificados:** Não coletados" in section
     assert "**Certificados identificados:** 0" not in section
 

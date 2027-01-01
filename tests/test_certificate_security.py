@@ -6,6 +6,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 import pytest
@@ -17,6 +18,7 @@ from kubeoptix_core_ai.discovery.scanner import discover_namespace
 from kubeoptix_core_ai.errors import ParseError
 from kubeoptix_core_ai.loaders.workload_loader import WorkloadLoader
 from kubeoptix_core_ai.analysis.certificates import (
+    analyze_certificates,
     assess_certificate,
     build_certificate_readiness,
     detailed_lifecycle_status,
@@ -24,6 +26,8 @@ from kubeoptix_core_ai.analysis.certificates import (
     lifecycle_status,
     quantum_resistance,
 )
+from kubeoptix_core_ai.analysis.context import AnalysisContext
+from kubeoptix_core_ai.analysis.findings_builder import FindingBuilder
 from kubeoptix_core_ai.models.certificate import (
     CertificateLifecycleStatus,
     CertificateRisk,
@@ -32,6 +36,7 @@ from kubeoptix_core_ai.models.certificate import (
 )
 from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.inventory import SecretReference
+from kubeoptix_core_ai.models.workload import NamespaceWorkloadBundle
 from kubeoptix_core_ai.parsers.certificate import (
     parse_certificate_metadata,
     parse_certificate_secret,
@@ -41,8 +46,9 @@ from kubeoptix_core_ai.report.markdown import (
     _certificate_assessment_section,
     write_assessment_pdf,
 )
+from kubeoptix_core_ai.report.i18n import CHARTS_AND_CAPTIONS
 from kubeoptix_core_ai.report.pipeline import AssessmentPipeline
-from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard
+from kubeoptix_core_ai.report.certificate_dashboard import build_certificate_dashboard, render_certificate_dashboard
 from kubeoptix_core_ai.visualization.markdown import embed_markdown_images
 
 
@@ -132,12 +138,13 @@ def test_platform_ca_metadata_is_retained_but_not_assessed(
         "openshift-service-ca.crt", "kube-root-ca.crt",
     } for finding in findings)
     markdown = MarkdownReportGenerator("en-US").generate(bundle)
-    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = markdown.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert "**Certificates identified:** 4" in section
     assert "excluded from this assessment" in section
     assert "configmaps/openshift-service-ca.crt/ca.crt#1" not in section
     assert "configmaps/kube-root-ca.crt/ca.crt#1" not in section
-    assert "configmaps/openshift-service-ca.crt" in markdown.split("## 9.", 1)[1]
+    appendix = MarkdownReportGenerator("en-US").generate_appendix(bundle)
+    assert "configmaps/openshift-service-ca.crt" in appendix
 
 
 @pytest.mark.parametrize(
@@ -182,7 +189,7 @@ def test_collected_certificate_report_is_localized(
 ) -> None:
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator(locale).generate(bundle)
-    section = markdown.split("### 6.1. ", 1)[1].split("\n---", 1)[0]
+    section = markdown.split("### 10.4. ", 1)[1].split("\n---", 1)[0]
     assert section.startswith(title)
     assert f"#### {inventory_title}" in section
     assert unknown in section
@@ -242,15 +249,8 @@ def test_certificate_table_status_uses_dashboard_color(
         lambda certificate, *, now: assessment,
     )
     section = _certificate_assessment_section(bundle.context, "en-US", bundle.generated_at)
-    match = re.search(
-        rf"!\[{re.escape(label)}\]\(data:image/png;base64,([A-Za-z0-9+/=]+)\) {re.escape(label)}",
-        section,
-    )
-    assert match
-    with Image.open(BytesIO(base64.b64decode(match.group(1)))) as icon:
-        assert icon.size == (16, 9)
-        assert icon.getpixel((0, 0)) == (255, 255, 255)
-        assert icon.getpixel((8, 4)) == ImageColor.getrgb(color)
+    expected_token = "🟢" if status == QuantumResistance.QUANTUM_SAFE else "🟠"
+    assert f"{expected_token} {label}" in section
 
 
 def test_certificate_status_icons_export_to_pdf(
@@ -360,6 +360,29 @@ def test_post_quantum_component_and_unknown_metadata() -> None:
     assert assess_certificate(unknown).risk == CertificateRisk.UNKNOWN
 
 
+@pytest.mark.parametrize("algorithm", ["ML-DSA-65", "SLH-DSA-SHA2-128s"])
+def test_valid_quantum_safe_certificate_only_notes_tls_compatibility(algorithm: str) -> None:
+    now = datetime.now(timezone.utc)
+    pq = certificate(
+        public_key_algorithm=algorithm, signature_algorithm=algorithm,
+        not_before=now - timedelta(days=1), not_after=now + timedelta(days=120),
+    )
+    builder = FindingBuilder()
+    analyze_certificates(AnalysisContext(
+        bundle=NamespaceWorkloadBundle(namespace=pq.namespace, workloads=(), certificates=(pq,)),
+        nodes=(),
+    ), builder)
+
+    finding, = builder.findings
+    assert finding.severity.value == "INFO"
+    assert finding.impact is None
+    assert finding.recommendation is None
+    assert finding.remediation_priority is None
+    assert "end-to-end TLS compatibility" in (finding.limitation or "")
+    assert all("Shor" not in item.description and "insufficient" not in item.description
+               for item in finding.evidence)
+
+
 def test_readiness_aggregates_percentages_and_risk_by_namespace() -> None:
     rsa = assess_certificate(certificate(public_key_algorithm="RSA", key_size=2048))
     pq = assess_certificate(certificate(
@@ -396,17 +419,99 @@ def test_certificate_dashboard_expiration_windows_and_unknowns() -> None:
     assert dashboard.namespaces == (("test-ns", 8, 1, "CRITICAL"),)
 
 
+def test_certificate_dashboard_layout_preserves_all_classifications(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    entries = (
+        (QuantumResistance.QUANTUM_SAFE, "ML-DSA-65", -1),
+        (QuantumResistance.QUANTUM_VULNERABLE, "RSA", 0),
+        (QuantumResistance.QUANTUM_VULNERABLE, "ECDSA", 30),
+        (QuantumResistance.QUANTUM_HYBRID, "hybrid", 30.5),
+        (QuantumResistance.QUANTUM_LEGACY, "legacy", 60),
+        (QuantumResistance.QUANTUM_UNKNOWN, None, 90),
+        (QuantumResistance.QUANTUM_SAFE, "ML-DSA-65", 91),
+        (QuantumResistance.QUANTUM_UNKNOWN, None, None),
+    )
+    assessments = tuple(
+        assess_certificate(
+            certificate(
+                public_key_algorithm=algorithm,
+                not_after=now + timedelta(days=offset) if offset is not None else None,
+            ),
+            now=now,
+        ).model_copy(update={"quantum_resistance": status})
+        for status, algorithm, offset in entries
+    )
+    dashboard = build_certificate_dashboard(assessments, now)
+    assert dashboard.algorithms["QUANTUM_VULNERABLE"] == ("ECDSA", "RSA")
+    assert dashboard.algorithms["QUANTUM_SAFE"] == ("ML-DSA-65",)
+    path = tmp_path / "dashboard.png"
+    render_certificate_dashboard(dashboard, path, "pt-BR")
+
+    with Image.open(path) as image:
+        assert image.size == (1400, 640)
+    svg = ElementTree.parse(path.with_suffix(".svg")).getroot()
+    rectangles = svg.findall(".//{http://www.w3.org/2000/svg}rect")
+    assert [
+        (rect.get("x"), rect.get("y"), rect.get("width"), rect.get("height"))
+        for rect in rectangles if rect.get("fill") == "#F8FAFC"
+    ] == [("40", "95", "418", "110"), ("491", "95", "418", "110"), ("942", "95", "418", "110")]
+    texts = ["".join(node.itertext()) for node in svg.findall(".//{http://www.w3.org/2000/svg}text")]
+    assert "Resistente a ataques quânticos: 2 (25%)" in texts
+    assert "Vulnerável a ataques quânticos: 2 (25%)" in texts
+    assert "Híbrido: 1 (12.5%)" in texts
+    assert "Legado: 1 (12.5%)" in texts
+    assert "Desconhecido: 2 (25%)" in texts
+    assert "Algoritmos: ECDSA, RSA" in texts
+    assert "≤ 30 dias" in texts
+    assert "Expirado: 1  ·  Vencimento desconhecido: 1" in texts
+    bars = [rect for rect in rectangles if rect.get("x") == "740" and rect.get("height") == "16"]
+    assert [float(rect.get("width", "0")) for rect in bars] == [490, 490, 490, 490, 490, 245, 490, 245]
+    expired_value = next(node for node in svg.findall(".//{http://www.w3.org/2000/svg}text")
+                         if node.get("x") == "962" and "".join(node.itertext()) == "1")
+    assert expired_value.get("fill") == "#DC2626"
+
+
+@pytest.mark.parametrize(
+    ("locale", "safe_label", "vulnerable_label"),
+    [
+        ("pt-BR", "Resistente a ataques quânticos", "Vulnerável a ataques quânticos"),
+        ("en-US", "Quantum-Safe", "Quantum-Vulnerable"),
+        ("es-ES", "Resistente a ataques cuánticos", "Vulnerable a ataques cuánticos"),
+        ("it-IT", "Resistente agli attacchi quantistici", "Vulnerabile agli attacchi quantistici"),
+    ],
+)
+def test_certificate_dashboard_empty_data_and_locales(
+    tmp_path: Path, locale: str, safe_label: str, vulnerable_label: str,
+) -> None:
+    dashboard = build_certificate_dashboard((), datetime(2026, 1, 1, tzinfo=timezone.utc))
+    path = tmp_path / f"{locale}.png"
+    render_certificate_dashboard(dashboard, path, locale)
+    svg = ElementTree.parse(path.with_suffix(".svg")).getroot()
+    texts = svg.findall(".//{http://www.w3.org/2000/svg}text")
+    expired_value = next(node for node in texts if node.get("x") == "962" and "".join(node.itertext()) == "0")
+    assert expired_value.get("fill") == "#10B981"
+    assert any(f"{safe_label}: 0 (0%)" in "".join(node.itertext()) for node in texts)
+    assert any(f"{vulnerable_label}: 0 (0%)" in "".join(node.itertext()) for node in texts)
+    if locale == "en-US":
+        assert any("Executive dashboard · Certificate classification" in "".join(node.itertext()) for node in texts)
+
+
 def test_certificate_dashboard_image_and_inventory(
     collected_certificates: AnalyzerConfig, tmp_path: Path,
 ) -> None:
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     section = _certificate_assessment_section(
         bundle.context, "pt-BR", bundle.generated_at,
-        assets_dir=tmp_path / "assets", assets_prefix="assets",
+        assets_dir=tmp_path / "assets",
     )
-    assert "![Segurança de certificados digitais](./assets/certificate-dashboard.png)" in section
+    labels = CHARTS_AND_CAPTIONS["pt-BR"]
+    figure = labels["figures"]["fig_certificate_dashboard"]
+    assert f"![{figure['alt']}][fig-certificate-dashboard]" in section
+    assert f"{labels['common']['caption_prefix']}:* {figure['caption']}" in section
     assert (tmp_path / "assets" / "certificate-dashboard.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-    assert "data:image/png;base64," in embed_markdown_images(section, markdown_dir=tmp_path)
+    assert "data:image/png;base64," in embed_markdown_images(
+        section, markdown_dir=tmp_path, reference_dir=tmp_path / "assets",
+    )
     assert "| Certificado | Namespace | Recurso | Workloads | Algoritmo | Válido até |" in section
     assert "| Certificado | Dias restantes | Estado do ciclo de vida | Classificação quântica |" in section
     assert "Chave pública: Desconhecido; Assinatura: Desconhecido" in section
@@ -421,12 +526,8 @@ def test_certificate_icons_use_footer_references_in_generated_report(
 
     bundle = AssessmentPipeline(collected_certificates).run("test-ns", enable_ml=False)
     markdown = MarkdownReportGenerator("en-US").generate(bundle)
-    definitions = re.findall(r"(?m)^\[fig-[^]]+\]: data:image/png;base64,[A-Za-z0-9+/=]+$", markdown)
-    assert definitions
-    body = markdown.split(definitions[0], 1)[0]
-    assert "data:image/png;base64," not in body
-    assert re.search(r"!\[[^]]+\]\[fig-image", body)
-    assert all(not line or line in definitions for line in markdown[len(body):].splitlines())
+    assert "data:image/png;base64," not in markdown.split("### 10.4.", 1)[1].split("\n---", 1)[0]
+    assert re.search(r"[🟠🟢]", markdown)
     if shutil.which("pandoc"):
         _validate_with_pandoc(markdown, tmp_path)
 

@@ -7,6 +7,7 @@ from itertools import chain
 from pathlib import Path
 
 from kubeoptix_core_ai.config import AnalyzerConfig
+from kubeoptix_core_ai.analysis.dependencies import build_dependency_edges
 from kubeoptix_core_ai.discovery.scanner import discover_namespace, list_namespace_dirs
 from kubeoptix_core_ai.errors import ConfigurationError, ParseError
 from kubeoptix_core_ai.loaders.workload_correlation import (
@@ -17,34 +18,48 @@ from kubeoptix_core_ai.loaders.workload_correlation import (
     correlate_pod_placements,
     enrich_workloads_with_correlations,
     filter_canonical_workloads,
+    normalize_workload_documents,
 )
 from kubeoptix_core_ai.logging import get_logger
 from kubeoptix_core_ai.models.inventory import (
     ConfigMapSpec,
     EventSpec,
+    ExternalSecretSpec,
     OperatorCSVSpec,
     PodLogSummary,
     RouteSpec,
     SecretReference,
+    SecretSpec,
+    ServiceEndpointsSpec,
     ServiceSpec,
 )
 from kubeoptix_core_ai.models.certificate import CertificateSpec
+from kubeoptix_core_ai.models.evidence import CollectionMetadata, CollectionState
 from kubeoptix_core_ai.parsers.certificate import (
     parse_certificate_metadata,
     parse_certificate_secret,
 )
+from kubeoptix_core_ai.parsers.collection_metadata import (
+    CollectionManifestError,
+    load_collection_metadata,
+    load_manifest_artifact_paths,
+)
 from kubeoptix_core_ai.parsers.quantum import parse_quantum_evidence
 from kubeoptix_core_ai.models.quantum import QuantumEvidence
-from kubeoptix_core_ai.models.metrics import PodMetricsSnapshot
+from kubeoptix_core_ai.models.metrics import MetricSeries, PodMetricsSnapshot
+from kubeoptix_core_ai.models.quota import LimitRangeSpec, ResourceQuotaSpec
+from kubeoptix_core_ai.models.source import DataSourceRef
 from kubeoptix_core_ai.models.workload import (
     HPASpec,
     NamespaceWorkloadBundle,
+    OwnerReference,
     PDBSpec,
     PodPlacement,
     VPASpec,
     Workload,
 )
 from kubeoptix_core_ai.normalize.ownership import (
+    resolve_owner_chain,
     resolve_workload_from_owner,
     workload_name_from_pod,
 )
@@ -52,18 +67,37 @@ from kubeoptix_core_ai.normalize.workload import enrich_workload
 from kubeoptix_core_ai.parsers.configmap import parse_configmap
 from kubeoptix_core_ai.parsers.csv import (
     catalog_keys_for_packagemanifest,
+    operator_upgrade_status,
     packagemanifest_lookup_stems,
     parse_clusterserviceversion,
     parse_packagemanifest,
 )
 from kubeoptix_core_ai.parsers.event import parse_event
+from kubeoptix_core_ai.parsers.endpoints import parse_endpoint_slice, parse_endpoints
 from kubeoptix_core_ai.parsers.hpa import parse_hpa
 from kubeoptix_core_ai.parsers.log import parse_pod_log
+from kubeoptix_core_ai.parsers.metric_series import parse_metric_series
 from kubeoptix_core_ai.parsers.pdb import parse_pdb
 from kubeoptix_core_ai.parsers.pod import parse_pod
 from kubeoptix_core_ai.parsers.pod_metrics import parse_pod_metrics
-from kubeoptix_core_ai.parsers.pvc import parse_pvc
+from kubeoptix_core_ai.parsers.pvc import (
+    parse_persistent_volume,
+    parse_pvc,
+    parse_storage_backup,
+    parse_storage_class,
+    parse_volume_attachment,
+    parse_volume_snapshot,
+)
+from kubeoptix_core_ai.parsers.quota import parse_limit_range, parse_resource_quota
 from kubeoptix_core_ai.parsers.route import parse_route
+from kubeoptix_core_ai.parsers.security import (
+    parse_network_policy,
+    parse_rbac_role,
+    parse_role_binding,
+    parse_security_context_constraints,
+    parse_service_account,
+)
+from kubeoptix_core_ai.parsers.secret import parse_external_secret, parse_secret
 from kubeoptix_core_ai.parsers.service import parse_service
 from kubeoptix_core_ai.parsers.vpa import parse_vpa
 from kubeoptix_core_ai.parsers.workload_controller import parse_workload_controller
@@ -73,22 +107,38 @@ logger = get_logger("loaders.workload")
 _TRACKED_PATH_ATTRS = frozenset(
     {
         "workload_files",
+        "workload_candidates",
         "pod_files",
         "pod_metrics_files",
+        "metric_series_files",
         "hpa_files",
         "vpa_files",
         "pdb_files",
         "secret_files",
+        "external_secret_files",
         "certificate_files",
         "quantum_evidence_files",
         "pvc_files",
+        "persistent_volume_files",
+        "volume_attachment_files",
+        "storage_class_files",
+        "volume_snapshot_files",
+        "storage_backup_files",
+        "resource_quota_files",
+        "limit_range_files",
         "service_files",
+        "endpoint_files",
         "route_files",
         "configmap_files",
         "csv_files",
         "packagemanifest_files",
         "event_files",
         "pod_log_files",
+        "rbac_role_files",
+        "role_binding_files",
+        "service_account_files",
+        "security_context_constraints_files",
+        "network_policy_files",
     }
 )
 
@@ -161,7 +211,15 @@ class WorkloadLoader:
         raw_workloads = self._load_workload_controllers(
             paths, parse_errors, processed_files
         )
+        raw_workloads = normalize_workload_documents(
+            raw_workloads, parse_errors, skipped_files
+        )
         rs_index = build_replicaset_index(raw_workloads)
+        job_targets = {
+            workload.name: workload.parent_cronjob or workload.name
+            for workload in raw_workloads
+            if workload.kind == "Job"
+        }
 
         hpas, vpas, pdbs = self._load_operational_resources(
             paths, parse_errors, processed_files
@@ -169,15 +227,36 @@ class WorkloadLoader:
         hpa_by_target, vpa_by_target = correlate_autoscalers(hpas, vpas)
 
         placements, qos_by_workload = self._load_pods(
-            paths, rs_index, parse_errors, processed_files
+            paths, rs_index, job_targets, parse_errors, skipped_files, processed_files
         )
         placements_by_workload = correlate_pod_placements(placements)
 
         metrics_by_workload = self._load_pod_metrics(
-            paths, placements, parse_errors, processed_files
+            paths, placements, job_targets, parse_errors, processed_files
+        )
+        metric_series = self._load_metric_series(
+            paths, parse_errors, processed_files
         )
 
-        canonical = filter_canonical_workloads(raw_workloads)
+        canonical = []
+        for workload in filter_canonical_workloads(raw_workloads):
+            owner = _controller_owner(workload.owner_references)
+            canonical.append(
+                workload.model_copy(
+                    update={
+                        "owner_chain": (
+                            resolve_owner_chain(
+                                owner.kind,
+                                owner.name,
+                                rs_index,
+                                owner,
+                            )
+                            if owner is not None
+                            else ()
+                        )
+                    }
+                )
+            )
         pdb_by_workload = correlate_pdbs(pdbs, canonical)
 
         workloads = enrich_workloads_with_correlations(
@@ -194,8 +273,20 @@ class WorkloadLoader:
         if not canonical and not raw_workloads:
             logger.info("Nenhum workload controller encontrado em %s", namespace_root)
 
-        pvcs = self._load_pvcs(paths, parse_errors, processed_files)
-        services, routes, configmaps, operators, events, pod_logs = (
+        (
+            pvcs,
+            persistent_volumes,
+            storage_classes,
+            volume_attachments,
+            volume_snapshots,
+            storage_backups,
+        ) = self._load_storage_resources(paths, parse_errors, processed_files)
+        resource_quotas, limit_ranges = self._load_quota_resources(
+            paths,
+            parse_errors,
+            processed_files,
+        )
+        services, endpoints, routes, configmaps, operators, events, pod_logs = (
             _load_inventory_resources(
                 paths,
                 parse_errors,
@@ -207,16 +298,33 @@ class WorkloadLoader:
                 include_inventory=include_inventory,
             )
         )
+        (
+            rbac_roles,
+            role_bindings,
+            service_accounts,
+            security_context_constraints,
+            network_policies,
+        ) = (
+            _load_security_resources(paths, parse_errors, processed_files, logger)
+            if include_inventory
+            else ((), (), (), (), ())
+        )
         secret_references = _build_secret_references(workloads)
-        certificates = _load_certificates(
+        certificates, secrets = _load_certificates(
             paths,
             secret_references,
             parse_errors,
             processed_files,
             logger,
         )
+        external_secrets = _load_external_secrets(
+            paths,
+            parse_errors,
+            processed_files,
+            logger,
+        )
         quantum_evidence, snapshot_certificates, quantum_error = _load_quantum_evidence(
-            paths, parse_errors, processed_files,
+            paths, parse_errors, processed_files, self._config.workloads_base,
         )
         if quantum_evidence is not None:
             certificates = tuple(
@@ -227,22 +335,69 @@ class WorkloadLoader:
             )
         elif quantum_error:
             certificates = ()
+        dependencies = build_dependency_edges(
+            namespace=namespace,
+            workloads=tuple(workloads),
+            services=services,
+            endpoints=endpoints,
+            routes=routes,
+            configmaps=configmaps,
+            secrets=secrets,
+            pvcs=tuple(pvcs),
+            service_accounts=service_accounts,
+            external_secrets=external_secrets,
+            certificates=certificates,
+        )
+
+        try:
+            collection_metadata = load_collection_metadata(
+                self._config.workloads_base,
+                namespace,
+            )
+        except CollectionManifestError as exc:
+            logger.warning("Não foi possível carregar metadados da coleta: %s", exc)
+            parse_errors.append(str(exc))
+            collection_metadata = (
+                CollectionMetadata(
+                    domain="collection_run",
+                    state=CollectionState.UNKNOWN,
+                    limitation="Manifesto de coleta inválido ou incompatível.",
+                ),
+            )
 
         return NamespaceWorkloadBundle(
             namespace=namespace,
             workloads=tuple(sorted(workloads, key=lambda w: w.name)),
+            metric_series=tuple(metric_series),
             parse_errors=tuple(parse_errors),
             skipped_files=tuple(skipped_files),
             processed_files=tuple(sorted(processed_files)),
+            collection_metadata=collection_metadata,
             pvcs=tuple(pvcs),
+            persistent_volumes=tuple(persistent_volumes),
+            storage_classes=tuple(storage_classes),
+            volume_attachments=tuple(volume_attachments),
+            volume_snapshots=tuple(volume_snapshots),
+            storage_backups=tuple(storage_backups),
             services=services,
+            endpoints=endpoints,
             routes=routes,
             configmaps=configmaps,
+            secrets=secrets,
+            external_secrets=external_secrets,
+            resource_quotas=resource_quotas,
+            limit_ranges=limit_ranges,
             operators=operators,
             events=events,
             pod_logs=pod_logs,
             secret_references=secret_references,
             certificates=certificates,
+            rbac_roles=rbac_roles,
+            role_bindings=role_bindings,
+            service_accounts=service_accounts,
+            security_context_constraints=security_context_constraints,
+            network_policies=network_policies,
+            dependencies=dependencies,
             quantum_evidence=quantum_evidence,
             quantum_evidence_error=quantum_error,
         )
@@ -274,7 +429,8 @@ class WorkloadLoader:
         processed_files: list[str],
     ) -> list[Workload]:
         workloads: list[Workload] = []
-        for workload_file in paths.workload_files:
+        workload_files = paths.workload_candidates or paths.workload_files
+        for workload_file in workload_files:
             app_group = _app_group_from_path(workload_file)
             try:
                 workload = parse_workload_controller(workload_file, app_group=app_group)
@@ -330,10 +486,12 @@ class WorkloadLoader:
         self,
         paths,
         rs_index,
+        job_targets: dict[str, str],
         parse_errors: list[str],
+        skipped_files: list[str],
         processed_files: list[str],
     ) -> tuple[list[PodPlacement], dict[str, str]]:
-        placements: list[PodPlacement] = []
+        placements_by_identity: dict[tuple[str, str], PodPlacement] = {}
         qos_by_workload: dict[str, str] = {}
 
         for pod_file in paths.pod_files:
@@ -341,27 +499,87 @@ class WorkloadLoader:
                 placement = parse_pod(pod_file)
                 processed_files.append(str(pod_file))
 
-                workload_name = placement.workload_name
-                if workload_name is None:
-                    workload_name = _resolve_pod_workload_from_file(pod_file, rs_index)
+                workload_name = _resolve_pod_workload_from_placement(
+                    placement, rs_index, job_targets
+                )
+                owner = _controller_owner(placement.owner_references)
+                owner_chain = (
+                    resolve_owner_chain(owner.kind, owner.name, rs_index, owner)
+                    if owner is not None
+                    else ()
+                )
 
                 if workload_name:
-                    placement = placement.model_copy(update={"workload_name": workload_name})
+                    placement = placement.model_copy(
+                        update={
+                            "workload_name": workload_name,
+                            "owner_chain": owner_chain,
+                        }
+                    )
 
-                placements.append(placement)
-                if placement.qos_class and workload_name and workload_name not in qos_by_workload:
-                    qos_by_workload[workload_name] = placement.qos_class
+                identity = (
+                    ("uid", placement.uid)
+                    if placement.uid
+                    else ("name", f"{placement.namespace}/{placement.pod_name}")
+                )
+                existing = placements_by_identity.get(identity)
+                if existing is None:
+                    placements_by_identity[identity] = placement
+                else:
+                    selected, discarded = (
+                        (placement, existing)
+                        if _source_precedes(
+                            placement.source.file_path,
+                            existing.source.file_path,
+                        )
+                        else (existing, placement)
+                    )
+                    skipped_files.append(discarded.source.file_path)
+                    provenance = tuple(
+                        sorted(
+                            existing.provenance + placement.provenance,
+                            key=lambda source: (
+                                0 if "/resources/" in source.file_path else 1,
+                                source.file_path,
+                            ),
+                        )
+                    )
+                    placements_by_identity[identity] = selected.model_copy(
+                        update={"provenance": provenance}
+                    )
+                    checksums = {
+                        source.checksum
+                        for source in provenance
+                        if source.checksum is not None
+                    }
+                    if len(checksums) > 1:
+                        parse_errors.append(
+                            "Documento de Pod conflitante ou desatualizado para "
+                            f"{placement.namespace}/{placement.pod_name}; mantido "
+                            f"{selected.source.file_path}: "
+                            f"{existing.source.file_path}, {placement.source.file_path}"
+                        )
             except ParseError as exc:
                 msg = str(exc)
                 parse_errors.append(msg)
                 logger.warning("Falha ao parsear Pod %s: %s", pod_file, msg)
 
+        placements = list(placements_by_identity.values())
+        for placement in placements:
+            workload_name = placement.workload_name
+            if (
+                placement.qos_class
+                and workload_name
+                and workload_name not in qos_by_workload
+            ):
+                qos_by_workload[workload_name] = placement.qos_class
         return placements, qos_by_workload
 
     def _load_pod_metrics(
         self,
         paths,
         placements: list[PodPlacement],
+        job_targets: dict[str, str],
         parse_errors: list[str],
         processed_files: list[str],
     ) -> dict[str, list[PodMetricsSnapshot]]:
@@ -376,24 +594,116 @@ class WorkloadLoader:
                 parse_errors.append(msg)
                 logger.warning("Falha ao parsear PodMetrics %s: %s", metrics_file, msg)
 
-        return correlate_metrics_by_workload(metrics_by_pod, placements)
+        return correlate_metrics_by_workload(metrics_by_pod, placements, job_targets=job_targets)
 
-    def _load_pvcs(
+    def _load_metric_series(
         self,
         paths,
         parse_errors: list[str],
         processed_files: list[str],
-    ) -> list:
-        pvcs: list = []
-        for pvc_file in paths.pvc_files:
+    ) -> list[MetricSeries]:
+        series: list[MetricSeries] = []
+        for series_file in paths.metric_series_files:
             try:
-                pvcs.append(parse_pvc(pvc_file))
-                processed_files.append(str(pvc_file))
+                series.append(parse_metric_series(series_file))
+                processed_files.append(str(series_file))
             except ParseError as exc:
                 msg = str(exc)
                 parse_errors.append(msg)
-                logger.warning("Falha ao parsear PVC %s: %s", pvc_file, msg)
-        return pvcs
+                logger.warning(
+                    "Falha ao parsear MetricSeries %s: %s",
+                    series_file,
+                    msg,
+                )
+        return series
+
+    def _load_storage_resources(
+        self,
+        paths,
+        parse_errors: list[str],
+        processed_files: list[str],
+    ) -> tuple[list, list, list, list, list, list]:
+        def load_group(label, files, parser) -> list:
+            resources: list = []
+            for file_path in files:
+                try:
+                    resources.append(parser(file_path))
+                    processed_files.append(str(file_path))
+                except ParseError as exc:
+                    msg = str(exc)
+                    parse_errors.append(msg)
+                    logger.warning("Falha ao parsear %s %s: %s", label, file_path, msg)
+            return resources
+
+        pvcs = load_group("PVC", paths.pvc_files, parse_pvc)
+        persistent_volumes = load_group(
+            "PersistentVolume",
+            paths.persistent_volume_files,
+            parse_persistent_volume,
+        )
+        storage_classes = load_group(
+            "StorageClass",
+            paths.storage_class_files,
+            parse_storage_class,
+        )
+        volume_attachments = load_group(
+            "VolumeAttachment",
+            paths.volume_attachment_files,
+            parse_volume_attachment,
+        )
+        volume_snapshots = load_group(
+            "VolumeSnapshot",
+            paths.volume_snapshot_files,
+            parse_volume_snapshot,
+        )
+        storage_backups = load_group(
+            "StorageBackup",
+            paths.storage_backup_files,
+            parse_storage_backup,
+        )
+        return (
+            pvcs,
+            persistent_volumes,
+            storage_classes,
+            volume_attachments,
+            volume_snapshots,
+            storage_backups,
+        )
+
+    def _load_quota_resources(
+        self,
+        paths,
+        parse_errors: list[str],
+        processed_files: list[str],
+    ) -> tuple[tuple[ResourceQuotaSpec, ...], tuple[LimitRangeSpec, ...]]:
+        quotas: list[ResourceQuotaSpec] = []
+        limits: list[LimitRangeSpec] = []
+        for label, files, parser, target in (
+            (
+                "ResourceQuota",
+                paths.resource_quota_files,
+                parse_resource_quota,
+                quotas,
+            ),
+            ("LimitRange", paths.limit_range_files, parse_limit_range, limits),
+        ):
+            for file_path in files:
+                try:
+                    target.append(parser(file_path))
+                    processed_files.append(str(file_path))
+                except ParseError as exc:
+                    message = str(exc)
+                    parse_errors.append(message)
+                    logger.warning(
+                        "Falha ao parsear %s %s: %s",
+                        label,
+                        file_path,
+                        message,
+                    )
+        return (
+            tuple(sorted(quotas, key=lambda item: item.name)),
+            tuple(sorted(limits, key=lambda item: item.name)),
+        )
 
 
 def _app_group_from_path(file_path: Path) -> str | None:
@@ -410,30 +720,40 @@ def _app_group_from_path(file_path: Path) -> str | None:
     return None
 
 
-def _resolve_pod_workload_from_file(pod_file: Path, rs_index) -> str | None:
-    """Re-parse ownerReferences com índice de ReplicaSets para correlação."""
-    from kubeoptix_core_ai.parsers.base import load_yaml_file
-
-    try:
-        document = load_yaml_file(pod_file)
-    except ParseError:
-        return None
-
-    metadata = document.get("metadata") or {}
-    pod_name = str(metadata.get("name", pod_file.stem))
-
-    for owner in metadata.get("ownerReferences") or []:
-        if not isinstance(owner, dict):
+def _resolve_pod_workload_from_placement(
+    placement: PodPlacement,
+    controller_index,
+    job_targets: dict[str, str],
+) -> str | None:
+    """Resolve o owner do Pod usando a cadeia completa de controllers."""
+    for owner in placement.owner_references:
+        if owner.controller is False:
             continue
-        kind = str(owner.get("kind", ""))
-        name = str(owner.get("name", ""))
-        if not kind or not name:
-            continue
-        resolved = resolve_workload_from_owner(kind, name, rs_index)
+        resolved = resolve_workload_from_owner(
+            owner.kind, owner.name, controller_index
+        )
         if resolved:
             return resolved[0]
 
-    return workload_name_from_pod(pod_name)
+    return workload_name_from_pod(placement.pod_name, job_targets=job_targets)
+
+
+def _controller_owner(
+    owner_references: tuple[OwnerReference, ...],
+) -> OwnerReference | None:
+    return next(
+        (owner for owner in owner_references if owner.controller is not False),
+        None,
+    )
+
+
+def _source_precedes(candidate_path: str, current_path: str) -> bool:
+    """Aplica a precedência resources sobre apps para fontes equivalentes."""
+    candidate_resource = "/resources/" in candidate_path
+    current_resource = "/resources/" in current_path
+    if candidate_resource != current_resource:
+        return candidate_resource
+    return candidate_path < current_path
 
 
 def _load_inventory_resources(
@@ -448,6 +768,7 @@ def _load_inventory_resources(
     include_inventory: bool = True,
 ) -> tuple[
     tuple[ServiceSpec, ...],
+    tuple[ServiceEndpointsSpec, ...],
     tuple[RouteSpec, ...],
     tuple[ConfigMapSpec, ...],
     tuple[OperatorCSVSpec, ...],
@@ -455,6 +776,7 @@ def _load_inventory_resources(
     tuple[PodLogSummary, ...],
 ]:
     services: list[ServiceSpec] = []
+    endpoints: list[ServiceEndpointsSpec] = []
     routes: list[RouteSpec] = []
     configmaps: list[ConfigMapSpec] = []
     if include_inventory:
@@ -466,6 +788,20 @@ def _load_inventory_resources(
                 msg = str(exc)
                 parse_errors.append(msg)
                 logger.warning("Falha ao parsear Service %s: %s", service_file, msg)
+
+        for endpoint_file in paths.endpoint_files:
+            try:
+                parser = (
+                    parse_endpoint_slice
+                    if endpoint_file.parent.name.startswith("endpointslices")
+                    else parse_endpoints
+                )
+                endpoints.append(parser(endpoint_file))
+                processed_files.append(str(endpoint_file))
+            except ParseError as exc:
+                msg = str(exc)
+                parse_errors.append(msg)
+                logger.warning("Falha ao parsear Endpoints %s: %s", endpoint_file, msg)
 
         for route_file in paths.route_files:
             try:
@@ -529,8 +865,10 @@ def _load_inventory_resources(
             pkg, channel, channel_csv = catalog
             upgrade = "Unknown"
             if channel_csv:
-                upgrade = (
-                    "AtLatestKnown" if op.name == channel_csv else "UpgradeAvailable"
+                upgrade = operator_upgrade_status(
+                    op.name,
+                    op.version,
+                    channel_csv,
                 )
             op = op.model_copy(
                 update={
@@ -557,9 +895,8 @@ def _load_inventory_resources(
     pod_logs: list[PodLogSummary] = []
     if include_logs:
         for log_file in paths.pod_log_files:
-            app_group = log_file.parent.parent.name
             try:
-                pod_logs.append(parse_pod_log(log_file, app_group=app_group))
+                pod_logs.append(parse_pod_log(log_file))
                 processed_files.append(str(log_file))
             except Exception as exc:  # noqa: BLE001 — log parsing não deve abortar carga
                 msg = f"Falha ao parsear log {log_file}: {exc}"
@@ -568,6 +905,7 @@ def _load_inventory_resources(
 
     return (
         tuple(sorted(services, key=lambda s: s.name)),
+        tuple(sorted(endpoints, key=lambda e: (e.service_name, e.resource_kind, e.name))),
         tuple(sorted(routes, key=lambda r: r.name)),
         tuple(sorted(configmaps, key=lambda c: c.name)),
         tuple(sorted(operators, key=lambda o: o.name)),
@@ -576,14 +914,64 @@ def _load_inventory_resources(
     )
 
 
+def _load_security_resources(
+    paths,
+    parse_errors: list[str],
+    processed_files: list[str],
+    logger,
+) -> tuple[tuple, ...]:
+    groups: list[tuple] = []
+    for attr, parser, label, key in (
+        ("rbac_role_files", parse_rbac_role, "Role RBAC", lambda item: (item.namespace or "", item.name)),
+        ("role_binding_files", parse_role_binding, "Binding RBAC", lambda item: (item.namespace or "", item.name)),
+        ("service_account_files", parse_service_account, "ServiceAccount", lambda item: (item.namespace, item.name)),
+        ("security_context_constraints_files", parse_security_context_constraints, "SCC", lambda item: item.name),
+        ("network_policy_files", parse_network_policy, "NetworkPolicy", lambda item: (item.namespace, item.name)),
+    ):
+        parsed: list = []
+        seen: set[tuple[str, str, str]] = set()
+        for path in getattr(paths, attr):
+            try:
+                item = parser(path)
+                identity = (
+                    item.source.resource_kind,
+                    str(getattr(item, "namespace", "") or ""),
+                    item.name,
+                )
+                if identity not in seen:
+                    seen.add(identity)
+                    parsed.append(item)
+                processed_files.append(str(path))
+            except ParseError as exc:
+                message = str(exc)
+                parse_errors.append(message)
+                logger.warning("Falha ao parsear %s %s: %s", label, path, message)
+        groups.append(tuple(sorted(parsed, key=key)))
+    return tuple(groups)
+
+
 def _load_quantum_evidence(
     paths,
     parse_errors: list[str],
     processed_files: list[str],
+    workloads_base: Path,
 ) -> tuple[QuantumEvidence | None, tuple[CertificateSpec, ...], str | None]:
     candidates: list[tuple[QuantumEvidence, tuple[CertificateSpec, ...]]] = []
     invalid = False
-    for path in paths.quantum_evidence_files:
+    manifest_paths = load_manifest_artifact_paths(
+        workloads_base,
+        paths.namespace,
+        path_suffix="/resources/quantum-metadata/",
+    )
+    snapshot_paths = (
+        paths.quantum_evidence_files
+        if manifest_paths is None
+        else tuple(
+            path for path in manifest_paths
+            if path.name == "evidence.json"
+        )
+    )
+    for path in snapshot_paths:
         try:
             candidates.append(parse_quantum_evidence(path, paths.namespace))
             processed_files.append(str(path))
@@ -624,14 +1012,17 @@ def _load_certificates(
     parse_errors: list[str],
     processed_files: list[str],
     logger,
-) -> tuple[CertificateSpec, ...]:
+) -> tuple[tuple[CertificateSpec, ...], tuple[SecretSpec, ...]]:
     certificates: list[CertificateSpec] = []
+    secrets: list[SecretSpec] = []
     files = chain(
         ((path, False) for path in paths.secret_files),
         ((path, True) for path in paths.certificate_files),
     )
     for secret_file, is_metadata in files:
         try:
+            if not is_metadata:
+                secrets.append(parse_secret(secret_file))
             certificate = (
                 parse_certificate_metadata(secret_file, paths.namespace)
                 if is_metadata else parse_certificate_secret(secret_file)
@@ -646,31 +1037,62 @@ def _load_certificates(
             msg = f"Failed to parse certificate metadata from {secret_file}: {exc}"
             parse_errors.append(msg)
             logger.warning(msg)
-    return tuple(sorted(certificates, key=lambda c: (c.namespace, c.secret_name)))
+    return (
+        tuple(sorted(certificates, key=lambda c: (c.namespace, c.secret_name))),
+        tuple(sorted(secrets, key=lambda secret: secret.name)),
+    )
+
+
+def _load_external_secrets(
+    paths,
+    parse_errors: list[str],
+    processed_files: list[str],
+    logger,
+) -> tuple[ExternalSecretSpec, ...]:
+    resources: list[ExternalSecretSpec] = []
+    for file_path in paths.external_secret_files:
+        try:
+            resources.append(parse_external_secret(file_path))
+            processed_files.append(str(file_path))
+        except ParseError as exc:
+            message = str(exc)
+            parse_errors.append(message)
+            logger.warning("Falha ao parsear ExternalSecret %s: %s", file_path, message)
+    return tuple(sorted(resources, key=lambda item: item.name))
 
 
 def _build_secret_references(workloads: list[Workload]) -> tuple[SecretReference, ...]:
     refs: list[SecretReference] = []
     for workload in workloads:
-        pull_set = set(workload.image_pull_secrets)
-        for name in workload.referenced_secrets:
-            usage = "imagePullSecrets" if name in pull_set else "envFrom/volume"
+        detailed = [
+            reference
+            for reference in workload.resource_references
+            if reference.resource_kind == "Secret"
+        ]
+        for reference in detailed:
             refs.append(
                 SecretReference(
-                    name=name,
-                    usage=usage,
+                    name=reference.name,
+                    usage=reference.usage,
                     workload=workload.name,
-                    source=workload.source,
+                    key=reference.key,
+                    source=DataSourceRef(
+                        file_path=reference.source.file_path,
+                        resource_kind=workload.kind,
+                        resource_name=workload.name,
+                        namespace=workload.namespace,
+                    ),
                 )
             )
-        for name in workload.image_pull_secrets:
-            if name not in workload.referenced_secrets:
+        detailed_names = {reference.name for reference in detailed}
+        for name in workload.referenced_secrets:
+            if name not in detailed_names:
                 refs.append(
                     SecretReference(
                         name=name,
-                        usage="imagePullSecrets",
+                        usage="reference",
                         workload=workload.name,
                         source=workload.source,
                     )
                 )
-    return tuple(sorted(refs, key=lambda r: (r.name, r.workload)))
+    return tuple(sorted(refs, key=lambda r: (r.name, r.workload, r.usage)))
