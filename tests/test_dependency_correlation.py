@@ -73,7 +73,7 @@ def test_route_preserves_tls_policy_and_observed_admission(tmp_path: Path) -> No
 
 
 def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
-    encoded_token = b64encode(b"secret-token").decode("ascii")
+    encoded_token = b64encode(b"fixture-token").decode("ascii")
     secret = parse_secret(
         _write(
             tmp_path / "secret.yaml",
@@ -85,7 +85,7 @@ def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
               namespace: demo
             type: Opaque
             stringData:
-              password: top-secret-value
+              password: fixture-password
             data:
               token: {encoded_token}
             """,
@@ -94,7 +94,7 @@ def test_secret_parser_never_retains_values(tmp_path: Path) -> None:
 
     serialized = secret.model_dump_json()
     assert secret.keys == ("password", "token")
-    assert "top-secret-value" not in serialized
+    assert "fixture-password" not in serialized
     assert encoded_token not in serialized
 
 

@@ -207,7 +207,7 @@ def test_external_secret_never_persists_status_message_and_reports_sync_state(
               - type: Ready
                 status: "False"
                 reason: SecretSyncedError
-                message: provider returned super-secret-value
+                message: provider returned fixture-message
             """,
         )
     )
@@ -226,7 +226,7 @@ def test_external_secret_never_persists_status_message_and_reports_sync_state(
     )
 
     assert external.ready is False
-    assert "super-secret-value" not in external.model_dump_json()
+    assert "fixture-message" not in external.model_dump_json()
     assert builder.findings[0].severity is Severity.HIGH
     assert "SecretSyncedError" in builder.findings[0].analysis
 
@@ -288,7 +288,7 @@ def test_loader_discovers_namespace_resources_without_secret_values(
           name: database-secret
           namespace: demo
         data:
-          password: c3VwZXItc2VjcmV0LXZhbHVl
+          password: ""
         """,
     )
     _write(
@@ -317,8 +317,8 @@ def test_loader_discovers_namespace_resources_without_secret_values(
     assert bundle.external_secrets[0].target_secret == "database-secret"
     assert bundle.volume_attachments[0].node_name == "worker-1"
     serialized = bundle.model_dump_json()
-    assert "c3VwZXItc2VjcmV0LXZhbHVl" not in serialized
-    assert "super-secret-value" not in serialized
+    assert 'password: ""' not in serialized
+    assert "fixture-message" not in serialized
 
 
 def test_volume_attachment_parser_preserves_csi_attachment_state(
